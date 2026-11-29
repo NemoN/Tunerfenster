@@ -55,6 +55,10 @@ struct RecordingSplitView<First: View, Second: View>: NSViewControllerRepresenta
         controller.splitView = split
         let firstHost = NSHostingController(rootView: AnyView(first().environment(\.self, context.environment)))
         let secondHost = NSHostingController(rootView: AnyView(second().environment(\.self, context.environment)))
+        // The split items own the pane limits. Publishing new intrinsic limits from
+        // the hosts during a resize can repeatedly invalidate the same AppKit layout pass.
+        firstHost.sizingOptions = []
+        secondHost.sizingOptions = []
         let firstItem = NSSplitViewItem(viewController: firstHost)
         firstItem.minimumThickness = minimumFirst
         firstItem.preferredThicknessFraction = initialFraction

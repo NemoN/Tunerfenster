@@ -7,7 +7,6 @@ struct RecordingTransportView: View {
     @ObservedObject var playback: Playback
     @ObservedObject private var preferences: CommercialPreferences
     let item: SavedRecording
-    @State private var compact = false
     var fullScreen = false
     var onEditingChanged: (Bool) -> Void = { _ in }
 
@@ -36,8 +35,7 @@ struct RecordingTransportView: View {
             Text((estimated ? "≈ " : "") + Self.time(duration)).monospacedDigit().font(.system(size: 12, weight: .medium)).fixedSize()
                 .help(L10n.text(estimated ? "estimatedRecordingDuration" : "recordingDuration"))
         }
-        VStack(alignment: .leading, spacing: compact ? 2 : 6) {
-            if compact { scrubber }
+        RecordingTransportLayout {
             HStack(spacing: 10) {
                 Button { Task { await library.play(item, fromBeginning: true, preserveSource: true) } } label: {
                     Image(systemName: "backward.end.fill").frame(width: 28, height: 28)
@@ -51,7 +49,9 @@ struct RecordingTransportView: View {
                     .accessibilityLabel(L10n.text(needsStart ? "recordingStartPlayback" : replay ? "replayRecording" : playback.isPaused ? "resumeRecording" : "pauseRecording"))
                     .accessibilityIdentifier("recordingPlaybackToggle")
                     .disabled(library.opening || (!item.canPlay && !library.hasLocalFile(item)))
-                if compact { Spacer(minLength: 6) } else { scrubber }
+            }
+            scrubber
+            HStack(spacing: 10) {
                 PlaybackTrackMenu(playback: playback)
                 Button { library.toggleMute() } label: {
                     Image(systemName: library.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
@@ -65,10 +65,9 @@ struct RecordingTransportView: View {
                         .disabled(needsStart).accessibilityLabel(L10n.text("fullScreen"))
                 }
             }
-            .buttonStyle(.plain)
-            .font(fullScreen ? .title3 : .body)
         }
-        .onGeometryChange(for: Bool.self) { $0.size.width < 420 } action: { compact = $0 }
+        .buttonStyle(.plain)
+        .font(fullScreen ? .title3 : .body)
         .onChange(of: preferences.host) { _, _ in library.loadCommercials(force: true) }
         .onChange(of: preferences.port) { _, _ in library.loadCommercials(force: true) }
     }
@@ -77,6 +76,42 @@ struct RecordingTransportView: View {
         let value = Int(max(0, seconds.isFinite ? seconds : 0))
         return value >= 3600 ? String(format: "%d:%02d:%02d", value / 3600, value / 60 % 60, value % 60) :
             String(format: "%d:%02d", value / 60, value % 60)
+    }
+}
+
+/// Keeps the same native slider as the controls move between one and two rows.
+private struct RecordingTransportLayout: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 500
+        let placement = frames(width: width, subviews: subviews)
+        return CGSize(width: width, height: placement.map(\.maxY).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (view, frame) in zip(subviews, frames(width: bounds.width, subviews: subviews)) {
+            view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                       anchor: .topLeading, proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    private func frames(width: CGFloat, subviews: Subviews) -> [CGRect] {
+        let leading = subviews[0].sizeThatFits(.unspecified)
+        let trailing = subviews[2].sizeThatFits(.unspecified)
+        let controlsHeight = max(leading.height, trailing.height)
+        let minimumRow = leading.width + trailing.width + 20 + 200
+        // First move both ends of the scrubber clear of the buttons, then merge the rows.
+        let inset = layoutProgress(width, from: minimumRow, to: minimumRow + 70)
+        let merge = layoutProgress(width, from: minimumRow + 70, to: minimumRow + 130)
+        let left = inset * (leading.width + 10)
+        let right = inset * (trailing.width + 10)
+        let sliderWidth = max(0, width - left - right)
+        let sliderHeight = subviews[1].sizeThatFits(ProposedViewSize(width: sliderWidth, height: nil)).height
+        let buttonsY = (sliderHeight + 2) * (1 - merge)
+        return [
+            CGRect(origin: CGPoint(x: 0, y: buttonsY + (controlsHeight - leading.height) / 2), size: leading),
+            CGRect(x: left, y: max(0, (controlsHeight - sliderHeight) / 2) * merge, width: sliderWidth, height: sliderHeight),
+            CGRect(origin: CGPoint(x: width - trailing.width, y: buttonsY + (controlsHeight - trailing.height) / 2), size: trailing)
+        ]
     }
 }
 

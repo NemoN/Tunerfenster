@@ -4,6 +4,35 @@ import XCTest
 @testable import Tunerfenster
 
 final class DetailsSplitTests: XCTestCase {
+    @MainActor func testResizingRecordingControlsKeepsTheSameVisibleNativeSlider() throws {
+        _ = NSApplication.shared
+        let library = RecordingLibrary()
+        let item = SavedRecording(uuid: "resize", disp_title: "Test", duration: 8000, filesize: 1, sched_status: "completed")
+        let controls = RecordingTransportView(library: library, playback: library.playback, item: item)
+            .environmentObject(PlaybackWindow())
+        let host = NSHostingView(rootView: controls)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 76),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = host
+        func findSlider(in view: NSView) -> NSSlider? {
+            if let slider = view as? RecordingTimeline.Control { return slider }
+            return view.subviews.lazy.compactMap { findSlider(in: $0) }.first
+        }
+        host.layoutSubtreeIfNeeded()
+        let slider = try XCTUnwrap(findSlider(in: host))
+        let widths = Array(stride(from: 620, through: 320, by: -5))
+        for width in widths + widths.reversed() {
+            window.setContentSize(NSSize(width: width, height: 76))
+            host.layoutSubtreeIfNeeded()
+            XCTAssertTrue(findSlider(in: host) === slider)
+            let frame = slider.convert(slider.bounds, to: host)
+            XCTAssertTrue(host.bounds.contains(frame))
+            XCTAssertGreaterThan(frame.width, 60)
+        }
+    }
+
     @MainActor func testPanelIndicatorsUseOverlayScrollersWithoutChangingSystemPreferences() {
         _ = NSApplication.shared
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 320, height: 200))

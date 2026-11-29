@@ -10,6 +10,16 @@ final class GroupedGridFitTests: XCTestCase {
         XCTAssertLessThanOrEqual(fit.height * Double(fit.rows) + Double(fit.rows - 1) * GridFit.gap, 352.001)
     }
 
+    func testPreferredColumnsReturnAfterTemporarilyUsingAutomaticFit() {
+        let widths = [1208.0, 668, 1208]
+        let heights = [560.0, 350, 560]
+        let fits = zip(widths, heights).map { width, height in
+            GridFit.calculate(count: 20, width: width, height: height, preferredColumns: 4)
+        }
+        XCTAssertEqual(fits.map(\.columns), [4, 5, 4])
+        XCTAssertTrue(GridFit.canFit(count: 20, width: 668, height: 350, columns: 5))
+    }
+
     func testRowsAreCalculatedSeparatelyForEachServer() {
         XCTAssertEqual(GridFit.groupedRows(counts: [14, 8], columns: 4), 6)
         XCTAssertEqual(GridFit.groupedRows(counts: [3, 3], columns: 4), 2)

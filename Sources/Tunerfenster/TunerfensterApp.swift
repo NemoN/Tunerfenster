@@ -186,7 +186,8 @@ private struct MonitorView: View {
     @StateObject private var gridResize = GridResizeState()
     @State private var choosingTVChannel = false
     @State private var mosaicSearch = ""
-    @State private var compactToolbar = false
+    @State private var toolbarWidth: CGFloat = 700
+    private var toolbarExpansion: CGFloat { layoutProgress(toolbarWidth, from: 730, to: 980) }
     @AppStorage("tvExternalChannelList") private var externalChannels = false
     @AppStorage(AppAppearance.preferenceKey) private var appearance = AppAppearance.system
     @State private var workspaceRecordingCount = 0
@@ -295,11 +296,11 @@ private struct MonitorView: View {
                                          leaveZoom: { fleet.leaveZoom() },
                                          switchChannel: { monitor.switchFocusedChannel(direction: $0) },
                                          toggleMute: { fleet.toggleMute() }))
-        .onGeometryChange(for: Bool.self) { $0.size.width < 920 } action: { compactToolbar = $0 }
+        .onGeometryChange(for: CGFloat.self) { min(980, $0.size.width) } action: { toolbarWidth = $0 }
         .toolbar { mainToolbar }
         .toolbarBackground(WorkspacePalette.chrome, for: .windowToolbar)
         .toolbarBackground(.visible, for: .windowToolbar)
-        .toolbar(videoOnly || compactToolbar ? .hidden : .visible, for: .windowToolbar)
+        .toolbar(videoOnly ? .hidden : .visible, for: .windowToolbar)
         .environmentObject(playbackWindow)
         .onChange(of: channelDrawerContext, initial: true) { _, context in
             playbackWindow.setChannelDrawerContext(context)
@@ -320,16 +321,6 @@ private struct MonitorView: View {
         let mode = monitor.viewingMode
         let contentInset: CGFloat = mode == .recordings ? 0 : mode == .mosaic ? 16 : 10
         return VStack(spacing: 0) {
-            if compactToolbar {
-                HStack(spacing: 6) {
-                    modeTabs
-                    Spacer(minLength: 4)
-                    serverControls
-                }
-                .padding(.horizontal, 10)
-                .frame(height: 38).background(WorkspacePalette.chrome)
-                Divider()
-            }
             if monitor.viewingMode == .mosaic {
                 mosaicBar.padding(.horizontal, contentInset).padding(.vertical, 9)
                 Divider()
@@ -358,7 +349,7 @@ private struct MonitorView: View {
             Group {
                 if monitor.viewingMode == .epg {
                     ProgrammeGuideView(monitor: monitor, refreshTrigger: monitor.guideRefreshID,
-                                       guideServerID: fleet.activeID, compact: compactToolbar, liveStream: fleet.guideStream,
+                                       guideServerID: fleet.activeID, compact: toolbarWidth < 920, liveStream: fleet.guideStream,
                                        hasLiveStream: fleet.guideTile != nil,
                                        playChannel: { fleet.playGuideChannel($0) },
                                        liveTile: (showGuideLiveVideo ? fleet.guideTile : nil).map { tile in
@@ -391,7 +382,7 @@ private struct MonitorView: View {
                                         LazyVGrid(columns: Array(repeating: GridItem(.fixed(fit.width), spacing: GridFit.gap), count: fit.columns), alignment: .center, spacing: GridFit.gap) {
                                             ForEach(tiles) { tile in
                                                 TunerTile(tuner: tile.tuner, monitor: node.monitor,
-                                                          playback: node.monitor.player(for: tile.tuner.id), focused: false, compact: fit.width < 185) {
+                                                          playback: node.monitor.player(for: tile.tuner.id), focused: false, tileWidth: fit.width) {
                                                     fleet.focus(tile)
                                                 }.frame(width: fit.width, height: max(90, fit.height))
                                             }
@@ -410,7 +401,7 @@ private struct MonitorView: View {
                             ForEach(visibleTiles) { tile in
                                 TunerTile(tuner: tile.tuner, monitor: tile.server.monitor,
                                           playback: tile.server.monitor.player(for: tile.tuner.id), focused: false,
-                                          serverName: fleet.hasMultipleServers ? tile.server.profile.label : nil, compact: fit.width < 185) {
+                                          serverName: fleet.hasMultipleServers ? tile.server.profile.label : nil, tileWidth: fit.width) {
                                     fleet.focus(tile)
                                 }
                                 .frame(width: fit.width, height: fit.height)
@@ -434,7 +425,7 @@ private struct MonitorView: View {
                     let fit = GridFit.calculate(count: visible.count, width: geometry.size.width, height: geometry.size.height, preferredColumns: focusedID == nil ? columns : 1)
                     LazyVGrid(columns: Array(repeating: GridItem(.fixed(fit.width), spacing: GridFit.gap), count: fit.columns), alignment: .center, spacing: GridFit.gap) {
                         ForEach(visible) { tuner in
-                            TunerTile(tuner: tuner, monitor: monitor, playback: monitor.player(for: tuner.id), focused: focusedID == tuner.id, compact: focusedID != tuner.id && fit.width < 185) {
+                            TunerTile(tuner: tuner, monitor: monitor, playback: monitor.player(for: tuner.id), focused: focusedID == tuner.id, tileWidth: fit.width) {
                                 monitor.focus(tuner.id)
                             }
                             .frame(width: fit.width, height: fit.height)
@@ -496,24 +487,19 @@ private struct MonitorView: View {
         }
         .background(Color(nsColor: WorkspacePalette.canvas))
         .onChange(of: monitor.focusedID) { _, _ in choosingTVChannel = false }
-        .onChange(of: gridResize.size) { _, size in
-            if monitor.viewingMode == .mosaic && focusedID == nil && !visibleTiles.isEmpty && columns > 0 && !gridCanFit(columns: columns, size: size) {
-                columns = 0
-            }
-        }
         .onChange(of: monitor.pollingSeconds) { _, seconds in fleet.setPollingSeconds(seconds) }
         .onChange(of: language.language) { _, _ in monitor.updateProgramme() }
     }
 
     @ToolbarContentBuilder private var mainToolbar: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
-            HStack(spacing: 8) {
+            HStack(spacing: 3 + 5 * toolbarExpansion) {
                 Text("Tunerfenster").font(.system(size: 17, weight: .bold)).foregroundStyle(Color(nsColor: WorkspacePalette.ink))
                 Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
                     .font(.system(size: 16, weight: .semibold)).foregroundStyle(.secondary)
                 Divider().frame(height: 20).padding(.horizontal, 5)
                 modeTabs
-            }.fixedSize().padding(.leading, 12).padding(.vertical, 2)
+            }.fixedSize().padding(.leading, 2 + 10 * toolbarExpansion).padding(.vertical, 2)
         }
         if #available(macOS 26, *) {
             ToolbarSpacer(.flexible, placement: .automatic)
@@ -527,7 +513,8 @@ private struct MonitorView: View {
 
     private var modeTabs: some View {
         ForEach(ViewingMode.allCases) { mode in
-            WorkspaceTab(title: mode.title, symbol: compactToolbar ? nil : mode.symbol, selected: mode == monitor.viewingMode) {
+            WorkspaceTab(title: mode.title, symbol: mode.symbol, selected: mode == monitor.viewingMode,
+                         symbolFraction: toolbarExpansion, horizontalInset: 6 + 12 * toolbarExpansion) {
                 fleet.setMode(mode)
             }
         }
@@ -546,7 +533,7 @@ private struct MonitorView: View {
                     .disabled(node.monitor.connection.address != node.profile.address || node.monitor.connection.username != node.profile.username)
                 }
             } label: {
-                Text(fleet.activeNode.profile.label).lineLimit(1).frame(maxWidth: compactToolbar ? 100 : nil)
+                Text(fleet.activeNode.profile.label).lineLimit(1).frame(maxWidth: 96 + 94 * toolbarExpansion)
             }.fixedSize().help(L10n.text("selectServerHelp"))
             Divider().frame(height: 18)
             Button { settingsVisible = true } label: { Image(systemName: "gearshape") }
@@ -601,7 +588,8 @@ private struct MonitorView: View {
                     L10n.text(busy ? "busy" : "all") + " " + String(busy ? busyCount : matchingTiles.count)
                 }.frame(minWidth: 146, idealWidth: 182, maxWidth: 196)
                 Divider().frame(height: 26)
-                WorkspaceMenu(title: columns == 0 ? L10n.text("autoFit") : L10n.text(columns == 1 ? "oneColumn" : "columnCount", String(columns)),
+                let automatic = columns == 0 || !gridCanFit(columns: columns, size: gridResize.size)
+                WorkspaceMenu(title: automatic ? L10n.text("autoFit") : L10n.text(columns == 1 ? "oneColumn" : "columnCount", String(columns)),
                               symbol: "square.grid.2x2") {
                     Picker(L10n.text("columns"), selection: $columns) {
                         Text(L10n.text("autoFit")).tag(0)
@@ -713,7 +701,9 @@ private struct TunerTile: View {
     @ObservedObject var playback: Playback
     let focused: Bool
     var serverName: String? = nil
-    var compact = false
+    var tileWidth: CGFloat = .infinity
+    private var compact: Bool { !focused && tileWidth < 185 }
+    private var chromeExpansion: CGFloat { focused ? 1 : layoutProgress(tileWidth, from: 148, to: 210) }
     let toggleFocus: () -> Void
     @State private var choosingChannel = false
     @State private var showingReception = false
@@ -826,7 +816,7 @@ private struct TunerTile: View {
                     .accessibilityLabel(L10n.text(showingStatistics ? "hideStreamStatistics" : "showStreamStatistics"))
                     .accessibilityValue(L10n.text(showingStatistics ? "visible" : "hidden"))
                 }
-            }.padding(.horizontal, compact ? 6 : 10).frame(height: compact ? 23 : 28)
+            }.padding(.horizontal, 6 + 4 * chromeExpansion).frame(height: 23 + 5 * chromeExpansion)
             .popover(isPresented: $choosingChannel, arrowEdge: .bottom) {
                 ChannelSelectionView(monitor: monitor, tuner: tuner) { choosingChannel = false }
             }
@@ -933,7 +923,7 @@ private struct TunerTile: View {
                 }
             }.font(.system(size: 11.5, weight: .medium)).monospacedDigit()
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, compact ? 6 : 10).frame(height: compact ? 18 : 24)
+                .padding(.horizontal, 6 + 4 * chromeExpansion).frame(height: 18 + 6 * chromeExpansion)
                 .help(receptionHelp)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(receptionHelp)

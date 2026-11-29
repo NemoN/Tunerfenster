@@ -4,6 +4,18 @@ import SwiftUI
 @testable import Tunerfenster
 
 final class GuideLiveLayoutTests: XCTestCase {
+    @MainActor func testChannelHeaderExpandsWithoutOverlappingOrMovingTheTimelineAbruptly() {
+        let view = GuideNativeTimeline(frame: NSRect(x: 0, y: 0, width: 500, height: 280))
+        var previous = view.channelColumnWidth
+        for width in Array(500...720) + Array((500...720).reversed()) {
+            view.setFrameSize(NSSize(width: width, height: 280))
+            XCTAssertLessThanOrEqual(abs(view.channelColumnWidth - previous), 1)
+            XCTAssertFalse(view.logoRect.intersects(view.numberRect))
+            XCTAssertGreaterThanOrEqual(view.channelNameX, max(view.logoRect.maxX, view.numberRect.maxX) + 6)
+            previous = view.channelColumnWidth
+        }
+    }
+
     @MainActor func testCompactGuideGivesTheEmptyInspectorWidthBackToTheTimeline() {
         let content = AnyView(Text("Timeline"))
         let view = GuideLiveSplitContainer(timeline: content, details: content, video: nil)

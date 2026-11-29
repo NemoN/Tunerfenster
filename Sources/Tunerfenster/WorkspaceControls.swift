@@ -1,5 +1,10 @@
 import SwiftUI
 
+/// Fraction of a size interval used to interpolate between compact and regular geometry.
+func layoutProgress(_ value: CGFloat, from lower: CGFloat, to upper: CGFloat) -> CGFloat {
+    min(1, max(0, (value - lower) / (upper - lower)))
+}
+
 struct WorkspaceSearch: View {
     let title: String
     @Binding var text: String
@@ -43,16 +48,21 @@ struct WorkspaceTab: View {
     var symbol: String? = nil
     let selected: Bool
     var fillsWidth = false
+    var symbolFraction: CGFloat = 1
+    var horizontalInset: CGFloat?
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
-                if let symbol { Image(systemName: symbol).font(.system(size: 16)) }
+            HStack(spacing: 8 * symbolFraction) {
+                if let symbol {
+                    Image(systemName: symbol).font(.system(size: 16)).fixedSize()
+                        .scaleEffect(symbolFraction).opacity(symbolFraction).frame(width: 18 * symbolFraction).accessibilityHidden(true)
+                }
                 Text(title)
             }
             .font(.system(size: 14, weight: selected ? .semibold : .medium)).lineLimit(1)
-            .padding(.horizontal, symbol == nil ? 15 : 18).frame(maxWidth: fillsWidth ? .infinity : nil).frame(height: 33)
+            .padding(.horizontal, horizontalInset ?? (symbol == nil ? 15 : 18)).frame(maxWidth: fillsWidth ? .infinity : nil).frame(height: 33)
             .foregroundStyle(selected ? Color(nsColor: WorkspacePalette.selectionText) : .primary)
             .background { if selected { WorkspaceSelectionBackground(fill: WorkspacePalette.tab) } }
             .contentShape(Rectangle())

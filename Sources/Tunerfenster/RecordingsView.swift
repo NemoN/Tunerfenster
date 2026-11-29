@@ -454,7 +454,6 @@ struct RecordingFolderGroup<Row: View>: View {
 }
 
 struct RecordingPlayerView: View {
-    @State private var compactHeader = false
     @EnvironmentObject private var playbackWindow: PlaybackWindow
     @ObservedObject private var language = LanguageStore.shared
     @ObservedObject var library: RecordingLibrary
@@ -473,21 +472,21 @@ struct RecordingPlayerView: View {
     var body: some View {
         Group {
             if let item = library.selected {
-                if item.subtitleText != nil || item.detail != nil {
-                    GeometryReader { geometry in
-                        // Leave space for video above the two-row transport in a narrow detail pane.
-                        let minimumPlayer: CGFloat = geometry.size.width < 470
-                            ? min(250, max(165, geometry.size.height - 71)) : 165
+                GeometryReader { geometry in
+                    let expansion = layoutProgress(geometry.size.width, from: 410, to: 540)
+                    if item.subtitleText != nil || item.detail != nil {
+                        // Keep room for two rows of controls and the scrollable programme details.
+                        let minimumPlayer = max(165, min(250 - 85 * expansion, geometry.size.height - 71))
                         RecordingSplitView(name: "TunerfensterRecordingPlayerWorkspace", isVertical: false,
                                            minimumFirst: minimumPlayer, minimumSecond: 60, initialFraction: 0.78,
                                            initialLength: geometry.size.height, proportionalResize: true) {
-                            playbackPanel(item).frame(maxHeight: .infinity)
+                            playbackPanel(item, headerExpansion: expansion).frame(maxHeight: .infinity)
                         } second: {
                             programmeDetails(item).frame(maxHeight: .infinity).recordingPanel()
                         }
+                    } else {
+                        playbackPanel(item, headerExpansion: expansion)
                     }
-                } else {
-                    playbackPanel(item)
                 }
             } else {
                 VStack(spacing: 12) {
@@ -502,33 +501,34 @@ struct RecordingPlayerView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func playbackPanel(_ item: SavedRecording) -> some View {
+    private func playbackPanel(_ item: SavedRecording, headerExpansion: CGFloat) -> some View {
         let metadata = [item.subtitleText, item.channelname, item.dateLabel].compactMap { $0 }.joined(separator: " · ")
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: compactHeader ? 8 : 12) {
+            HStack(spacing: 8 + 4 * headerExpansion) {
                 if let channel = monitor.recordingChannel(for: item), channel.hasLogoReference {
-                    WorkspaceChannelLogo(monitor: monitor, channel: channel).frame(width: compactHeader ? 40 : 64, height: 34)
+                    WorkspaceChannelLogo(monitor: monitor, channel: channel).frame(width: 40 + 24 * headerExpansion, height: 34)
                     Divider().frame(height: 32)
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(item.programmeTitle).font(.system(size: 18, weight: .bold)).lineLimit(2).textSelection(.enabled)
-                    Text(metadata).font(.system(size: compactHeader ? 13 : 14))
-                        .foregroundStyle(Color(nsColor: WorkspacePalette.secondary)).lineLimit(compactHeader ? 2 : 1)
-                        .help(metadata)
-                }
-                Spacer(minLength: 3)
+                    RecordingHeaderLine {
+                        Text(item.programmeTitle).font(.system(size: 18, weight: .bold)).lineLimit(2).textSelection(.enabled)
+                    }
+                    RecordingHeaderLine {
+                        Text(metadata).font(.system(size: 13)).foregroundStyle(Color(nsColor: WorkspacePalette.secondary))
+                            .lineLimit(2).help(metadata)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
                 Menu {
                     Button(L10n.text("recordingPlayFromBeginning")) { Task { await library.play(item, fromBeginning: true, preserveSource: true) } }
                         .disabled(!item.canPlay && !library.hasLocalFile(item))
                     Button(L10n.text("fullScreen")) { playbackWindow.toggleFullScreen() }.disabled(needsStart)
                     Button(L10n.text("deleteRecording"), role: .destructive) { library.requestDeletion(item) }.disabled(!library.canDelete(item))
                 } label: { Image(systemName: "ellipsis") }.menuIndicator(.hidden).fixedSize().accessibilityLabel(L10n.text("moreActions"))
-            }.padding(.horizontal, compactHeader ? 10 : 16).padding(.vertical, compactHeader ? 6 : 10)
+            }.padding(.horizontal, 10 + 6 * headerExpansion).padding(.vertical, 6 + 4 * headerExpansion)
             player(item)
                 .padding(.horizontal, 12).padding(.bottom, 2)
         }
         .recordingPanel()
-        .onGeometryChange(for: Bool.self) { $0.size.width < 470 } action: { compactHeader = $0 }
     }
 
     private func player(_ item: SavedRecording) -> some View {
@@ -596,5 +596,24 @@ extension View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
+    }
+}
+
+/// Reclaims the second line gradually after the full text fits on one line.
+private struct RecordingHeaderLine: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let text = subviews[0]
+        let ideal = text.sizeThatFits(.unspecified)
+        guard let width = proposal.width, width.isFinite else { return ideal }
+        let measured = text.sizeThatFits(ProposedViewSize(width: width, height: nil))
+        let expansion = layoutProgress(width, from: ideal.width, to: ideal.width + 64)
+        guard expansion < 1 else { return CGSize(width: width, height: measured.height) }
+        let wrapped = text.sizeThatFits(ProposedViewSize(width: max(1, ideal.width / 2), height: nil))
+        let reserve = wrapped.height + (ideal.height - wrapped.height) * expansion
+        return CGSize(width: width, height: max(measured.height, reserve))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews[0].place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: nil))
     }
 }

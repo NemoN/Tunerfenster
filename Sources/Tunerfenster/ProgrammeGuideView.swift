@@ -54,7 +54,7 @@ struct ProgrammeGuideView: View {
             }
             GuideLiveSplitView(timeline: { timelinePanel },
                                details: { programmeDetails.clipShape(RoundedRectangle(cornerRadius: 8)) },
-                               video: liveTile, showsDetails: !compact || selected != nil)
+                               video: liveTile, showsDetails: selected != nil)
                 .padding(.top, 4)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -234,7 +234,8 @@ struct ProgrammeGuideView: View {
         HStack(spacing: 6) {
             Button { changeDay(by: -1) } label: { Image(systemName: "chevron.left") }
                 .accessibilityLabel(L10n.text("guidePreviousDay"))
-            if compact {
+            ViewThatFits(in: .horizontal) {
+                dayStrip.fixedSize(horizontal: true, vertical: false)
                 WorkspaceMenu(title: dayLabel(day), symbol: "calendar") {
                     ForEach(0..<7, id: \.self) { offset in
                         let date = Calendar.current.date(byAdding: .day, value: offset, to: Calendar.current.startOfDay(for: Date())) ?? day
@@ -243,10 +244,9 @@ struct ProgrammeGuideView: View {
                             else { Text(dayLabel(date)) }
                         }
                     }
-                }.fixedSize().accessibilityLabel(L10n.text("guideDay")).accessibilityValue(dayLabel(day))
-            } else {
-                dayStrip
+                }.accessibilityLabel(L10n.text("guideDay")).accessibilityValue(dayLabel(day))
             }
+            .frame(maxWidth: 572)
             Button { changeDay(by: 1) } label: { Image(systemName: "chevron.right") }
                 .accessibilityLabel(L10n.text("guideNextDay"))
             Button { choosingDate.toggle() } label: { Image(systemName: "calendar") }
@@ -282,24 +282,18 @@ struct ProgrammeGuideView: View {
     }
 
     private var dayStrip: some View {
-        GeometryReader { geometry in
-            let calendar = Calendar.current
-            let today = calendar.startOfDay(for: Date())
-            let selected = calendar.dateComponents([.day], from: today, to: calendar.startOfDay(for: day)).day
-            ScrollView(.horizontal) {
-                HStack(spacing: 0) {
-                    ForEach(0..<7, id: \.self) { offset in
-                        let date = calendar.date(byAdding: .day, value: offset, to: today) ?? today
-                        WorkspaceTab(title: dayLabel(date),
-                                     selected: selected == offset, fillsWidth: true) { navigate(to: date) }
-                            .fixedSize(horizontal: true, vertical: true)
-                            .overlay(alignment: .leading) {
-                                if offset > 0, selected != offset, selected != offset - 1 { WorkspaceSegmentDivider() }
-                            }
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        let selected = calendar.dateComponents([.day], from: today, to: calendar.startOfDay(for: day)).day
+        return HStack(spacing: 0) {
+            ForEach(0..<7, id: \.self) { offset in
+                let date = calendar.date(byAdding: .day, value: offset, to: today) ?? today
+                WorkspaceTab(title: dayLabel(date), selected: selected == offset, fillsWidth: true) { navigate(to: date) }
+                    .overlay(alignment: .leading) {
+                        if offset > 0, selected != offset, selected != offset - 1 { WorkspaceSegmentDivider() }
                     }
-                }.frame(minWidth: geometry.size.width)
-            }.scrollIndicators(.hidden)
-        }.frame(maxWidth: 572).frame(height: 33).workspaceSegments()
+            }
+        }.frame(height: 33).workspaceSegments()
     }
 
     private func zoomButton(direction: Int) -> some View {

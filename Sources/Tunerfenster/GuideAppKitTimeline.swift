@@ -99,13 +99,28 @@ final class GuideNativeTimeline: NSView {
     var viewport: NSSize { scroll.contentView.bounds.size }
     var contentWidth: CGFloat { CGFloat(timeline.end.timeIntervalSince(timeline.start)) * pointsPerSecond }
     var contentHeight: CGFloat { CGFloat(timeline.rows.count) * Self.rowHeight }
-    var stacksChannelNumber: Bool { !logosOnly && bounds.width < 600 }
-    var logoWidth: CGFloat { stacksChannelNumber ? max(32, numberColumnWidth) : Self.channelLogoWidth }
-    var numberX: CGFloat { 8 + logoWidth + 6 }
+    private var headerExpansion: CGFloat { layoutProgress(bounds.width, from: 525, to: 700) }
+    private var numberAlignment: CGFloat { layoutProgress(headerExpansion, from: 0.65, to: 1) }
+    private var logoWidth: CGFloat {
+        let narrow = max(32, numberColumnWidth)
+        return logosOnly ? Self.channelLogoWidth : narrow + (Self.channelLogoWidth - narrow) * headerExpansion
+    }
+    var logoRect: NSRect {
+        let fullHeight = Self.rowHeight - 10
+        return NSRect(x: 8, y: 5, width: logoWidth, height: logosOnly ? fullHeight : 22 + (fullHeight - 22) * numberAlignment)
+    }
+    var numberRect: NSRect {
+        // Move the number clear of the logo before bringing it up beside the name.
+        let belowX = logoRect.midX - numberColumnWidth / 2
+        let besideX = logoRect.maxX + 6
+        let x = belowX + (besideX - belowX) * layoutProgress(headerExpansion, from: 0, to: 0.65)
+        let y = 28 + ((Self.rowHeight - 16) / 2 - 28) * numberAlignment
+        return NSRect(x: x, y: y, width: numberColumnWidth, height: 16)
+    }
+    var channelNameX: CGFloat { max(logoRect.maxX, numberRect.maxX) + 6 }
     var channelColumnWidth: CGFloat {
         if logosOnly { return logoWidth + 16 }
-        if stacksChannelNumber { return max(146, numberX + 80) }
-        return max(Self.channelWidth, numberX + numberColumnWidth + 6 + 72)
+        return max(146 + (Self.channelWidth - 146) * headerExpansion, channelNameX + 80)
     }
 
     override init(frame frameRect: NSRect) {
@@ -534,8 +549,7 @@ private final class GuideNativeHeaders: NSView, NSViewToolTipOwner {
             let y = CGFloat(index) * GuideNativeTimeline.rowHeight - owner.offset.y
             let logo = owner.logo(for: row.id)
             if let image = logo {
-                let box = NSRect(x: 8, y: y + 5, width: owner.logoWidth,
-                                 height: owner.stacksChannelNumber ? 22 : GuideNativeTimeline.rowHeight - 10)
+                let box = owner.logoRect.offsetBy(dx: 0, dy: y)
                 let scale = min(box.width / image.size.width, box.height / image.size.height)
                 let size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
                 let imageRect = NSRect(x: box.midX - size.width / 2, y: box.midY - size.height / 2,
@@ -551,15 +565,13 @@ private final class GuideNativeHeaders: NSView, NSViewToolTipOwner {
                            from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             }
             if !owner.logosOnly, let number = row.channel?.number, number > 0 {
-                let numberRect = owner.stacksChannelNumber
-                    ? NSRect(x: 8, y: y + 28, width: owner.logoWidth, height: 16)
-                    : NSRect(x: owner.numberX, y: y + (GuideNativeTimeline.rowHeight - 16) / 2, width: owner.numberColumnWidth, height: 16)
+                let numberRect = owner.numberRect.offsetBy(dx: 0, dy: y)
                 guideText(number.formatted(.number.grouping(.never)), in: numberRect,
                           font: .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular),
-                          color: WorkspacePalette.secondary, alignment: owner.stacksChannelNumber ? .center : .right)
+                          color: WorkspacePalette.secondary, alignment: .center)
             }
             if !owner.logosOnly {
-                let nameX = owner.stacksChannelNumber ? owner.numberX : owner.numberX + owner.numberColumnWidth + 6
+                let nameX = owner.channelNameX
                 guideText(row.name, in: NSRect(x: nameX, y: y + (GuideNativeTimeline.rowHeight - 19) / 2, width: max(0, bounds.width - 8 - nameX), height: 19),
                           font: .systemFont(ofSize: 14), color: WorkspacePalette.ink)
             }

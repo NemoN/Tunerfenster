@@ -308,7 +308,7 @@ struct GridFit {
         let rows = Int(ceil(Double(count) / Double(columns)))
         let cellW = (width - Double(columns - 1) * gap) / Double(columns)
         let cellH = (height - Double(rows - 1) * gap) / Double(rows)
-        return cellW >= 112 && cellH >= 90
+        return (cellW >= 112 && cellH >= 90) || (cellW >= 120 && cellH >= 66)
     }
 
     static func calculate(count: Int, width: Double, height: Double, preferredColumns: Int = 0) -> GridFit {

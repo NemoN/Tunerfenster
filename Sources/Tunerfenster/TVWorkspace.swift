@@ -20,6 +20,8 @@ struct TVWorkspace: View {
     @State private var failedLogos = Set<String>()
     @State private var groupError = false
     @State private var reload = UUID()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var inlineDetailsAvailable: Bool?
     @State private var compactDetails = false
     @State private var receptionExpanded = true
 
@@ -29,10 +31,13 @@ struct TVWorkspace: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let narrow = geometry.size.width < 930
+            let width = geometry.size.width
+            let listWidth = logosOnly ? 92 : min(242, max(200, width * 0.18))
+            let gap = 10 + 4 * layoutProgress(width, from: 900, to: 1120)
+            let canShowInlineDetails = inlineDetailsAvailable ?? (width >= 930)
+            let inlineDetails = canShowInlineDetails && detailsVisible
             let compactControls = geometry.size.width < 820
-            let compactList = geometry.size.width < 1040
-            VStack(spacing: compactControls ? 8 : 12) {
+            VStack(spacing: 8 + 4 * layoutProgress(width, from: 800, to: 960)) {
                 HStack(spacing: compactControls ? 8 : 10) {
                     if !externalChannels {
                         WorkspaceSearch(title: L10n.text("tvChannelSearch"), text: $search)
@@ -60,15 +65,15 @@ struct TVWorkspace: View {
                         ChannelSelectionView(monitor: monitor, tuner: tuner) { choosingChannel = false }
                     }
                     Button {
-                        if narrow { compactDetails.toggle() } else { detailsVisible.toggle() }
+                        if !canShowInlineDetails { compactDetails.toggle() } else { detailsVisible.toggle() }
                     } label: { Image(systemName: "info.circle") }
                     .accessibilityLabel(L10n.text("programmeGuide"))
                     .popover(isPresented: $compactDetails) { inspector.frame(width: 310, height: 480).padding(8) }
                 }.controlSize(.large).buttonStyle(WorkspaceButtonStyle())
                 Divider()
-                HStack(spacing: compactList ? 10 : 14) {
+                HStack(spacing: gap) {
                     if !externalChannels && listVisible {
-                        channelList(compact: compactList).frame(width: logosOnly ? 92 : min(242, max(200, geometry.size.width * 0.18)))
+                        channelList(width: listWidth).frame(width: listWidth)
                             .recordingPanel()
                     }
                     VStack(spacing: 0) {
@@ -92,9 +97,18 @@ struct TVWorkspace: View {
                             }
                         }
                         .anchorPreference(key: FocusedVideoBounds.self, value: .bounds) { $0 }
-                    if detailsVisible && !narrow { inspector.frame(width: min(330, geometry.size.width * 0.245)) }
+                    if inlineDetails {
+                        inspector.frame(width: min(330, width * 0.245)).transition(.opacity)
+                    }
                 }
-                .padding(.bottom, geometry.size.height >= 550 ? 18 : 0)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: inlineDetails)
+                .padding(.bottom, 18 * layoutProgress(geometry.size.height, from: 525, to: 585))
+            }
+            .onChange(of: width, initial: true) { oldWidth, newWidth in
+                if oldWidth == newWidth || newWidth < 918 || newWidth > 942 {
+                    inlineDetailsAvailable = newWidth >= 930
+                    if newWidth >= 930 { compactDetails = false }
+                }
             }
         }
         .task(id: "\(serverID)|\(monitor.connected)|\(monitor.channelIconRevision)|\(externalChannels)|\(reload)") {
@@ -125,7 +139,7 @@ struct TVWorkspace: View {
         }
     }
 
-    private func channelList(compact: Bool) -> some View {
+    private func channelList(width: CGFloat) -> some View {
         let active = monitor.channel(for: tuner)?.uuid
         let visible = rows.filter {
             (!logosOnly || $0.channel.hasLogoReference && !failedLogos.contains($0.id)) &&
@@ -145,7 +159,7 @@ struct TVWorkspace: View {
                         monitor.playTVChannel(row.channel)
                     })) {
                         ForEach(visible) { row in
-                            channelRow(row, selected: row.id == active, compact: compact)
+                            channelRow(row, selected: row.id == active, width: width)
                                 .tag(row.id)
                                 .listRowInsets(EdgeInsets())
                                 .listRowSeparator(.hidden)
@@ -161,25 +175,26 @@ struct TVWorkspace: View {
         }.disabled(!monitor.connected || monitor.paused)
     }
 
-    private func channelRow(_ row: TVChannelRow, selected: Bool, compact: Bool) -> some View {
+    private func channelRow(_ row: TVChannelRow, selected: Bool, width: CGFloat) -> some View {
         let event = currentEvents[row.id]
         let title = event?.isCurrent(at: Date()) == true ? event?.title : nil
-        return HStack(spacing: compact ? 6 : 10) {
+        let expansion = layoutProgress(width, from: 200, to: 242)
+        return HStack(spacing: 6 + 4 * expansion) {
             WorkspaceChannelLogo(monitor: monitor, channel: row.channel,
                                  unavailable: { failedLogos.insert(row.id) })
-                .frame(width: logosOnly ? 70 : compact ? 42 : 63, height: 34)
+                .frame(width: logosOnly ? 70 : 42 + 21 * expansion, height: 34)
             if !logosOnly {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(row.channel.name).font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(Color(nsColor: .labelColor))
                     if let title {
                         Text(title).font(.system(size: 12)).foregroundStyle(Color(nsColor: WorkspacePalette.secondary))
-                            .lineLimit(compact ? 2 : 1)
+                            .lineLimit(2)
                     }
                 }.lineLimit(1)
             }
         }
-        .padding(.horizontal, 8).frame(maxWidth: .infinity, alignment: .leading).frame(height: compact && !logosOnly ? 50 : 46)
+        .padding(.horizontal, 8).frame(maxWidth: .infinity, alignment: .leading).frame(height: logosOnly ? 46 : 50)
         .help([row.channel.name, title].compactMap { $0 }.joined(separator: " · "))
         .contentShape(Rectangle())
         .listRowBackground(Group {
