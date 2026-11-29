@@ -177,7 +177,7 @@ struct TVWorkspace: View {
         .listRowBackground(Group {
             if selected {
                 RoundedRectangle(cornerRadius: 7).fill(Color(nsColor: WorkspacePalette.selection))
-                    .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Color(nsColor: WorkspacePalette.blue), lineWidth: 1.25) }
+                    .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Color(nsColor: WorkspacePalette.selectionBorder), lineWidth: 1.25) }
             } else {
                 Color(nsColor: WorkspacePalette.panel).overlay(alignment: .bottom) { Divider() }
             }

@@ -806,8 +806,11 @@ private struct TunerTile: View {
                     if !playback.isPlaying {
                         VStack(spacing: 7) {
                             if playback.status.contains("…") { ProgressView().controlSize(.small) }
-                            Text(playback.status).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                        }.padding(12).allowsHitTesting(false)
+                            Text(playback.status).font(.caption).foregroundStyle(.white).multilineTextAlignment(.center)
+                        }
+                        .padding(6)
+                        .background(.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 5))
+                        .padding(6).allowsHitTesting(false)
                     }
                     VStack {
                         if !focused && monitor.showsRoutingNote(for: tuner) {

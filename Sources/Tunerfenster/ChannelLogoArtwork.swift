@@ -1,11 +1,11 @@
 import AppKit
 import SwiftUI
 
-/// Detect light artwork once per cached image, not while scrolling the guide.
+/// Cache the logo's visible bounds and the appearance in which it needs a backing.
 @MainActor
 enum ChannelLogoContrast {
     private struct Analysis {
-        let needsBackdrop: Bool
+        let lowContrastScheme: ColorScheme?
         let visibleBounds: CGRect
     }
     private final class CachedAnalysis: NSObject {
@@ -13,10 +13,9 @@ enum ChannelLogoContrast {
         init(_ value: Analysis) { self.value = value }
     }
     private static let results = NSMapTable<NSImage, CachedAnalysis>.weakToStrongObjects()
-    static let backdrop = NSColor(white: 0.4, alpha: 1)
-
-    static func needsBackdrop(_ image: NSImage) -> Bool {
-        analysis(for: image).needsBackdrop
+    static func backdrop(for image: NSImage, on scheme: ColorScheme) -> NSColor? {
+        guard analysis(for: image).lowContrastScheme == scheme else { return nil }
+        return NSColor(white: scheme == .dark ? 0.84 : 0.4, alpha: 1)
     }
 
     static func backdropRect(for image: NSImage, in size: CGSize) -> CGRect {
@@ -38,7 +37,7 @@ enum ChannelLogoContrast {
     }
 
     private static func analyze(_ image: NSImage) -> Analysis {
-        let empty = Analysis(needsBackdrop: false, visibleBounds: .zero)
+        let empty = Analysis(lowContrastScheme: nil, visibleBounds: .zero)
         var rect = NSRect(origin: .zero, size: image.size)
         guard let source = image.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return empty }
         let side = 32
@@ -52,7 +51,7 @@ enum ChannelLogoContrast {
             return true
         }
         guard rendered else { return empty }
-        var transparent = 0, totalWeight = 0.0, brightWeight = 0.0
+        var transparent = 0, totalWeight = 0.0, brightWeight = 0.0, darkWeight = 0.0
         var minX = side, minY = side, maxX = -1, maxY = -1
         for pixel in stride(from: 0, to: pixels.count, by: 4) {
             let alpha = Double(pixels[pixel + 3])
@@ -65,12 +64,17 @@ enum ChannelLogoContrast {
                               0.0722 * Double(pixels[pixel + 2])) / alpha
             totalWeight += alpha
             if brightness >= 0.82 { brightWeight += alpha }
+            if brightness <= 0.18 { darkWeight += alpha }
         }
         guard totalWeight > 0 else { return empty }
         let bounds = CGRect(x: CGFloat(minX) / CGFloat(side), y: 1 - CGFloat(maxY + 1) / CGFloat(side),
                             width: CGFloat(maxX - minX + 1) / CGFloat(side), height: CGFloat(maxY - minY + 1) / CGFloat(side))
-        return Analysis(needsBackdrop: transparent >= side * side / 20 && brightWeight / totalWeight >= 0.7,
-                        visibleBounds: bounds)
+        var scheme: ColorScheme?
+        if transparent >= side * side / 20 {
+            if brightWeight / totalWeight >= 0.7 { scheme = .light }
+            else if darkWeight / totalWeight >= 0.7 { scheme = .dark }
+        }
+        return Analysis(lowContrastScheme: scheme, visibleBounds: bounds)
     }
 }
 
@@ -79,13 +83,12 @@ struct ChannelLogoArtwork: View {
     let image: NSImage
 
     var body: some View {
-        let backing = colorScheme == .light && ChannelLogoContrast.needsBackdrop(image)
         Image(nsImage: image).resizable().scaledToFit()
             .background {
-                if backing {
+                if let backing = ChannelLogoContrast.backdrop(for: image, on: colorScheme) {
                     GeometryReader { geometry in
                         let rect = ChannelLogoContrast.backdropRect(for: image, in: geometry.size)
-                        RoundedRectangle(cornerRadius: 2).fill(Color(nsColor: ChannelLogoContrast.backdrop))
+                        RoundedRectangle(cornerRadius: 2).fill(Color(nsColor: backing))
                             .frame(width: rect.width, height: rect.height).position(x: rect.midX, y: rect.midY)
                     }
                 }

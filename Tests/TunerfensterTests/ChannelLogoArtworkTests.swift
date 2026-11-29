@@ -1,9 +1,10 @@
 import AppKit
+import SwiftUI
 import XCTest
 @testable import Tunerfenster
 
 final class ChannelLogoArtworkTests: XCTestCase {
-    @MainActor func testOnlyLightTransparentLogosNeedBacking() throws {
+    @MainActor func testTransparentLogoBackingDependsOnItsInkAndAppearance() throws {
         func image(foreground: [UInt8], background: [UInt8]) throws -> NSImage {
             let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 64, pixelsHigh: 32,
                 bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
@@ -22,7 +23,8 @@ final class ChannelLogoArtworkTests: XCTestCase {
         let white: [UInt8] = [255, 255, 255, 255], black: [UInt8] = [0, 0, 0, 255]
         let red: [UInt8] = [255, 0, 0, 255], clear: [UInt8] = [0, 0, 0, 0]
         let whiteLogo = try image(foreground: white, background: clear)
-        XCTAssertTrue(ChannelLogoContrast.needsBackdrop(whiteLogo))
+        XCTAssertNotNil(ChannelLogoContrast.backdrop(for: whiteLogo, on: .light))
+        XCTAssertNil(ChannelLogoContrast.backdrop(for: whiteLogo, on: .dark))
         let rect = ChannelLogoContrast.backdropRect(for: whiteLogo, in: CGSize(width: 128, height: 64))
         XCTAssertLessThan(rect.width, 90)
         XCTAssertLessThan(rect.height, 48)
@@ -30,9 +32,13 @@ final class ChannelLogoArtworkTests: XCTestCase {
         XCTAssertGreaterThan(rect.height, 28)
         XCTAssertEqual(rect.midX, 64, accuracy: 3)
         XCTAssertEqual(rect.midY, 32, accuracy: 3)
-        XCTAssertFalse(ChannelLogoContrast.needsBackdrop(try image(foreground: black, background: clear)))
-        XCTAssertFalse(ChannelLogoContrast.needsBackdrop(try image(foreground: red, background: clear)))
-        XCTAssertFalse(ChannelLogoContrast.needsBackdrop(try image(foreground: black, background: white)))
-        XCTAssertFalse(ChannelLogoContrast.needsBackdrop(try image(foreground: clear, background: clear)))
+        let blackLogo = try image(foreground: black, background: clear)
+        XCTAssertNil(ChannelLogoContrast.backdrop(for: blackLogo, on: .light))
+        XCTAssertNotNil(ChannelLogoContrast.backdrop(for: blackLogo, on: .dark))
+        for scheme in [ColorScheme.light, .dark] {
+            XCTAssertNil(ChannelLogoContrast.backdrop(for: try image(foreground: red, background: clear), on: scheme))
+            XCTAssertNil(ChannelLogoContrast.backdrop(for: try image(foreground: black, background: white), on: scheme))
+            XCTAssertNil(ChannelLogoContrast.backdrop(for: try image(foreground: clear, background: clear), on: scheme))
+        }
     }
 }

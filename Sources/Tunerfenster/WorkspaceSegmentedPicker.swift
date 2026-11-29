@@ -17,10 +17,9 @@ struct WorkspaceSegmentedPicker<Value: Hashable>: View {
                         let selected = value == selection
                         Text(label(value)).font(.system(size: 14, weight: selected ? .semibold : .medium))
                             .lineLimit(1)
-                            .foregroundStyle(Color(nsColor: selected ? WorkspacePalette.blue : WorkspacePalette.ink))
+                            .foregroundStyle(Color(nsColor: selected ? WorkspacePalette.selectionText : WorkspacePalette.ink))
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(selected ? Color(nsColor: WorkspacePalette.tab) : .clear,
-                                        in: RoundedRectangle(cornerRadius: 6))
+                            .background { if selected { WorkspaceSelectionBackground(fill: WorkspacePalette.tab) } }
                             .overlay(alignment: .leading) {
                                 if index > 0, !selected, values[index - 1] != selection { WorkspaceSegmentDivider() }
                             }

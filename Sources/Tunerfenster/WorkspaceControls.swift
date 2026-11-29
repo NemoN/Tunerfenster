@@ -48,8 +48,8 @@ struct WorkspaceTab: View {
             }
             .font(.system(size: 14, weight: selected ? .semibold : .medium)).lineLimit(1)
             .padding(.horizontal, symbol == nil ? 15 : 18).frame(maxWidth: fillsWidth ? .infinity : nil).frame(height: 33)
-            .foregroundStyle(selected ? Color(nsColor: WorkspacePalette.blue) : .primary)
-            .background(selected ? Color(nsColor: WorkspacePalette.tab) : .clear, in: RoundedRectangle(cornerRadius: 6))
+            .foregroundStyle(selected ? Color(nsColor: WorkspacePalette.selectionText) : .primary)
+            .background { if selected { WorkspaceSelectionBackground(fill: WorkspacePalette.tab) } }
             .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -147,7 +147,7 @@ struct WorkspaceButtonStyle: ButtonStyle {
             .font(.system(size: 14, weight: .medium))
             .padding(.horizontal, 12)
             .frame(minWidth: 35, maxWidth: expands ? .infinity : nil, minHeight: 33)
-            .foregroundStyle(prominent ? Color.white : selected ? Color(nsColor: WorkspacePalette.blue) : .primary)
+            .foregroundStyle(prominent ? Color.white : selected ? Color(nsColor: WorkspacePalette.selectionText) : .primary)
             .background {
                 RoundedRectangle(cornerRadius: 7)
                     .fill(Color(nsColor: prominent ? WorkspacePalette.primaryButton : selected ? WorkspacePalette.selection : WorkspacePalette.control))
@@ -155,10 +155,28 @@ struct WorkspaceButtonStyle: ButtonStyle {
             }
             .overlay {
                 RoundedRectangle(cornerRadius: 7)
-                    .strokeBorder(Color(nsColor: prominent ? WorkspacePalette.primaryButton : WorkspacePalette.controlBorder))
+                    .strokeBorder(Color(nsColor: prominent ? WorkspacePalette.primaryButton : selected ? WorkspacePalette.selectionBorder : WorkspacePalette.controlBorder))
             }
             .contentShape(RoundedRectangle(cornerRadius: 7))
             .opacity(enabled ? 1 : 0.5)
+    }
+}
+
+struct WorkspaceSelectionBackground: View {
+    let fill: NSColor
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 6)
+        shape.fill(Color(nsColor: fill))
+            .overlay {
+                if scheme == .dark || contrast == .increased {
+                    shape.inset(by: 1).strokeBorder(Color(nsColor: WorkspacePalette.selectionBorder))
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 

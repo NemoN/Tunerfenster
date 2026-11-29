@@ -452,7 +452,7 @@ private final class GuideNativeCanvas: NSView {
                     event.isCurrent(at: now) ? WorkspacePalette.onAir : WorkspacePalette.upcoming
                 fill.setFill(); path.fill()
                 if owner.selectedID == event.id {
-                    WorkspacePalette.blue.setStroke(); path.lineWidth = 1.5; path.stroke()
+                    WorkspacePalette.selectionBorder.setStroke(); path.lineWidth = 1.5; path.stroke()
                 }
                 NSGraphicsContext.saveGraphicsState()
                 path.addClip()
@@ -535,8 +535,9 @@ private final class GuideNativeHeaders: NSView, NSViewToolTipOwner {
                 let size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
                 let imageRect = NSRect(x: box.midX - size.width / 2, y: box.midY - size.height / 2,
                                        width: size.width, height: size.height)
-                if effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) != .darkAqua && ChannelLogoContrast.needsBackdrop(image) {
-                    ChannelLogoContrast.backdrop.setFill()
+                let scheme: ColorScheme = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
+                if let backing = ChannelLogoContrast.backdrop(for: image, on: scheme) {
+                    backing.setFill()
                     let background = ChannelLogoContrast.backdropRect(for: image, in: imageRect.size)
                         .offsetBy(dx: imageRect.minX, dy: imageRect.minY).intersection(box)
                     NSBezierPath(roundedRect: background, xRadius: 2, yRadius: 2).fill()
@@ -547,7 +548,7 @@ private final class GuideNativeHeaders: NSView, NSViewToolTipOwner {
             if !owner.logosOnly, let number = row.channel?.number, number > 0 {
                 guideText(number.formatted(.number.grouping(.never)), in: NSRect(x: 65, y: y + (GuideNativeTimeline.rowHeight - 16) / 2, width: owner.numberColumnWidth, height: 16),
                           font: .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular),
-                          color: .secondaryLabelColor, alignment: .right)
+                          color: WorkspacePalette.secondary, alignment: .right)
             }
             if !owner.logosOnly {
                 let nameX = 65 + owner.numberColumnWidth + 6

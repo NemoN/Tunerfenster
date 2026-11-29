@@ -62,7 +62,7 @@ struct RecordingRowTitle: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.system(size: 14, weight: selected ? .semibold : .regular)).lineLimit(1)
-                .foregroundStyle(selected ? Color(nsColor: WorkspacePalette.blue) : .primary)
+                .foregroundStyle(selected ? Color(nsColor: WorkspacePalette.selectionText) : .primary)
             if selected {
                 Text([item.channelname, date].compactMap { $0 }.joined(separator: " · "))
                     .font(.system(size: 12)).foregroundStyle(Color(nsColor: WorkspacePalette.secondary)).lineLimit(1)
@@ -81,8 +81,7 @@ extension View {
             .listRowBackground(ZStack {
                 Color(nsColor: WorkspacePalette.panel)
                 if selected {
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(Color(nsColor: WorkspacePalette.selection))
+                    WorkspaceSelectionBackground(fill: WorkspacePalette.selection)
                         .padding(.horizontal, 5).padding(.vertical, 1)
                 }
             })
