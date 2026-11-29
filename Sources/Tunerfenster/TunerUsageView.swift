@@ -32,7 +32,7 @@ struct TunerStatusSummary: View {
                 Text(L10n.text(epgCount == 1 ? "epgScanCountOne" : "epgScanCountMany", String(epgCount)))
             }
         }
-        .font(.system(size: 12)).foregroundStyle(.secondary)
+        .font(.system(size: 13)).foregroundStyle(.primary)
         .popover(isPresented: $showingUsage, arrowEdge: .bottom) {
             if fleet.hasMultipleServers && !perServer {
                 FleetTunerUsageView(fleet: fleet) { showingUsage = false }

@@ -46,7 +46,7 @@ struct RecordingsView: View {
                         WorkspaceTab(title: item == .recordings ? item.title + " " + String(totalCount) : item.title,
                                      selected: section == item) { section = item }
                     }
-                }.overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.14)).allowsHitTesting(false) }
+                }.workspaceSegments()
                 Spacer(minLength: 0)
                 if fleet.hasMultipleServers {
                     Picker(L10n.text("serverList"), selection: Binding(get: { serverFilter }, set: { filter in
@@ -116,7 +116,7 @@ struct RecordingsView: View {
         RecordingSplitView(name: "TunerfensterRecordingWorkspaceList", isVertical: true, minimumFirst: 255, minimumSecond: 330, initialFraction: 0.27, initialLength: 600) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text(L10n.text("myRecordings")).font(.headline)
+                    Text(L10n.text("myRecordings")).font(.system(size: 15, weight: .bold))
                     Spacer()
                     if library.loading { ProgressView().controlSize(.small) }
                 }.padding(.horizontal, 12).padding(.top, 12)
@@ -284,7 +284,7 @@ struct RecordingsView: View {
         let local = offline.isAvailable(recordingID: item.id, scope: localScope)
         let localDescription = local ? " · " + L10n.text("offlineAvailable") : ""
         return HStack(spacing: 6) {
-            Image(systemName: progressUnknown ? "questionmark.circle" : progress.symbol).foregroundStyle(.secondary)
+            Image(systemName: progressUnknown ? "questionmark.circle" : progress.symbol).foregroundStyle(Color(nsColor: WorkspacePalette.secondary))
                 .frame(width: 14).help(progressLabel).accessibilityLabel(progressLabel)
             HStack(spacing: 5) {
                 RecordingRowTitle(title: inFolder ? row.folderTitle : row.fullName, item: item, date: row.date,
@@ -301,9 +301,9 @@ struct RecordingsView: View {
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
             if visibility == .all {
-                Text(item.channelname ?? "").foregroundStyle(.secondary)
+                Text(item.channelname ?? "").foregroundStyle(Color(nsColor: WorkspacePalette.secondary))
                     .frame(width: columns.channel, alignment: .center)
-                Text(row.date ?? "").foregroundStyle(.secondary).monospacedDigit()
+                Text(row.date ?? "").foregroundStyle(Color(nsColor: WorkspacePalette.secondary)).monospacedDigit()
                     .frame(width: columns.date, alignment: .leading)
             }
             if visibility != .titleOnly {
@@ -311,24 +311,25 @@ struct RecordingsView: View {
                     Image(systemName: "clock").font(.caption2).frame(width: 12).accessibilityHidden(true)
                     Text(duration ?? "—").monospacedDigit()
                 }
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color(nsColor: WorkspacePalette.secondary))
                 .frame(width: columns.duration, alignment: .trailing)
                 .help(L10n.text(duration == nil ? "recordingDurationUnavailable" : "scheduledRecordingDuration"))
             }
             if fleet.hasMultipleServers {
-                Text(fleet.activeNode.profile.label).foregroundStyle(.secondary).lineLimit(1)
+                Text(fleet.activeNode.profile.label).foregroundStyle(Color(nsColor: WorkspacePalette.secondary)).lineLimit(1)
                     .frame(maxWidth: 90, alignment: .trailing)
             }
             if library.selected?.id == item.id {
                 Menu { recordingActions(item: item, progress: progress, local: local, localScope: localScope) } label: {
-                    Image(systemName: "ellipsis").frame(width: 18, height: 22)
-                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel(L10n.text("moreActions"))
+                    Image(systemName: "ellipsis").foregroundStyle(Color(nsColor: WorkspacePalette.secondary)).frame(width: 18, height: 22)
+                }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().accessibilityLabel(L10n.text("moreActions"))
             }
         }
         .font(.caption).lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
         .help(row.description + " · " + progressLabel + localDescription)
-        .frame(minHeight: library.selected?.id == item.id ? 41 : 29)
+        .frame(minHeight: library.selected?.id == item.id ? 44 : 30)
+        .recordingSelection(library.selected?.id == item.id)
         .tag(item.id)
         .id(item.id)
         .accessibilityElement(children: .combine)
@@ -438,8 +439,8 @@ struct RecordingFolderGroup<Row: View>: View {
             }
         } label: {
             HStack(spacing: 8) {
-                Label(folder.name, systemImage: expanded.contains(folder.id) ? "folder.fill" : "folder")
-                    .font(.callout.weight(.medium)).lineLimit(1).help(folder.name)
+                Label { Text(folder.name) } icon: { Image(systemName: "folder").foregroundStyle(Color(nsColor: WorkspacePalette.blue)) }
+                    .font(.system(size: 14, weight: .medium)).lineLimit(1).help(folder.name)
                 Spacer(minLength: 4)
                 Text(String(folder.count)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
             }
@@ -504,9 +505,9 @@ struct RecordingPlayerView: View {
                     Divider().frame(height: 32)
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(item.name).font(.system(size: 16, weight: .bold)).lineLimit(2).textSelection(.enabled)
+                    Text(item.name).font(.system(size: 18, weight: .bold)).lineLimit(2).textSelection(.enabled)
                     Text([item.subtitleText, item.channelname, item.dateLabel].compactMap { $0 }.joined(separator: " · "))
-                        .font(.callout).foregroundStyle(ThemeColors.detailSecondary).lineLimit(1)
+                        .font(.system(size: 14)).foregroundStyle(Color(nsColor: WorkspacePalette.secondary)).lineLimit(1)
                 }
                 Spacer(minLength: 3)
                 Menu {
@@ -517,7 +518,7 @@ struct RecordingPlayerView: View {
                 } label: { Image(systemName: "ellipsis") }.menuIndicator(.hidden).fixedSize().accessibilityLabel(L10n.text("moreActions"))
             }.padding(12)
             player(item)
-                .padding(.horizontal, 1)
+                .padding(.horizontal, 10).padding(.bottom, 2)
         }
         .recordingPanel()
     }
@@ -563,10 +564,10 @@ struct RecordingPlayerView: View {
             VStack(alignment: .leading, spacing: 7) {
                 Text(L10n.text("recordingProgrammeDetails")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 if let subtitle = item.subtitleText {
-                    Text(subtitle).font(.headline).textSelection(.enabled)
+                    Text(subtitle).font(.system(size: 15, weight: .bold)).textSelection(.enabled)
                 }
                 if let detail = item.detail {
-                    Text(detail).font(.callout).lineSpacing(3).textSelection(.enabled)
+                    Text(detail).font(.system(size: 14)).lineSpacing(2).textSelection(.enabled)
                         .frame(maxWidth: 760, alignment: .leading)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading).padding(18)
@@ -583,7 +584,7 @@ extension View {
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .overlay {
                 RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder(.primary.opacity(0.12), lineWidth: 1)
+                    .strokeBorder(Color(nsColor: WorkspacePalette.border), lineWidth: 1)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }

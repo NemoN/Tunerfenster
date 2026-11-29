@@ -30,7 +30,7 @@ struct TVWorkspace: View {
     var body: some View {
         GeometryReader { geometry in
             let narrow = geometry.size.width < 930
-            VStack(spacing: 10) {
+            VStack(spacing: 12) {
                 HStack(spacing: 10) {
                     if !externalChannels {
                         WorkspaceSearch(title: L10n.text("tvChannelSearch"), text: $search)
@@ -57,8 +57,8 @@ struct TVWorkspace: View {
                         if narrow { compactDetails.toggle() } else { detailsVisible.toggle() }
                     } label: { Image(systemName: "info.circle") }
                     .accessibilityLabel(L10n.text("programmeGuide"))
-                    .popover(isPresented: $compactDetails) { inspector.frame(width: 310, height: 460).padding(8) }
-                }.controlSize(.large)
+                    .popover(isPresented: $compactDetails) { inspector.frame(width: 310, height: 480).padding(8) }
+                }.controlSize(.large).buttonStyle(WorkspaceButtonStyle())
                 Divider()
                 HStack(spacing: 10) {
                     if !externalChannels && listVisible {
@@ -70,9 +70,9 @@ struct TVWorkspace: View {
                                  chooseChannel: { choosingChannel = true }, togglePause: togglePause)
                         if let event = monitor.programme?.current(at: Date()) {
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(event.title ?? L10n.text("programmeUntitled")).font(.headline)
-                                if let sub = event.subtitle, sub != event.title { Text(sub).foregroundStyle(.secondary) }
-                            }.lineLimit(1).padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                                Text(event.title ?? L10n.text("programmeUntitled")).font(.system(size: 16, weight: .bold))
+                                if let sub = event.subtitle, sub != event.title { Text(sub).font(.system(size: 14)).foregroundStyle(Color(nsColor: WorkspacePalette.secondary)) }
+                            }.lineLimit(1).padding(.horizontal, 16).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }.recordingPanel()
                         .overlay(alignment: .leading) {
@@ -144,15 +144,15 @@ struct TVWorkspace: View {
                                             .frame(width: logosOnly ? 70 : 55, height: 34)
                                         if !logosOnly {
                                             VStack(alignment: .leading, spacing: 2) {
-                                                Text(row.channel.name).font(.system(size: 13, weight: .semibold))
+                                                Text(row.channel.name).font(.system(size: 14, weight: .semibold))
                                                 if let event = currentEvents[row.id], event.isCurrent(at: Date()), let title = event.title {
-                                                    Text(title).font(.caption).foregroundStyle(.secondary)
+                                                    Text(title).font(.system(size: 12)).foregroundStyle(Color(nsColor: WorkspacePalette.secondary))
                                                 }
                                             }.lineLimit(1)
                                         }
-                                    }.padding(.horizontal, 8).frame(maxWidth: .infinity, alignment: .leading).frame(height: 46)
-                                        .background(selected ? Color.accentColor.opacity(0.14) : .clear)
-                                        .overlay { if selected { RoundedRectangle(cornerRadius: 5).strokeBorder(Color.accentColor) } }
+                                    }.padding(.horizontal, 8).frame(maxWidth: .infinity, alignment: .leading).frame(height: 48)
+                                        .background(selected ? Color(nsColor: WorkspacePalette.selection) : .clear)
+                                        .overlay { if selected { RoundedRectangle(cornerRadius: 7).strokeBorder(Color(nsColor: WorkspacePalette.blue), lineWidth: 1.25) } }
                                         .contentShape(Rectangle())
                                 }.buttonStyle(.plain).accessibilityLabel(row.channel.name)
                                     .accessibilityAddTraits(selected ? .isSelected : []).id(row.id)
@@ -174,7 +174,7 @@ struct TVWorkspace: View {
                 DisclosureGroup(isExpanded: $receptionExpanded) {
                     TVReceptionTable(monitor: monitor, tuner: tuner)
                 } label: {
-                    Text(L10n.text("receptionDetails")).font(.headline)
+                    Text(L10n.text("receptionDetails")).font(.system(size: 15, weight: .bold))
                 }
             }.padding(12).frame(maxWidth: .infinity, alignment: .leading).recordingPanel()
         }
@@ -227,7 +227,7 @@ private struct TVReceptionTable: View {
                 row("dataRate", L10n.text("bitrate", L10n.decimal((input.bps ?? 0) / 1_000_000)))
                 row("continuityErrors", input.cc.map(String.init) ?? "–")
             } else { Text(L10n.text("noReceptionData")).foregroundStyle(.secondary) }
-        }.font(.caption)
+        }.font(.system(size: 13))
     }
     private func row(_ key: String, _ value: String) -> some View {
         VStack(spacing: 3) {
@@ -258,8 +258,8 @@ private struct TVPlayer: View {
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .bottom) {
-            HStack(spacing: 8) {
-                Text(preview?.title ?? tuner.input.shortName).fontWeight(.semibold).lineLimit(1)
+            HStack(spacing: 12) {
+                Text(preview?.title ?? tuner.input.shortName).font(.system(size: 15, weight: .semibold)).lineLimit(1)
                 if preview?.encrypted == true {
                     Image(systemName: "key.horizontal.fill").accessibilityLabel(L10n.text("encryptedStream"))
                 }
@@ -270,6 +270,7 @@ private struct TVPlayer: View {
                 Spacer(minLength: 2)
                 Button(action: togglePause) { controlIcon(monitor.paused ? "play.fill" : "pause.fill") }
                     .accessibilityLabel(L10n.text(monitor.paused ? "resume" : "pause"))
+                Rectangle().fill(.white.opacity(0.38)).frame(width: 1, height: 23)
                 Button { monitor.toggleAudio(tuner.id) } label: {
                     controlIcon(monitor.audioID == tuner.id ? "speaker.wave.2.fill" : "speaker.slash.fill")
                 }.accessibilityLabel(L10n.text(monitor.audioID == tuner.id ? "muteHelp" : "unmuteHelp"))
@@ -277,7 +278,7 @@ private struct TVPlayer: View {
                 Button { statistics.toggle() } label: { controlIcon("chart.bar.xaxis") }
                     .accessibilityLabel(L10n.text("showStreamStatistics"))
                 Button(action: window.toggleFullScreen) { controlIcon("viewfinder") }.accessibilityLabel(L10n.text("fullScreen"))
-            }.buttonStyle(.plain).padding(.horizontal, 12).padding(.vertical, 6).background { VideoControlsBackground(edge: .bottom) }
+            }.buttonStyle(.plain).padding(.horizontal, 16).padding(.vertical, 8).background { VideoControlsBackground(edge: .bottom) }
         }
         .overlay(alignment: .topLeading) {
             if statistics { StreamStatisticsOverlay(playback: playback) { statistics = false }.padding(10) }

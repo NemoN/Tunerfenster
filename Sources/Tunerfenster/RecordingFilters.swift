@@ -34,14 +34,14 @@ struct RecordingFilterBar: View {
                 }.pickerStyle(.inline)
             }.frame(minWidth: 95, idealWidth: 180, maxWidth: 200)
             Toggle(isOn: $filters.unseen) { Label(L10n.text("unseenFilter"), systemImage: "circle") }
-                .toggleStyle(.button)
+                .toggleStyle(.button).buttonStyle(WorkspaceButtonStyle(selected: filters.unseen))
             Spacer(minLength: 0)
             WorkspaceMenu(title: L10n.text("sortField" + sort.field.rawValue.capitalized), symbol: sort.ascending ? "arrow.up" : "arrow.down") {
                 Picker(L10n.text("recordingSort"), selection: $sort) {
                     ForEach(RecordingSort.allCases, id: \.self) { Text(L10n.text($0.labelKey)).tag($0) }
                 }.pickerStyle(.inline)
             }.fixedSize().help(L10n.text(sort.labelKey))
-            Text(recordingCountLabel(count)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Text(recordingCountLabel(count)).font(.system(size: 12)).foregroundStyle(Color(nsColor: WorkspacePalette.secondary)).lineLimit(1)
             Menu {
                 Button(L10n.text("refreshRecordings"), action: refresh)
             } label: { Image(systemName: "ellipsis") }.menuIndicator(.hidden)
@@ -61,15 +61,30 @@ struct RecordingRowTitle: View {
     let progress: RecordingProgress
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.system(size: 13, weight: selected ? .semibold : .medium)).lineLimit(1)
+            Text(title).font(.system(size: 14, weight: selected ? .semibold : .regular)).lineLimit(1)
+                .foregroundStyle(selected ? Color(nsColor: WorkspacePalette.blue) : .primary)
             if selected {
                 Text([item.channelname, date].compactMap { $0 }.joined(separator: " · "))
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    .font(.system(size: 12)).foregroundStyle(Color(nsColor: WorkspacePalette.secondary)).lineLimit(1)
             }
             if progress.position > 0, !progress.seen, item.recordedDuration > 0 {
                 ProgressView(value: min(1, Double(progress.position) / item.recordedDuration))
-                    .controlSize(.mini).frame(maxWidth: 170)
+                    .controlSize(.mini).tint(Color(nsColor: WorkspacePalette.blue)).frame(maxWidth: 170)
             }
         }
+    }
+}
+
+extension View {
+    func recordingSelection(_ selected: Bool) -> some View {
+        padding(.horizontal, 7)
+            .listRowBackground(ZStack {
+                Color(nsColor: WorkspacePalette.panel)
+                if selected {
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(Color(nsColor: WorkspacePalette.onAir))
+                        .padding(.horizontal, 5).padding(.vertical, 1)
+                }
+            })
     }
 }

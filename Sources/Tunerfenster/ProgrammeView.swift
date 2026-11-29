@@ -117,7 +117,7 @@ struct ProgrammeView: View {
     }
 
     private var programmeContent: some View {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 10) {
                 TimelineView(.periodic(from: .now, by: 15)) { context in
                     programmeHeader(current: monitor.programme?.current(at: context.date))
                 }
@@ -138,7 +138,7 @@ struct ProgrammeView: View {
                     TimelineView(.periodic(from: .now, by: 15)) { context in
                         let current = monitor.programme?.current(at: context.date)
                         let next = monitor.programme?.next(at: context.date)
-                        VStack(alignment: .leading, spacing: 16) {
+                        VStack(alignment: .leading, spacing: 10) {
                             if let current {
                                 programme(current, label: "programmeNow", prominent: true)
                                 if !titleOnly {
@@ -147,7 +147,7 @@ struct ProgrammeView: View {
                                         recordingControls(current)
                                     }
                                     if let details = current.details {
-                                        Text(details).font(.callout).lineSpacing(3).textSelection(.enabled)
+                                        Text(details).font(.system(size: 14)).lineSpacing(1.5).textSelection(.enabled)
                                     }
                                 }
                             } else {
@@ -190,7 +190,7 @@ struct ProgrammeView: View {
     private func recordingControls(_ event: Programme, compact: Bool = false) -> some View {
         ProgrammeRecordingControls(recorder: monitor.recorder, event: event,
                                    connected: monitor.connected && !monitor.paused,
-                                   startedAt: monitor.recordingStartedAt(for: event), compact: compact) {
+                                   startedAt: monitor.recordingStartedAt(for: event), compact: compact, expands: !compact) {
             monitor.updateProgramme(force: true)
         }
     }
@@ -217,16 +217,26 @@ struct ProgrammeSummary: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if showsDate { Text(event.startDate.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(L10n.language.locale))).font(.caption) }
-            Text(event.title ?? L10n.text("programmeUntitled")).font(prominent ? .system(size: 17, weight: .bold) : .headline)
+            if !prominent && !titleOnly { timeRange }
+            Text(event.title ?? L10n.text("programmeUntitled"))
+                .font(.system(size: prominent ? 19 : 16, weight: .bold))
             if !titleOnly {
-                if let subtitle = event.subtitle, !subtitle.isEmpty, subtitle != event.title { Text(subtitle).font(.callout).foregroundStyle(.secondary) }
-                Text(L10n.time(event.startDate, seconds: false, format: clockFormat) + " – " +
-                     L10n.time(event.stopDate, seconds: false, format: clockFormat) + " · " +
-                     L10n.text("minutesDuration", String(Int(max(0, event.stop - event.start) / 60))))
-                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                if let subtitle = event.subtitle, !subtitle.isEmpty, subtitle != event.title {
+                    Text(subtitle).font(.system(size: 14)).foregroundStyle(Color(nsColor: WorkspacePalette.secondary))
+                }
+                if prominent { timeRange.padding(.top, 3) }
             }
         }.textSelection(.enabled)
     }
+
+    private var timeRange: some View {
+        let times = L10n.time(event.startDate, seconds: false, format: clockFormat) + " – " +
+            L10n.time(event.stopDate, seconds: false, format: clockFormat)
+        let duration = L10n.text("minutesDuration", String(Int(max(0, event.stop - event.start) / 60)))
+        return Text(prominent ? times + " · " + duration : times)
+            .font(.system(size: 13)).foregroundStyle(Color(nsColor: WorkspacePalette.secondary)).monospacedDigit()
+    }
+
 }
 
 struct ProgrammeRecordingControls: View {
@@ -235,6 +245,7 @@ struct ProgrammeRecordingControls: View {
     let connected: Bool
     let startedAt: Date?
     var compact = false
+    var expands = false
     let refreshProgramme: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -331,11 +342,11 @@ struct ProgrammeRecordingControls: View {
             if recording {
                 Text(title)
             } else {
-                Label(title, systemImage: "record.circle")
+                Label { Text(title).foregroundStyle(Color(nsColor: .labelColor)) } icon: { Image(systemName: "record.circle").foregroundStyle(Color(nsColor: WorkspacePalette.live)) }
             }
         }
-        .buttonStyle(RecordingButtonStyle(color: tint, compact: compact))
-        .fixedSize()
+        .buttonStyle(RecordingButtonStyle(color: tint, compact: compact, expands: expands && !recording))
+        .fixedSize(horizontal: !expands || recording, vertical: true)
         .focused($buttonFocused)
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(buttonFocused ? Color.accentColor : .clear, lineWidth: 2))
         .disabled(!connected || (recording ? !recorder.canStop(event) : !recorder.canRecord(event)))
@@ -347,18 +358,20 @@ struct ProgrammeRecordingControls: View {
 struct RecordingButtonStyle: ButtonStyle {
     let color: Color
     var compact = false
+    var expands = false
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(compact ? .caption.weight(.medium) : .callout.weight(.medium))
-            .padding(.horizontal, compact ? 8 : 11).padding(.vertical, compact ? 5 : 6)
+            .font(.system(size: compact ? 12 : 14, weight: .medium))
+            .padding(.horizontal, compact ? 8 : 12)
+            .frame(maxWidth: expands ? .infinity : nil, minHeight: compact ? 26 : 34)
             .foregroundStyle(color)
             .background {
-                RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .controlBackgroundColor))
+                RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: WorkspacePalette.panel))
                     .brightness(configuration.isPressed ? -0.08 : 0)
             }
-            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.20)) }
+            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: WorkspacePalette.controlBorder)) }
             .contentShape(RoundedRectangle(cornerRadius: 6))
             .opacity(enabled ? 1 : 0.45)
     }

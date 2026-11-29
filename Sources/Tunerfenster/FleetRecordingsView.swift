@@ -178,7 +178,7 @@ struct FleetRecordingsView: View {
         RecordingSplitView(name: "TunerfensterRecordingWorkspaceList", isVertical: true, minimumFirst: 255, minimumSecond: 330, initialFraction: 0.27, initialLength: 600) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text(L10n.text("myRecordings")).font(.headline)
+                    Text(L10n.text("myRecordings")).font(.system(size: 15, weight: .bold))
                     Spacer()
                     if catalogue.loading { ProgressView().controlSize(.small) }
                 }.padding(.horizontal, 12).padding(.top, 12)
@@ -469,7 +469,7 @@ struct FleetRecordingsView: View {
             !progress.seen && progress.position == 0
         let progressLabel = progressUnknown ? L10n.text("recordingProgressUnknown") : progress.label
         return HStack(spacing: 6) {
-            Image(systemName: progressUnknown ? "questionmark.circle" : progress.symbol).foregroundStyle(.secondary).frame(width: 14).help(progressLabel)
+            Image(systemName: progressUnknown ? "questionmark.circle" : progress.symbol).foregroundStyle(Color(nsColor: WorkspacePalette.secondary)).frame(width: 14).help(progressLabel)
             HStack(spacing: 5) {
                 RecordingRowTitle(title: inFolder ? info.folderTitle : info.fullName, item: item, date: info.date, selected: selection == id, progress: progress)
                 if local { LocalRecordingBadge() }
@@ -477,24 +477,24 @@ struct FleetRecordingsView: View {
             if item.isRunning { Image(systemName: "circle.fill").font(.system(size: 8)).foregroundStyle(ThemeColors.recording) }
             if item.hasError || !item.canPlay { Image(systemName: "exclamationmark.triangle").foregroundStyle(ThemeColors.warning) }
             if visibility == .all {
-                Text(item.channelname ?? "").foregroundStyle(.secondary).frame(width: columns.channel, alignment: .center)
-                Text(info.date ?? "").foregroundStyle(.secondary).monospacedDigit().frame(width: columns.date, alignment: .leading)
+                Text(item.channelname ?? "").foregroundStyle(Color(nsColor: WorkspacePalette.secondary)).frame(width: columns.channel, alignment: .center)
+                Text(info.date ?? "").foregroundStyle(Color(nsColor: WorkspacePalette.secondary)).monospacedDigit().frame(width: columns.date, alignment: .leading)
             }
             if visibility != .titleOnly {
                 HStack(spacing: 3) {
                     Image(systemName: "clock").font(.caption2).frame(width: 12).accessibilityHidden(true)
                     Text(info.duration ?? "—").monospacedDigit()
-                }.foregroundStyle(.secondary).frame(width: columns.duration, alignment: .trailing)
+                }.foregroundStyle(Color(nsColor: WorkspacePalette.secondary)).frame(width: columns.duration, alignment: .trailing)
                     .help(L10n.text(info.duration == nil ? "recordingDurationUnavailable" : "scheduledRecordingDuration"))
             }
-            if visibility == .all { Text(group.name).foregroundStyle(.secondary).lineLimit(1).frame(width: 90, alignment: .trailing) }
+            if visibility == .all { Text(group.name).foregroundStyle(Color(nsColor: WorkspacePalette.secondary)).lineLimit(1).frame(width: 90, alignment: .trailing) }
             if selection == id {
                 Menu { recordingActions(item: item, progress: progress, local: local, localScope: localScope, id: id, localOnly: localOnly) } label: {
-                    Image(systemName: "ellipsis").frame(width: 18, height: 22)
-                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel(L10n.text("moreActions"))
+                    Image(systemName: "ellipsis").foregroundStyle(Color(nsColor: WorkspacePalette.secondary)).frame(width: 18, height: 22)
+                }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().accessibilityLabel(L10n.text("moreActions"))
             }
         }
-        .font(.caption).lineLimit(1).frame(minHeight: selection == id ? 41 : 29).tag(id).id(id)
+        .font(.caption).lineLimit(1).frame(minHeight: selection == id ? 44 : 30).recordingSelection(selection == id).tag(id).id(id)
         .help(info.description + " · " + group.name + " · " + progressLabel + (local ? " · " + L10n.text("offlineAvailable") : ""))
         .contextMenu { recordingActions(item: item, progress: progress, local: local, localScope: localScope, id: id, localOnly: localOnly) }
     }

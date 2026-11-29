@@ -430,14 +430,12 @@ private final class GuideNativeCanvas: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let owner else { return }
-        NSColor.controlBackgroundColor.setFill(); dirtyRect.fill()
+        WorkspacePalette.panel.setFill(); dirtyRect.fill()
         let visible = visibleRect.intersection(bounds)
         let paint = dirtyRect.intersection(visible)
         guard !paint.isEmpty else { return }
         let now = Date()
-        let lineColor = NSColor.separatorColor.withAlphaComponent(0.45)
-        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let currentFill = NSColor.controlAccentColor.withAlphaComponent(dark ? 0.18 : 0.085)
+        let lineColor = WorkspacePalette.border
         for index in owner.visibleRows(in: paint) {
             let row = owner.timeline.rows[index]
             let y = CGFloat(index) * GuideNativeTimeline.rowHeight
@@ -448,18 +446,18 @@ private final class GuideNativeCanvas: NSView {
                 guard let rect = owner.eventRect(event, row: index), rect.intersects(paint) else { continue }
                 let status = GuideRecordingIndex.status(for: event, index: owner.recordingIndex)
                 let path = NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4)
-                NSColor.controlBackgroundColor.setFill(); path.fill()
+                WorkspacePalette.panel.setFill(); path.fill()
                 let fill: NSColor = status == .scheduled ? .systemRed.withAlphaComponent(0.14) :
-                    owner.selectedID == event.id ? NSColor.controlAccentColor.withAlphaComponent(0.22) :
-                    event.isCurrent(at: now) ? currentFill : NSColor.labelColor.withAlphaComponent(0.035)
+                    owner.selectedID == event.id ? WorkspacePalette.selection :
+                    event.isCurrent(at: now) ? WorkspacePalette.onAir : WorkspacePalette.upcoming
                 fill.setFill(); path.fill()
                 if owner.selectedID == event.id {
-                    NSColor.controlAccentColor.setStroke(); path.lineWidth = 1.5; path.stroke()
+                    WorkspacePalette.blue.setStroke(); path.lineWidth = 1.5; path.stroke()
                 }
                 NSGraphicsContext.saveGraphicsState()
                 path.addClip()
                 let clipped = max(0, visible.minX - rect.minX)
-                let leading = 6 + min(clipped, max(0, rect.width - 100))
+                let leading = 10 + min(clipped, max(0, rect.width - 100))
                 var textX = rect.minX + leading
                 if status == .recording {
                     NSColor.systemRed.setFill()
@@ -470,10 +468,10 @@ private final class GuideNativeCanvas: NSView {
                 let subtitle = event.subtitle.flatMap { !$0.isEmpty && $0 != event.title ? $0 : nil }
                 let top = rect.minY + (subtitle == nil ? 17 : 8)
                 guideText(event.title ?? "–", in: NSRect(x: textX, y: top, width: textWidth, height: 18),
-                          font: .systemFont(ofSize: NSFont.systemFontSize, weight: .medium), color: .labelColor)
+                          font: .systemFont(ofSize: 14, weight: .semibold), color: .labelColor)
                 if let subtitle {
                     guideText(subtitle, in: NSRect(x: textX, y: rect.minY + 28, width: textWidth, height: 16),
-                              font: .systemFont(ofSize: NSFont.smallSystemFontSize), color: .secondaryLabelColor)
+                              font: .systemFont(ofSize: 12), color: WorkspacePalette.secondary)
                 }
                 if clipped > 1 && clipped < rect.width - 1 {
                     let fade = NSRect(x: rect.minX + clipped, y: rect.minY, width: 14, height: rect.height)
@@ -484,7 +482,7 @@ private final class GuideNativeCanvas: NSView {
         }
         let nowX = CGFloat(now.timeIntervalSince(owner.timeline.start)) * owner.pointsPerSecond
         if now >= owner.timeline.start && now < owner.timeline.end && nowX >= paint.minX && nowX <= paint.maxX {
-            NSColor.systemRed.setFill(); NSRect(x: nowX - 0.75, y: paint.minY, width: 1.5, height: paint.height).fill()
+            WorkspacePalette.live.setFill(); NSRect(x: nowX - 0.75, y: paint.minY, width: 1.5, height: paint.height).fill()
         }
     }
 
@@ -525,7 +523,7 @@ private final class GuideNativeHeaders: NSView, NSViewToolTipOwner {
     }
     override func draw(_ dirtyRect: NSRect) {
         guard let owner else { return }
-        NSColor.controlBackgroundColor.setFill(); dirtyRect.fill()
+        WorkspacePalette.panel.setFill(); dirtyRect.fill()
         let visible = NSRect(x: 0, y: owner.offset.y, width: bounds.width, height: bounds.height)
         for index in owner.visibleRows(in: visible) {
             let row = owner.timeline.rows[index]
@@ -556,7 +554,7 @@ private final class GuideNativeHeaders: NSView, NSViewToolTipOwner {
                 guideText(row.name, in: NSRect(x: nameX, y: y + 19, width: max(0, bounds.width - 8 - nameX), height: 19),
                           font: .systemFont(ofSize: NSFont.systemFontSize), color: .labelColor)
             }
-            NSColor.separatorColor.withAlphaComponent(0.45).setFill()
+            WorkspacePalette.border.setFill()
             NSRect(x: 0, y: y + GuideNativeTimeline.rowHeight - 0.5, width: bounds.width, height: 0.5).fill()
         }
     }
@@ -584,39 +582,45 @@ private final class GuideNativeClock: NSView {
     }
     override func draw(_ dirtyRect: NSRect) {
         guard let owner else { return }
-        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let background = isDark ? NSColor.windowBackgroundColor.blended(withFraction: 0.12, of: .white) ?? .windowBackgroundColor : .windowBackgroundColor
-        background.setFill(); dirtyRect.fill()
+        WorkspacePalette.chromeBottom.setFill(); dirtyRect.fill()
         guideText(L10n.text("guideChannel"), in: NSRect(x: 8, y: 7, width: owner.channelColumnWidth - 16, height: 17),
-                  font: .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium), color: .secondaryLabelColor)
+                  font: .systemFont(ofSize: 12, weight: .medium), color: WorkspacePalette.secondary)
         guideText(String(owner.timeline.rows.count), in: NSRect(x: owner.channelColumnWidth - 40, y: 7, width: 34, height: 17),
-                  font: .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium), color: .secondaryLabelColor)
+                  font: .systemFont(ofSize: 12, weight: .medium), color: WorkspacePalette.secondary)
         NSGraphicsContext.saveGraphicsState()
         NSRect(x: owner.channelColumnWidth, y: 0, width: owner.viewport.width, height: bounds.height).clip()
+        let now = Date()
+        let nowX = owner.channelColumnWidth + CGFloat(now.timeIntervalSince(owner.timeline.start)) * owner.pointsPerSecond - owner.offset.x
+        let showsNow = now >= owner.timeline.start && now < owner.timeline.end
+        let label = owner.timeLabel(now) as NSString
+        let style: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold),
+                                                        .foregroundColor: NSColor.white]
+        let size = label.size(withAttributes: style)
+        let badge = NSRect(x: nowX - size.width / 2 - 8, y: 4, width: size.width + 16, height: 20)
+        let tickFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         let tickWidth = CGFloat(owner.tickInterval) * owner.pointsPerSecond
         let first = max(0, Int(floor(owner.offset.x / tickWidth)))
         let last = max(first, Int(ceil((owner.offset.x + owner.viewport.width) / tickWidth)))
         for tick in first...last {
             let x = owner.channelColumnWidth + CGFloat(tick) * tickWidth - owner.offset.x
             let date = owner.timeline.start.addingTimeInterval(Double(tick) * owner.tickInterval)
-            guideText(owner.timeLabel(date), in: NSRect(x: x, y: 7, width: tickWidth - 4, height: 17),
-                      font: .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular), color: .secondaryLabelColor)
+            WorkspacePalette.border.setFill()
+            NSRect(x: x, y: 5, width: 1, height: bounds.height - 10).fill()
+            let time = owner.timeLabel(date)
+            let textWidth = ceil((time as NSString).size(withAttributes: [.font: tickFont]).width)
+            let labelRect = NSRect(x: x + 5, y: 7, width: textWidth + 1, height: 17)
+            if labelRect.minX >= owner.channelColumnWidth && (!showsNow || !labelRect.intersects(badge.insetBy(dx: -3, dy: 0))) {
+                guideText(time, in: labelRect, font: tickFont, color: WorkspacePalette.secondary)
+            }
         }
-        let now = Date()
-        let x = owner.channelColumnWidth + CGFloat(now.timeIntervalSince(owner.timeline.start)) * owner.pointsPerSecond - owner.offset.x
-        if now >= owner.timeline.start && now < owner.timeline.end {
-            NSColor.systemRed.setFill()
-            let label = owner.timeLabel(now) as NSString
-            let style: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold),
-                                                        .foregroundColor: NSColor.white]
-            let size = label.size(withAttributes: style)
-            let badge = NSRect(x: x - size.width / 2 - 5, y: 4, width: size.width + 10, height: 20)
+        if showsNow {
+            WorkspacePalette.live.setFill()
             NSBezierPath(roundedRect: badge, xRadius: 6, yRadius: 6).fill()
-            NSRect(x: x - 0.75, y: badge.maxY, width: 1.5, height: bounds.height - badge.maxY).fill()
-            label.draw(at: NSPoint(x: x - size.width / 2, y: badge.midY - size.height / 2), withAttributes: style)
+            NSRect(x: nowX - 0.75, y: badge.maxY, width: 1.5, height: bounds.height - badge.maxY).fill()
+            label.draw(at: NSPoint(x: nowX - size.width / 2, y: badge.midY - size.height / 2), withAttributes: style)
         }
         NSGraphicsContext.restoreGraphicsState()
-        NSColor.separatorColor.withAlphaComponent(0.6).setFill()
+        WorkspacePalette.border.setFill()
         NSRect(x: 0, y: bounds.height - 0.5, width: bounds.width, height: 0.5).fill()
     }
 }

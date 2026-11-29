@@ -38,14 +38,14 @@ struct RecordingTransportView: View {
                     .accessibilityLabel(L10n.text(needsStart ? "recordingStartPlayback" : replay ? "replayRecording" : playback.isPaused ? "resumeRecording" : "pauseRecording"))
                     .accessibilityIdentifier("recordingPlaybackToggle")
                     .disabled(library.opening || (!item.canPlay && !library.hasLocalFile(item)))
-                Text(Self.time(position)).monospacedDigit().font(.caption)
+                Text(Self.time(position)).monospacedDigit().font(.system(size: 12, weight: .medium))
                 RecordingTimeline(value: Binding(get: { position }, set: { library.seekPlayback(to: $0) }),
                                   maximum: max(duration, position, 1), enabled: !needsStart && playback.canSeek,
                                   commercialBreaks: library.commercialBreaks,
                                   onEditingChanged: { editing in library.setTimelineEditing(editing); onEditingChanged(editing) },
                                   onEditingEnded: { library.savePlaybackPosition() })
                     .frame(height: 24)
-                Text((estimated ? "≈ " : "") + Self.time(duration)).monospacedDigit().font(.caption)
+                Text((estimated ? "≈ " : "") + Self.time(duration)).monospacedDigit().font(.system(size: 12, weight: .medium))
                     .help(L10n.text(estimated ? "estimatedRecordingDuration" : "recordingDuration"))
                 PlaybackTrackMenu(playback: playback)
                 Button { library.toggleMute() } label: {

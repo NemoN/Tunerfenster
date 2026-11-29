@@ -107,6 +107,7 @@ struct TunerfensterApp: App {
                 .sheet(isPresented: $settingsVisible) { ConnectionView(fleet: fleet, updater: updater) }
         }
         .windowStyle(.hiddenTitleBar)
+        .windowToolbarStyle(.unified(showsTitle: false))
         .defaultSize(width: 1320, height: 820)
         .windowResizability(.contentMinSize)
         .commands {
@@ -294,6 +295,8 @@ private struct MonitorView: View {
                                          switchChannel: { monitor.switchFocusedChannel(direction: $0) },
                                          toggleMute: { fleet.toggleMute() }))
         .toolbar { mainToolbar }
+        .toolbarBackground(WorkspacePalette.chrome, for: .windowToolbar)
+        .toolbarBackground(.visible, for: .windowToolbar)
         .toolbar(videoOnly ? .hidden : .visible, for: .windowToolbar)
         .environmentObject(playbackWindow)
         .onChange(of: channelDrawerContext, initial: true) { _, context in
@@ -315,7 +318,7 @@ private struct MonitorView: View {
         let contentInset: CGFloat = 14
         return VStack(spacing: 0) {
             if monitor.viewingMode == .mosaic {
-                mosaicBar.padding(.horizontal, contentInset).padding(.vertical, 9)
+                mosaicBar.padding(.horizontal, contentInset).padding(.vertical, 11)
                 Divider()
             }
             if monitor.viewingMode != .recordings, let error = monitor.error {
@@ -472,11 +475,11 @@ private struct MonitorView: View {
                     }
                 }
             }
-            .font(.system(size: 12)).lineLimit(1)
-            .padding(.horizontal, 18).frame(height: 35)
-            .background(Color(nsColor: .windowBackgroundColor))
+            .font(.system(size: 13)).lineLimit(1)
+            .padding(.horizontal, 20).frame(height: 39)
+            .background(WorkspacePalette.chrome)
         }
-        .background(Color(nsColor: .textBackgroundColor))
+        .background(Color(nsColor: WorkspacePalette.canvas))
         .onChange(of: monitor.focusedID) { _, _ in choosingTVChannel = false }
         .onChange(of: gridResize.size) { _, size in
             if monitor.viewingMode == .mosaic && focusedID == nil && !visibleTiles.isEmpty && columns > 0 && !gridCanFit(columns: columns, size: size) {
@@ -490,14 +493,14 @@ private struct MonitorView: View {
     @ToolbarContentBuilder private var mainToolbar: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
             HStack(spacing: 8) {
-                Text("Tunerfenster").font(.system(size: 15, weight: .bold))
+                Text("Tunerfenster").font(.system(size: 17, weight: .bold))
                 Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
-                    .font(.system(size: 15, weight: .semibold)).foregroundStyle(.secondary)
+                    .font(.system(size: 16, weight: .semibold)).foregroundStyle(.secondary)
                 Divider().frame(height: 20).padding(.horizontal, 5)
                 ForEach(ViewingMode.allCases) { mode in
                     WorkspaceTab(title: mode.title, symbol: mode.symbol, selected: mode == monitor.viewingMode) { fleet.setMode(mode) }
                 }
-            }.fixedSize()
+            }.fixedSize().padding(.leading, 12).padding(.vertical, 4)
         }
         if #available(macOS 26, *) {
             ToolbarSpacer(.flexible, placement: .automatic)
@@ -506,7 +509,7 @@ private struct MonitorView: View {
         }
         ToolbarItem(placement: .primaryAction) {
             HStack(spacing: 8) {
-                Circle().fill(monitor.connected ? Color.green : .orange).frame(width: 8, height: 8)
+                Circle().fill(monitor.connected ? Color(nsColor: WorkspacePalette.connected) : .orange).frame(width: 8, height: 8)
                     .accessibilityLabel(L10n.text(monitor.connected ? "connected" : "disconnected"))
                 Menu {
                     ForEach(fleet.nodes) { node in
@@ -546,7 +549,7 @@ private struct MonitorView: View {
     }
 
     private var connectionColor: Color {
-        fleet.nodes.allSatisfy { $0.monitor.connected } ? .green : .orange
+        fleet.nodes.allSatisfy { $0.monitor.connected } ? Color(nsColor: WorkspacePalette.connected) : .orange
     }
     private var connectionLabel: String {
         L10n.text(fleet.nodes.allSatisfy { $0.monitor.connected } ? "connected" :
@@ -571,7 +574,8 @@ private struct MonitorView: View {
                 HStack(spacing: 0) {
                     WorkspaceTab(title: L10n.text("all") + " " + String(matchingTiles.count), selected: !onlyBusy) { onlyBusy = false }
                     WorkspaceTab(title: L10n.text("busy") + " " + String(matchingTiles.filter(isBusy).count), selected: onlyBusy) { onlyBusy = true }
-                }.fixedSize().overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.16)) }
+                }.fixedSize().workspaceSegments()
+                Divider().frame(height: 26)
                 WorkspaceMenu(title: columns == 0 ? L10n.text("autoFit") : L10n.text(columns == 1 ? "oneColumn" : "columnCount", String(columns)),
                               symbol: "square.grid.2x2") {
                     Picker(L10n.text("columns"), selection: $columns) {
@@ -592,7 +596,7 @@ private struct MonitorView: View {
                 .accessibilityLabel(L10n.text(monitor.paused ? "resume" : "pause")).help(L10n.text(monitor.paused ? "resumeHelp" : "pauseHelp"))
             Button(action: refreshWorkspace) { Image(systemName: "arrow.clockwise") }
                 .disabled(monitor.paused).accessibilityLabel(L10n.text("refresh")).help(L10n.text("refresh"))
-        }.controlSize(.large)
+        }.controlSize(.large).buttonStyle(WorkspaceButtonStyle())
     }
 
     private func serverSectionHeader(_ node: ServerFleet.Node) -> some View {
@@ -793,7 +797,7 @@ private struct TunerTile: View {
             }.padding(.horizontal, 10).frame(height: 28)
 
             ZStack {
-                if stateKey == "idle" { Color(nsColor: .windowBackgroundColor) } else { Color.black }
+                if stateKey == "idle" { Color(nsColor: WorkspacePalette.idle) } else { Color.black }
                 if active {
                     VideoSurface(playback: playback, onDoubleClick: videoDoubleClick)
                     if !playback.isPlaying {
@@ -821,7 +825,7 @@ private struct TunerTile: View {
                                 .menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true)
                                 .help(L10n.text("selectPreviewHelp"))
                             } else {
-                                Text(preview?.title ?? "").font(.system(size: 12, weight: .medium)).lineLimit(1)
+                                Text(preview?.title ?? "").font(.system(size: 13, weight: .semibold)).lineLimit(1)
                             }
                             Spacer(minLength: 4)
                             if focused { PlaybackTrackMenu(playback: playback, compact: true) }
@@ -837,9 +841,13 @@ private struct TunerTile: View {
                 } else if stateKey == "idle" {
                     Button { choosingChannel = true } label: {
                         VStack(spacing: 5) {
-                            Image(systemName: "plus.rectangle.on.rectangle").font(.title2)
+                            Image(systemName: "display").font(.system(size: 26))
+                                .overlay(alignment: .topTrailing) {
+                                    Image(systemName: "plus").font(.system(size: 13, weight: .semibold))
+                                        .padding(2).background(Color(nsColor: WorkspacePalette.idle)).offset(x: 6)
+                                }.accessibilityHidden(true)
                             Text(L10n.text("freeTuner")).font(.headline)
-                            Text(L10n.text("chooseChannel")).font(.caption).foregroundStyle(.secondary)
+                            Text(L10n.text("chooseChannel")).font(.system(size: 13)).foregroundStyle(Color(nsColor: WorkspacePalette.secondary))
                         }.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
                     }.buttonStyle(.plain)
                 } else {
@@ -876,7 +884,7 @@ private struct TunerTile: View {
                 } else {
                     Text(receptionLine(includeSignal: false, includeBitrate: false)).lineLimit(1)
                 }
-            }.font(.system(size: 10, weight: .medium)).monospacedDigit()
+            }.font(.system(size: 11, weight: .medium)).monospacedDigit()
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 10).frame(height: 24)
                 .help(receptionHelp)
@@ -884,9 +892,9 @@ private struct TunerTile: View {
                 .accessibilityLabel(receptionHelp)
             }
         }
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(Color(nsColor: WorkspacePalette.panel))
         .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(!focused && monitor.audioID == tuner.id ? Color.accentColor : .primary.opacity(0.12), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color(nsColor: !focused && monitor.audioID == tuner.id ? WorkspacePalette.blue : WorkspacePalette.border), lineWidth: 1))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(headerTuner.input.shortName), \(state), \(preview?.title ?? "")")
     }

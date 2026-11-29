@@ -7,17 +7,23 @@ struct WorkspaceSearch: View {
 
     var body: some View {
         HStack(spacing: 7) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-            TextField(title, text: $text).textFieldStyle(.plain).focused($focused)
-                .accessibilityLabel(title)
+            Image(systemName: "magnifyingglass").foregroundStyle(.primary).accessibilityHidden(true)
+            ZStack(alignment: .leading) {
+                if text.isEmpty {
+                    Text(title).foregroundStyle(Color(nsColor: WorkspacePalette.secondary))
+                        .lineLimit(1).allowsHitTesting(false).accessibilityHidden(true)
+                }
+                TextField("", text: $text).textFieldStyle(.plain).focused($focused)
+                    .accessibilityLabel(title)
+            }
             if !text.isEmpty {
                 Button { text = ""; focused = true } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel(L10n.text("clearSearch"))
             }
         }
-        .padding(.horizontal, 10).frame(height: 32)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-        .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(focused ? Color.accentColor : Color.primary.opacity(0.18)) }
+        .font(.system(size: 14)).padding(.horizontal, 12).frame(height: 34)
+        .background(Color(nsColor: WorkspacePalette.panel), in: RoundedRectangle(cornerRadius: 6))
+        .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: focused ? WorkspacePalette.blue : WorkspacePalette.controlBorder)) }
         .background {
             Button(title) { focused = true }.keyboardShortcut("f").opacity(0).accessibilityHidden(true)
         }
@@ -32,14 +38,14 @@ struct WorkspaceTab: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                if let symbol { Image(systemName: symbol) }
+            HStack(spacing: 8) {
+                if let symbol { Image(systemName: symbol).font(.system(size: 16)) }
                 Text(title)
             }
-            .font(.system(size: 13, weight: selected ? .semibold : .medium)).lineLimit(1)
-            .padding(.horizontal, 12).frame(height: 31)
-            .foregroundStyle(selected ? Color.accentColor : .primary)
-            .background(selected ? Color.accentColor.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 6))
+            .font(.system(size: 14, weight: selected ? .semibold : .medium)).lineLimit(1)
+            .padding(.horizontal, symbol == nil ? 17 : 18).frame(height: 34)
+            .foregroundStyle(selected ? Color(nsColor: WorkspacePalette.blue) : .primary)
+            .background(selected ? Color(nsColor: WorkspacePalette.tab) : .clear, in: RoundedRectangle(cornerRadius: 6))
             .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -62,7 +68,7 @@ struct ChannelGroupFilters: View {
         } label: {
             Label(L10n.text("favorites"), systemImage: group == favorite?.key ? "star.fill" : "star")
         }
-        .foregroundStyle(group == favorite?.key ? Color.accentColor : .primary)
+        .buttonStyle(WorkspaceButtonStyle(selected: group == favorite?.key))
         .accessibilityAddTraits(group == favorite?.key ? .isSelected : [])
         .disabled(favorite == nil)
     }
@@ -73,9 +79,19 @@ struct ProgrammeProgressLine: View {
     let date: Date
     var body: some View {
         HStack(spacing: 12) {
-            ProgressView(value: event.progress(at: date)).accessibilityLabel(L10n.text("programmeProgress"))
+            GeometryReader { proxy in
+                let progress = event.progress(at: date)
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color(nsColor: WorkspacePalette.idle))
+                    Capsule().fill(Color(nsColor: WorkspacePalette.blue)).frame(width: proxy.size.width * progress)
+                }
+            }.frame(height: 8)
+                .accessibilityRepresentation {
+                    ProgressView(value: event.progress(at: date))
+                        .accessibilityLabel(L10n.text("programmeProgress"))
+                }
             Text(L10n.text("minutesRemaining", String(max(0, Int(ceil((event.stop - date.timeIntervalSince1970) / 60))))))
-                .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                .font(.system(size: 12)).foregroundStyle(Color(nsColor: WorkspacePalette.secondary)).monospacedDigit()
         }
     }
 }
@@ -85,11 +101,11 @@ struct LiveIndicator: View {
     var body: some View {
         HStack(spacing: 4) {
             Circle().frame(width: 7, height: 7)
-            Text("LIVE").font(.caption.weight(.bold))
+            Text("LIVE").font(.system(size: onVideo ? 11 : 13, weight: .bold))
         }
-        .foregroundStyle(onVideo ? Color.white : Color.red)
+        .foregroundStyle(onVideo ? Color.white : Color(nsColor: WorkspacePalette.live))
         .padding(.horizontal, onVideo ? 6 : 0).padding(.vertical, onVideo ? 3 : 0)
-        .background(onVideo ? Color.red : .clear, in: RoundedRectangle(cornerRadius: 4))
+        .background(onVideo ? Color(red: 0.84, green: 0.0, blue: 0.13) : .clear, in: RoundedRectangle(cornerRadius: 4))
     }
 }
 
@@ -105,12 +121,45 @@ struct WorkspaceMenu<Content: View>: View {
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.down").font(.caption).accessibilityHidden(true)
             }
-            .padding(.horizontal, 10).frame(height: 31)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.18)) }
+            .font(.system(size: 14, weight: .medium)).padding(.horizontal, 13).frame(height: 34)
+            .background(Color(nsColor: WorkspacePalette.panel), in: RoundedRectangle(cornerRadius: 6))
+            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: WorkspacePalette.controlBorder)) }
             .contentShape(Rectangle())
         }
         .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain)
         .accessibilityLabel(title)
+    }
+}
+
+struct WorkspaceButtonStyle: ButtonStyle {
+    var prominent = false
+    var selected = false
+    var expands = false
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 14, weight: .medium))
+            .padding(.horizontal, 12)
+            .frame(minWidth: 35, maxWidth: expands ? .infinity : nil, minHeight: 34)
+            .foregroundStyle(prominent ? Color.white : selected ? Color(nsColor: WorkspacePalette.blue) : .primary)
+            .background {
+                RoundedRectangle(cornerRadius: 7)
+                    .fill(Color(nsColor: prominent ? WorkspacePalette.primaryButton : selected ? WorkspacePalette.selection : WorkspacePalette.panel))
+                    .brightness(configuration.isPressed ? -0.09 : 0)
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 7)
+                    .strokeBorder(Color(nsColor: prominent ? WorkspacePalette.primaryButton : WorkspacePalette.controlBorder))
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 7))
+            .opacity(enabled ? 1 : 0.5)
+    }
+}
+
+extension View {
+    func workspaceSegments() -> some View {
+        background(Color(nsColor: WorkspacePalette.chromeTop), in: RoundedRectangle(cornerRadius: 7))
+            .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Color(nsColor: WorkspacePalette.border)).allowsHitTesting(false) }
     }
 }

@@ -24,7 +24,7 @@ struct RecordingTimeline: NSViewRepresentable {
             if progress.width > 0 {
                 NSGraphicsContext.saveGraphicsState()
                 NSBezierPath(roundedRect: bar, xRadius: bar.height / 2, yRadius: bar.height / 2).addClip()
-                NSColor.controlAccentColor.setFill()
+                WorkspacePalette.blue.setFill()
                 NSBezierPath(rect: progress).fill()
                 NSGraphicsContext.restoreGraphicsState()
             }
@@ -46,7 +46,7 @@ struct RecordingTimeline: NSViewRepresentable {
         }
 
         override func drawKnob(_ knobRect: NSRect) {
-            (isEnabled ? NSColor.controlAccentColor : NSColor.disabledControlTextColor).setFill()
+            (isEnabled ? WorkspacePalette.blue : NSColor.disabledControlTextColor).setFill()
             NSBezierPath(roundedRect: knobRect, xRadius: 1.5, yRadius: 1.5).fill()
         }
     }

@@ -61,25 +61,50 @@ struct AppearanceButton: View {
     }
 }
 
+/// Shared by the SwiftUI workspaces and the AppKit programme grid.
+enum WorkspacePalette {
+    static let canvas = pair(0xFBFCFD, 0x1C1D20)
+    static let panel = pair(0xFEFEFF, 0x25262A)
+    static let chromeTop = pair(0xF5F6F8, 0x303137)
+    static let chromeBottom = pair(0xEDF0F4, 0x282A2E)
+    static let idle = pair(0xE9EAEE, 0x323439)
+    static let border = pair(0xD8DEE7, 0x474B54, contrastLight: 0x7B8290, contrastDark: 0x989FAB)
+    static let controlBorder = pair(0xC5CDD9, 0x636873, contrastLight: 0x767D89, contrastDark: 0xABB2BC)
+    static let secondary = pair(0x454D5E, 0xC5CAD4)
+    static let blue = pair(0x0063ED, 0x72AEFF, contrastLight: 0x0049B8, contrastDark: 0xA8D1FF)
+    static let primaryButton = pair(0x0063ED, 0x125CC4)
+    static let tab = pair(0xCFE3FD, 0x263F60)
+    static let selection = pair(0xD8E9FE, 0x283F5E)
+    static let onAir = pair(0xE9F2FE, 0x243345)
+    static let upcoming = pair(0xF2F5F9, 0x2B2D33)
+    static let live = pair(0xEE0029, 0xFF5168)
+    static let connected = pair(0x00B626, 0x50DB73)
+
+    static var chrome: LinearGradient {
+        LinearGradient(colors: [Color(nsColor: chromeTop), Color(nsColor: chromeBottom)],
+                       startPoint: .top, endPoint: .bottom)
+    }
+
+    private static func pair(_ light: Int, _ dark: Int, contrastLight: Int? = nil, contrastDark: Int? = nil) -> NSColor {
+        NSColor(name: nil) { appearance in
+            let rgb: Int
+            switch appearance.bestMatch(from: [.accessibilityHighContrastDarkAqua, .accessibilityHighContrastAqua, .darkAqua, .aqua]) {
+            case .accessibilityHighContrastDarkAqua: rgb = contrastDark ?? dark
+            case .accessibilityHighContrastAqua: rgb = contrastLight ?? light
+            case .darkAqua: rgb = dark
+            default: rgb = light
+            }
+            return NSColor(srgbRed: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+                           blue: CGFloat(rgb & 255) / 255, alpha: 1)
+        }
+    }
+}
+
 struct DetailPanelBackground: View {
     var cornerRadius: CGFloat = 8
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
     var body: some View {
         RoundedRectangle(cornerRadius: cornerRadius)
-            .fill(Color(nsColor: .controlBackgroundColor))
-            .overlay {
-                if contrast != .increased && !reduceTransparency {
-                    RoundedRectangle(cornerRadius: cornerRadius)
-                        .fill(LinearGradient(stops: [
-                            .init(color: .white.opacity(colorScheme == .dark ? 0.04 : 0.02), location: 0),
-                            .init(color: .clear, location: 0.55),
-                            .init(color: .black.opacity(0.025), location: 1)
-                        ], startPoint: .top, endPoint: .bottom))
-                }
-            }
+            .fill(Color(nsColor: WorkspacePalette.panel))
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }

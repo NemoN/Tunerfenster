@@ -42,7 +42,7 @@ struct ProgrammeGuideView: View {
                 ChannelGroupFilters(tags: model.tags, group: groupBinding)
                 Spacer(minLength: 2)
                 refreshAndCount
-            }.controlSize(.large)
+            }.controlSize(.large).buttonStyle(WorkspaceButtonStyle())
             Divider()
             dateControls
             Divider()
@@ -162,7 +162,7 @@ struct ProgrammeGuideView: View {
                         if current, let sourceMonitor {
                             ProgrammeProgressLine(event: event, date: context.date)
                             ViewThatFits(in: .horizontal) {
-                                HStack(spacing: 8) { liveActions(event, selection: selection, sourceMonitor: sourceMonitor, sourceChannel: sourceChannel) }
+                                HStack(alignment: .top, spacing: 8) { liveActions(event, selection: selection, sourceMonitor: sourceMonitor, sourceChannel: sourceChannel) }
                                 VStack(alignment: .leading, spacing: 5) { liveActions(event, selection: selection, sourceMonitor: sourceMonitor, sourceChannel: sourceChannel) }
                             }
                         } else if event.stop > context.date.timeIntervalSince1970 {
@@ -170,7 +170,7 @@ struct ProgrammeGuideView: View {
                         } else if event.hasRecording {
                             Label(L10n.text("guideScheduled"), systemImage: "record.circle")
                         }
-                        if let detail = event.details { Text(detail).font(.callout).lineSpacing(2).textSelection(.enabled) }
+                        if let detail = event.details { Text(detail).font(.system(size: 14)).lineSpacing(1.5).textSelection(.enabled) }
                         if let error = model.actionError { Text(error.localizedDescription).foregroundStyle(ThemeColors.warning) }
                         if selection.serverID == guideServerID,
                            let next = timeline.rows.first(where: { $0.id == event.channelUuid })?.events.first(where: { $0.start >= event.stop }) {
@@ -192,11 +192,11 @@ struct ProgrammeGuideView: View {
         if selection.serverID == guideServerID, let sourceChannel {
             Button { playChannel(sourceChannel) } label: {
                 Label(L10n.text("watchProgramme"), systemImage: "play.fill")
-            }.buttonStyle(.borderedProminent)
+            }.buttonStyle(WorkspaceButtonStyle(prominent: true, expands: true))
                 .disabled(!monitor.connected || monitor.paused || ChannelPlayback.target(channel: sourceChannel, tuners: monitor.tuners, choices: monitor.choices, preferredID: nil) == nil)
         }
         ProgrammeRecordingControls(recorder: sourceMonitor.recorder, event: event, connected: sourceMonitor.connected,
-                                   startedAt: sourceMonitor.recordingStartedAt(for: event)) { refreshID = UUID() }
+                                   startedAt: sourceMonitor.recordingStartedAt(for: event), expands: true) { refreshID = UUID() }
     }
 
     @ViewBuilder private func futureRecordingControls(_ event: Programme, selection: GuideSelectedProgramme,
@@ -240,8 +240,8 @@ struct ProgrammeGuideView: View {
                                      selected: Calendar.current.isDate(day, inSameDayAs: date)) { navigate(to: date) }
                     }
                 }
-            }.scrollIndicators(.hidden).frame(maxWidth: 565).frame(height: 32)
-                .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.14)).allowsHitTesting(false) }
+            }.scrollIndicators(.hidden).frame(maxWidth: 605).frame(height: 34)
+                .workspaceSegments()
             Button { changeDay(by: 1) } label: { Image(systemName: "chevron.right") }
                 .accessibilityLabel(L10n.text("guideNextDay"))
             Button { choosingDate.toggle() } label: { Image(systemName: "calendar") }
@@ -252,7 +252,7 @@ struct ProgrammeGuideView: View {
                 }
             Divider().frame(height: 23)
             Button { navigate(to: Date()) } label: { Label(L10n.text("jumpNow"), systemImage: "clock") }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(WorkspaceButtonStyle(prominent: true))
                 .contextMenu { Toggle(L10n.text("guideNow"), isOn: $nowOnly) }
             let evening = Calendar.current.date(bySettingHour: 20, minute: 15, second: 0, of: day) ?? day
             Button {
@@ -263,10 +263,10 @@ struct ProgrammeGuideView: View {
             Button { guideZoom = GuideTimelineZoom.step(guideZoom, by: -1) } label: { Image(systemName: "minus") }
                 .disabled(GuideTimelineZoom.normalized(guideZoom) <= GuideTimelineZoom.levels[0]).accessibilityLabel(L10n.text("guideZoomOut"))
             Text(GuideTimelineZoom.normalized(guideZoom).formatted(.percent.precision(.fractionLength(0)).locale(language.language.locale)))
-                .font(.caption.monospacedDigit()).frame(width: 43)
+                .font(.system(size: 13, weight: .medium).monospacedDigit()).frame(width: 46)
             Button { guideZoom = GuideTimelineZoom.step(guideZoom, by: 1) } label: { Image(systemName: "plus") }
                 .disabled(guideZoom >= (GuideTimelineZoom.levels.last ?? 1)).accessibilityLabel(L10n.text("guideZoomIn"))
-        }.controlSize(.regular)
+        }.controlSize(.regular).buttonStyle(WorkspaceButtonStyle())
     }
 
     private func navigate(to date: Date) {
@@ -318,7 +318,7 @@ struct ProgrammeGuideView: View {
     private var refreshAndCount: some View {
         HStack(spacing: 8) {
             Text(L10n.text("guideCount", String(model.events.filter { query.includes($0) }.count)))
-                .font(.caption).foregroundStyle(.secondary).fixedSize()
+                .font(.system(size: 12)).foregroundStyle(Color(nsColor: WorkspacePalette.secondary)).fixedSize()
             Button(action: refreshGuide) { Image(systemName: "arrow.clockwise") }
                 .help(L10n.text("refresh")).accessibilityLabel(L10n.text("refresh"))
             if model.loading { ProgressView().controlSize(.small) }
@@ -360,12 +360,6 @@ struct GuideLiveLayout {
 
 private extension View {
     func guidePanel() -> some View {
-        frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background { DetailPanelBackground() }
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay {
-                RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.12), lineWidth: 1)
-                    .allowsHitTesting(false).accessibilityHidden(true)
-            }
+        frame(maxWidth: .infinity, maxHeight: .infinity).recordingPanel()
     }
 }
