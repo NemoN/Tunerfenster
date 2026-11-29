@@ -3,6 +3,7 @@ import SwiftUI
 struct WorkspaceSearch: View {
     let title: String
     @Binding var text: String
+    var showsShortcut = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -19,6 +20,8 @@ struct WorkspaceSearch: View {
             if !text.isEmpty {
                 Button { text = ""; focused = true } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel(L10n.text("clearSearch"))
+            } else if showsShortcut && !focused {
+                Text(verbatim: "⌘F").font(.callout).foregroundStyle(.secondary).accessibilityHidden(true)
             }
         }
         .font(.system(size: 14)).padding(.horizontal, 12).frame(height: 34)

@@ -8,12 +8,12 @@ final class GuideLiveLayoutTests: XCTestCase {
         let size = CGSize(width: 1000, height: 600)
         let small = GuideLiveLayout(size: size, preferredWidth: 320, showsVideo: true)
         let large = GuideLiveLayout(size: size, preferredWidth: 640, showsVideo: true)
-        XCTAssertEqual(small.videoHeight - GuideLiveLayout.tileChrome, small.sidebarWidth * 9 / 16, accuracy: 0.001)
-        XCTAssertEqual(large.videoHeight - GuideLiveLayout.tileChrome, large.sidebarWidth * 9 / 16, accuracy: 0.001)
+        XCTAssertEqual(small.videoHeight, (small.sidebarWidth - 2 * small.videoInset) * 9 / 16, accuracy: 0.001)
+        XCTAssertEqual(large.videoHeight, (large.sidebarWidth - 2 * large.videoInset) * 9 / 16, accuracy: 0.001)
         XCTAssertGreaterThan(large.videoHeight, small.videoHeight)
         XCTAssertLessThan(large.timelineWidth, small.timelineWidth)
         XCTAssertEqual(large.timelineWidth + large.columnGap + large.sidebarWidth, size.width, accuracy: 0.001)
-        XCTAssertEqual(large.detailsHeight + large.rowGap + large.videoHeight, size.height, accuracy: 0.001)
+        XCTAssertEqual(large.detailsHeight + large.rowGap + large.videoHeight + large.videoInset, size.height, accuracy: 0.001)
     }
 
     func testWidthIsClampedByAvailableHeightAndDetailsWidth() {
@@ -46,7 +46,9 @@ final class GuideLiveLayoutTests: XCTestCase {
         XCTAssertTrue(timeline === view.subviews[0])
         XCTAssertFalse(video.isHidden)
         XCTAssertEqual(timeline.frame.height, 600, accuracy: 0.001)
-        XCTAssertEqual(details.frame.minX, video.frame.minX, accuracy: 0.001)
+        XCTAssertEqual(video.frame.minX - details.frame.minX, GuideLiveLayout.previewInset, accuracy: 0.001)
+        XCTAssertEqual(details.frame.maxX - video.frame.maxX, GuideLiveLayout.previewInset, accuracy: 0.001)
+        XCTAssertEqual(view.bounds.maxY - video.frame.maxY, GuideLiveLayout.previewInset, accuracy: 0.001)
         XCTAssertGreaterThan(video.frame.minY, details.frame.maxY)
         view.update(timeline: AnyView(Text("Timeline")), details: AnyView(Text("Details")), video: nil)
         view.layout()

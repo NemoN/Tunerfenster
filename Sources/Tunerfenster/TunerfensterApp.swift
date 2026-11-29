@@ -571,10 +571,10 @@ private struct MonitorView: View {
             if focusedID == nil {
                 WorkspaceSearch(title: L10n.text("mosaicSearch"), text: $mosaicSearch)
                     .frame(minWidth: 120, maxWidth: 350)
-                HStack(spacing: 0) {
-                    WorkspaceTab(title: L10n.text("all") + " " + String(matchingTiles.count), selected: !onlyBusy) { onlyBusy = false }
-                    WorkspaceTab(title: L10n.text("busy") + " " + String(matchingTiles.filter(isBusy).count), selected: onlyBusy) { onlyBusy = true }
-                }.fixedSize().workspaceSegments()
+                let busyCount = matchingTiles.filter(isBusy).count
+                WorkspaceSegmentedPicker(title: L10n.text("allTuners"), values: [false, true], selection: $onlyBusy) { busy in
+                    L10n.text(busy ? "busy" : "all") + " " + String(busy ? busyCount : matchingTiles.count)
+                }.frame(minWidth: 146, idealWidth: 182, maxWidth: 196)
                 Divider().frame(height: 26)
                 WorkspaceMenu(title: columns == 0 ? L10n.text("autoFit") : L10n.text(columns == 1 ? "oneColumn" : "columnCount", String(columns)),
                               symbol: "square.grid.2x2") {
@@ -732,7 +732,7 @@ private struct TunerTile: View {
                     } else {
                         Text(headerTuner.input.shortName)
                     }
-                }.font(.system(size: 12, weight: .medium)).lineLimit(1)
+                }.font(.system(size: 12, weight: .semibold)).lineLimit(1)
                     .help(headerTuner.input.input)
                     .accessibilityLabel(headerTuner.input.shortName)
                 if active, preview?.encrypted == true {
@@ -762,7 +762,7 @@ private struct TunerTile: View {
                     } else if !focused && stateKey == "followingMode" {
                         Image(systemName: "arrow.triangle.2.circlepath")
                             .help(state).accessibilityLabel(state)
-                    } else {
+                    } else if focused || stateKey != "idle" {
                         Text(shortState).lineLimit(1)
                             .help(state).accessibilityLabel(state)
                     }

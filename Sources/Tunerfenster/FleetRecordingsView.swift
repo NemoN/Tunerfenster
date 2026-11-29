@@ -240,7 +240,7 @@ struct FleetRecordingsView: View {
                 } else {
                     GeometryReader { geometry in
                     let columns = catalogue.columns(sort: sort, search: filters.search)
-                    let visibility = columns.visibility(inListWidth: max(0, geometry.size.width - 96))
+                    let visibility = columns.visibility(inListWidth: geometry.size.width, serverColumnWidth: 96)
                     ScrollViewReader { proxy in
                     List(selection: Binding(get: { selection }, set: { id in
                         guard let id, let item = find(id) else { return }

@@ -259,6 +259,9 @@ final class PlaybackWindow: ObservableObject {
             if focused { leaveZoom(); return nil }
         }
         if focused && !transitioning && (event.keyCode == 125 || event.keyCode == 126) {
+            // A focused channel list navigates the visible (possibly filtered) rows itself.
+            if let view = window.firstResponder as? NSView,
+               view is NSTableView || view.enclosingScrollView?.documentView is NSTableView { return event }
             switchChannel(event.keyCode == 126 ? -1 : 1)
             return nil
         }

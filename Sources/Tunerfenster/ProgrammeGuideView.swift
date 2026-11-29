@@ -37,7 +37,7 @@ struct ProgrammeGuideView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                WorkspaceSearch(title: L10n.text("guideSearch"), text: $search).frame(minWidth: 100, maxWidth: 395)
+                WorkspaceSearch(title: L10n.text("guideSearch"), text: $search, showsShortcut: true).frame(minWidth: 100, maxWidth: 395)
                 channelPicker
                 ChannelGroupFilters(tags: model.tags, group: groupBinding)
                 Spacer(minLength: 2)
@@ -52,7 +52,7 @@ struct ProgrammeGuideView: View {
                     .foregroundStyle(ThemeColors.warning)
             }
             GuideLiveSplitView(timeline: { timelinePanel },
-                               details: { programmeDetails.guidePanel() },
+                               details: { programmeDetails.clipShape(RoundedRectangle(cornerRadius: 8)) },
                                video: liveTile)
         }
         .padding(.top, 4).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -260,13 +260,26 @@ struct ProgrammeGuideView: View {
                 navigation = GuideNavigation(target: evening, isToday: false)
             } label: { Label(L10n.time(evening, seconds: false, format: clockFormat), systemImage: "clock") }
             Spacer(minLength: 4)
-            Button { guideZoom = GuideTimelineZoom.step(guideZoom, by: -1) } label: { Image(systemName: "minus") }
-                .disabled(GuideTimelineZoom.normalized(guideZoom) <= GuideTimelineZoom.levels[0]).accessibilityLabel(L10n.text("guideZoomOut"))
-            Text(GuideTimelineZoom.normalized(guideZoom).formatted(.percent.precision(.fractionLength(0)).locale(language.language.locale)))
-                .font(.system(size: 13, weight: .medium).monospacedDigit()).frame(width: 46)
-            Button { guideZoom = GuideTimelineZoom.step(guideZoom, by: 1) } label: { Image(systemName: "plus") }
-                .disabled(guideZoom >= (GuideTimelineZoom.levels.last ?? 1)).accessibilityLabel(L10n.text("guideZoomIn"))
+            HStack(spacing: 0) {
+                zoomButton(direction: -1)
+                Divider().frame(height: 19)
+                Text(GuideTimelineZoom.normalized(guideZoom).formatted(.percent.precision(.fractionLength(0)).locale(language.language.locale)))
+                    .font(.system(size: 13, weight: .medium).monospacedDigit()).frame(width: 59)
+                Divider().frame(height: 19)
+                zoomButton(direction: 1)
+            }.workspaceSegments()
         }.controlSize(.regular).buttonStyle(WorkspaceButtonStyle())
+    }
+
+    private func zoomButton(direction: Int) -> some View {
+        let next = GuideTimelineZoom.step(guideZoom, by: direction)
+        return Button { guideZoom = next } label: {
+            Image(systemName: direction < 0 ? "minus" : "plus")
+                .frame(width: 34, height: 32).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(next == GuideTimelineZoom.normalized(guideZoom))
+        .accessibilityLabel(L10n.text(direction < 0 ? "guideZoomOut" : "guideZoomIn"))
     }
 
     private func navigate(to date: Date) {
@@ -329,11 +342,12 @@ struct ProgrammeGuideView: View {
 struct GuideLiveLayout {
     static let aspect: CGFloat = 16 / 9
     static let divider: CGFloat = 11
-    static let tileChrome: CGFloat = 0
+    static let previewInset: CGFloat = 12
     private let maximumWidth: CGFloat
     let sidebarWidth: CGFloat
     let timelineWidth: CGFloat
     let videoHeight: CGFloat
+    let videoInset: CGFloat
     let detailsHeight: CGFloat
     let columnGap: CGFloat
     let rowGap: CGFloat
@@ -343,14 +357,16 @@ struct GuideLiveLayout {
         columnGap = min(Self.divider, width)
         rowGap = showsVideo ? min(Self.divider, height) : 0
         let availableWidth = max(0, width - columnGap - min(260, width / 2))
-        let availableVideoWidth = max(0, height - rowGap - min(100, height / 2) - Self.tileChrome) * Self.aspect
-        maximumWidth = showsVideo ? min(availableWidth, availableVideoWidth) : availableWidth
+        let previewBudget = max(0, height - rowGap - min(100, height / 2))
+        videoInset = showsVideo ? min(Self.previewInset, availableWidth / 2, previewBudget) : 0
+        let availableVideoWidth = (previewBudget - videoInset) * Self.aspect
+        maximumWidth = showsVideo ? min(availableWidth, availableVideoWidth + 2 * videoInset) : availableWidth
         let minimumWidth = min(220, maximumWidth)
         let preferred = preferredWidth.isFinite ? preferredWidth : 360
         sidebarWidth = min(maximumWidth, max(minimumWidth, preferred))
         timelineWidth = max(0, width - columnGap - sidebarWidth)
-        videoHeight = showsVideo ? min(height - rowGap, sidebarWidth / Self.aspect + Self.tileChrome) : 0
-        detailsHeight = max(0, height - rowGap - videoHeight)
+        videoHeight = showsVideo ? max(0, sidebarWidth - 2 * videoInset) / Self.aspect : 0
+        detailsHeight = max(0, height - rowGap - videoHeight - videoInset)
     }
 
     func clampedWidth(_ width: CGFloat) -> CGFloat {

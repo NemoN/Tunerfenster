@@ -133,38 +133,57 @@ struct TVWorkspace: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(spacing: 0) {
-                            ForEach(visible) { row in
-                                let selected = active == row.id
-                                Button { if !selected { monitor.playTVChannel(row.channel) } } label: {
-                                    HStack(spacing: 9) {
-                                        WorkspaceChannelLogo(monitor: monitor, channel: row.channel,
-                                                             unavailable: { failedLogos.insert(row.id) })
-                                            .frame(width: logosOnly ? 70 : 55, height: 34)
-                                        if !logosOnly {
-                                            VStack(alignment: .leading, spacing: 2) {
-                                                Text(row.channel.name).font(.system(size: 14, weight: .semibold))
-                                                if let event = currentEvents[row.id], event.isCurrent(at: Date()), let title = event.title {
-                                                    Text(title).font(.system(size: 12)).foregroundStyle(Color(nsColor: WorkspacePalette.secondary))
-                                                }
-                                            }.lineLimit(1)
-                                        }
-                                    }.padding(.horizontal, 8).frame(maxWidth: .infinity, alignment: .leading).frame(height: 48)
-                                        .background(selected ? Color(nsColor: WorkspacePalette.selection) : .clear)
-                                        .overlay { if selected { RoundedRectangle(cornerRadius: 7).strokeBorder(Color(nsColor: WorkspacePalette.blue), lineWidth: 1.25) } }
-                                        .contentShape(Rectangle())
-                                }.buttonStyle(.plain).accessibilityLabel(row.channel.name)
-                                    .accessibilityAddTraits(selected ? .isSelected : []).id(row.id)
-                                Divider()
-                            }
+                    List(selection: Binding<String?>(get: { active }, set: { id in
+                        guard let id, id != active, let row = visible.first(where: { $0.id == id }) else { return }
+                        monitor.playTVChannel(row.channel)
+                    })) {
+                        ForEach(visible) { row in
+                            channelRow(row, selected: row.id == active)
+                                .tag(row.id)
+                                .listRowInsets(EdgeInsets())
+                                .listRowSeparator(.hidden)
                         }
                     }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                    .accessibilityLabel(L10n.text("channelList"))
                     .onChange(of: active, initial: true) { _, id in if let id { proxy.scrollTo(id, anchor: .center) } }
                     .onChange(of: rows.map(\.id)) { _, _ in if let active { proxy.scrollTo(active, anchor: .center) } }
                 }
             }
         }.disabled(!monitor.connected || monitor.paused)
+    }
+
+    private func channelRow(_ row: TVChannelRow, selected: Bool) -> some View {
+        let event = currentEvents[row.id]
+        let title = event?.isCurrent(at: Date()) == true ? event?.title : nil
+        return HStack(spacing: 10) {
+            WorkspaceChannelLogo(monitor: monitor, channel: row.channel,
+                                 unavailable: { failedLogos.insert(row.id) })
+                .frame(width: logosOnly ? 70 : 63, height: 34)
+            if !logosOnly {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(row.channel.name).font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Color(nsColor: .labelColor))
+                    if let title {
+                        Text(title).font(.system(size: 12)).foregroundStyle(Color(nsColor: WorkspacePalette.secondary))
+                    }
+                }.lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 8).frame(maxWidth: .infinity, alignment: .leading).frame(height: 48)
+        .contentShape(Rectangle())
+        .listRowBackground(Group {
+            if selected {
+                RoundedRectangle(cornerRadius: 7).fill(Color(nsColor: WorkspacePalette.selection))
+                    .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Color(nsColor: WorkspacePalette.blue), lineWidth: 1.25) }
+            } else {
+                Color(nsColor: WorkspacePalette.panel).overlay(alignment: .bottom) { Divider() }
+            }
+        })
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(row.channel.name)
+        .accessibilityValue(title ?? "")
     }
 
     private var inspector: some View {
@@ -258,33 +277,39 @@ private struct TVPlayer: View {
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .bottom) {
-            HStack(spacing: 12) {
-                Text(preview?.title ?? tuner.input.shortName).font(.system(size: 15, weight: .semibold)).lineLimit(1)
-                if preview?.encrypted == true {
-                    Image(systemName: "key.horizontal.fill").accessibilityLabel(L10n.text("encryptedStream"))
-                }
-                if monitor.recordingInputIDs.contains(monitor.headerTuner(for: tuner).id) {
-                    Image(systemName: "record.circle.fill").foregroundStyle(.red).accessibilityLabel(L10n.text("recordingActive"))
-                }
-                if playback.isPlaying && !monitor.paused { LiveIndicator(onVideo: true) }
-                Spacer(minLength: 2)
-                Button(action: togglePause) { controlIcon(monitor.paused ? "play.fill" : "pause.fill") }
-                    .accessibilityLabel(L10n.text(monitor.paused ? "resume" : "pause"))
-                Rectangle().fill(.white.opacity(0.38)).frame(width: 1, height: 23)
-                Button { monitor.toggleAudio(tuner.id) } label: {
-                    controlIcon(monitor.audioID == tuner.id ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                }.accessibilityLabel(L10n.text(monitor.audioID == tuner.id ? "muteHelp" : "unmuteHelp"))
-                PlaybackTrackMenu(playback: playback)
-                Button { statistics.toggle() } label: { controlIcon("chart.bar.xaxis") }
-                    .accessibilityLabel(L10n.text("showStreamStatistics"))
-                Button(action: window.toggleFullScreen) { controlIcon("viewfinder") }.accessibilityLabel(L10n.text("fullScreen"))
-            }.buttonStyle(.plain).padding(.horizontal, 16).padding(.vertical, 8).background { VideoControlsBackground(edge: .bottom) }
+            GeometryReader { geometry in
+                transport(preview: preview, width: geometry.size.width)
+            }.frame(height: 46)
         }
         .overlay(alignment: .topLeading) {
             if statistics { StreamStatisticsOverlay(playback: playback) { statistics = false }.padding(10) }
         }
         .contextMenu { Button(L10n.text("chooseChannel"), action: chooseChannel) }
         .environment(\.colorScheme, .dark).foregroundStyle(.white)
+    }
+
+    private func transport(preview: Preview?, width: CGFloat) -> some View {
+        HStack(spacing: min(23, max(4, (width - 350) / 15))) {
+            Text(preview?.title ?? tuner.input.shortName).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+            if preview?.encrypted == true {
+                Image(systemName: "key.horizontal.fill").accessibilityLabel(L10n.text("encryptedStream"))
+            }
+            if monitor.recordingInputIDs.contains(monitor.headerTuner(for: tuner).id) {
+                Image(systemName: "record.circle.fill").foregroundStyle(.red).accessibilityLabel(L10n.text("recordingActive"))
+            }
+            if playback.isPlaying && !monitor.paused { LiveIndicator(onVideo: true) }
+            Spacer(minLength: 2)
+            Button(action: togglePause) { controlIcon(monitor.paused ? "play.fill" : "pause.fill") }
+                .accessibilityLabel(L10n.text(monitor.paused ? "resume" : "pause"))
+            Rectangle().fill(.white.opacity(0.38)).frame(width: 1, height: 23)
+            Button { monitor.toggleAudio(tuner.id) } label: {
+                controlIcon(monitor.audioID == tuner.id ? "speaker.wave.2.fill" : "speaker.slash.fill")
+            }.accessibilityLabel(L10n.text(monitor.audioID == tuner.id ? "muteHelp" : "unmuteHelp"))
+            PlaybackTrackMenu(playback: playback)
+            Button { statistics.toggle() } label: { controlIcon("chart.bar.xaxis") }
+                .accessibilityLabel(L10n.text("showStreamStatistics"))
+            Button(action: window.toggleFullScreen) { controlIcon("viewfinder") }.accessibilityLabel(L10n.text("fullScreen"))
+        }.buttonStyle(.plain).padding(.horizontal, 16).padding(.vertical, 8).background { VideoControlsBackground(edge: .bottom) }
     }
 
     private func controlIcon(_ symbol: String) -> some View {

@@ -79,6 +79,24 @@ final class GuideLiveSplitContainer: NSView {
         GuideLiveLayout(size: bounds.size, preferredWidth: preferredWidth, showsVideo: showsVideo)
     }
 
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        let layout = currentLayout
+        let sidebar = NSRect(x: layout.timelineWidth + layout.columnGap, y: 0,
+                             width: layout.sidebarWidth, height: bounds.height)
+        guard dirtyRect.intersects(sidebar), sidebar.width > 1, sidebar.height > 1 else { return }
+        let panel = NSBezierPath(roundedRect: sidebar.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
+        WorkspacePalette.panel.setFill()
+        panel.fill()
+        WorkspacePalette.border.setStroke()
+        panel.stroke()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
     override func layout() {
         super.layout()
         let layout = currentLayout
@@ -87,7 +105,9 @@ final class GuideLiveSplitContainer: NSView {
         setFrame(verticalHandle, NSRect(x: layout.timelineWidth, y: 0, width: layout.columnGap, height: bounds.height))
         setFrame(details, NSRect(x: sidebarX, y: 0, width: layout.sidebarWidth, height: layout.detailsHeight))
         setFrame(horizontalHandle, NSRect(x: sidebarX, y: layout.detailsHeight, width: layout.sidebarWidth, height: layout.rowGap))
-        setFrame(video, NSRect(x: sidebarX, y: layout.detailsHeight + layout.rowGap, width: layout.sidebarWidth, height: layout.videoHeight))
+        setFrame(video, NSRect(x: sidebarX + layout.videoInset, y: layout.detailsHeight + layout.rowGap,
+                               width: max(0, layout.sidebarWidth - 2 * layout.videoInset), height: layout.videoHeight))
+        needsDisplay = true
     }
 
     private func setFrame(_ view: NSView, _ frame: NSRect) {
@@ -119,8 +139,11 @@ private final class GuideLiveHandle: NSView {
     required init?(coder: NSCoder) { nil }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.tertiaryLabelColor.setFill()
-        NSBezierPath(ovalIn: NSRect(x: bounds.midX - 3, y: bounds.midY - 3, width: 6, height: 6)).fill()
+        let size = vertical ? NSSize(width: 20, height: 2) : NSSize(width: 2, height: 20)
+        let grip = NSRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
+                          width: size.width, height: size.height)
+        WorkspacePalette.border.setFill()
+        NSBezierPath(roundedRect: grip, xRadius: 1, yRadius: 1).fill()
     }
 
     private var resizeCursor: NSCursor {

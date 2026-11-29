@@ -43,12 +43,10 @@ struct RecordingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
-                HStack(spacing: 0) {
-                    ForEach(RecordingWorkspaceSection.allCases) { item in
-                        WorkspaceTab(title: item == .recordings ? item.title + " " + String(totalCount) : item.title,
-                                     selected: section == item) { section = item }
-                    }
-                }.workspaceSegments()
+                WorkspaceSegmentedPicker(title: L10n.text("recordingsMode"), values: RecordingWorkspaceSection.allCases,
+                                         selection: $section) { item in
+                    item == .recordings ? item.title + " " + String(totalCount) : item.title
+                }.frame(minWidth: 400, idealWidth: 500, maxWidth: 515)
                 Spacer(minLength: 0)
                 if fleet.hasMultipleServers {
                     Picker(L10n.text("serverList"), selection: Binding(get: { serverFilter }, set: { filter in
@@ -390,12 +388,12 @@ struct RecordingMetadataColumns {
     let date: CGFloat
     let duration: CGFloat
 
-    func visibility(inListWidth width: CGFloat) -> Visibility {
+    func visibility(inListWidth width: CGFloat, serverColumnWidth: CGFloat = 0) -> Visibility {
         // One decision for the whole list, independent of each row's indentation.
         let listInsets: CGFloat = 32
-        let minimumTitleWidth: CGFloat = 160
+        let minimumTitleWidth: CGFloat = 220
         let base = listInsets + minimumTitleWidth
-        if width >= base + channel + date + duration + 70 { return .all }
+        if width >= base + channel + date + duration + serverColumnWidth + 70 { return .all }
         if width >= base + duration + 58 { return .durationOnly }
         return .titleOnly
     }

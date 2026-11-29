@@ -88,7 +88,8 @@ final class RecordingListStateTests: XCTestCase {
         let columns = RecordingMetadataColumns(items: [recording])
         XCTAssertEqual(columns.visibility(inListWidth: 1000), .all)
         XCTAssertEqual(columns.visibility(inListWidth: 400), .durationOnly)
-        XCTAssertEqual(columns.visibility(inListWidth: 280), .titleOnly)
+        XCTAssertEqual(columns.visibility(inListWidth: 350), .titleOnly)
+        XCTAssertEqual(columns.visibility(inListWidth: 400, serverColumnWidth: 96), .durationOnly)
         var previous = RecordingMetadataColumns.Visibility.titleOnly
         for width in stride(from: 280, through: 1000, by: 1) {
             let current = columns.visibility(inListWidth: CGFloat(width))
