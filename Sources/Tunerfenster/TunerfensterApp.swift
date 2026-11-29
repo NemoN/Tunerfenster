@@ -315,10 +315,11 @@ private struct MonitorView: View {
     }
 
     private var monitorContent: some View {
-        let contentInset: CGFloat = 14
+        let mode = monitor.viewingMode
+        let contentInset: CGFloat = mode == .recordings ? 0 : mode == .mosaic ? 16 : 10
         return VStack(spacing: 0) {
             if monitor.viewingMode == .mosaic {
-                mosaicBar.padding(.horizontal, contentInset).padding(.vertical, 11)
+                mosaicBar.padding(.horizontal, contentInset).padding(.vertical, 9)
                 Divider()
             }
             if monitor.viewingMode != .recordings, let error = monitor.error {
@@ -375,7 +376,7 @@ private struct MonitorView: View {
                                 VStack(spacing: 0) {
                                     serverSectionHeader(node)
                                     if !tiles.isEmpty {
-                                        LazyVGrid(columns: Array(repeating: GridItem(.fixed(fit.width), spacing: 10), count: fit.columns), alignment: .center, spacing: 10) {
+                                        LazyVGrid(columns: Array(repeating: GridItem(.fixed(fit.width), spacing: GridFit.gap), count: fit.columns), alignment: .center, spacing: GridFit.gap) {
                                             ForEach(tiles) { tile in
                                                 TunerTile(tuner: tile.tuner, monitor: node.monitor,
                                                           playback: node.monitor.player(for: tile.tuner.id), focused: false) {
@@ -393,7 +394,7 @@ private struct MonitorView: View {
                         placeholder(title: L10n.text(mosaicSearch.isEmpty ? "allIdle" : "noMatchingTuners"), detail: L10n.text(mosaicSearch.isEmpty ? "allIdleDetail" : "changeMosaicFilter"), symbol: "tv", loading: false)
                     } else {
                         let fit = GridFit.calculate(count: visibleTiles.count, width: geometry.size.width, height: geometry.size.height, preferredColumns: columns)
-                        LazyVGrid(columns: Array(repeating: GridItem(.fixed(fit.width), spacing: 10), count: fit.columns), alignment: .center, spacing: 10) {
+                        LazyVGrid(columns: Array(repeating: GridItem(.fixed(fit.width), spacing: GridFit.gap), count: fit.columns), alignment: .center, spacing: GridFit.gap) {
                             ForEach(visibleTiles) { tile in
                                 TunerTile(tuner: tile.tuner, monitor: tile.server.monitor,
                                           playback: tile.server.monitor.player(for: tile.tuner.id), focused: false,
@@ -419,7 +420,7 @@ private struct MonitorView: View {
                     ))
                 } else {
                     let fit = GridFit.calculate(count: visible.count, width: geometry.size.width, height: geometry.size.height, preferredColumns: focusedID == nil ? columns : 1)
-                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(fit.width), spacing: 10), count: fit.columns), alignment: .center, spacing: 10) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(fit.width), spacing: GridFit.gap), count: fit.columns), alignment: .center, spacing: GridFit.gap) {
                         ForEach(visible) { tuner in
                             TunerTile(tuner: tuner, monitor: monitor, playback: monitor.player(for: tuner.id), focused: focusedID == tuner.id) {
                                 monitor.focus(tuner.id)
@@ -437,7 +438,9 @@ private struct MonitorView: View {
                 }
                 }
             }
-            .padding(.horizontal, contentInset).padding(.vertical, 10)
+            .padding(.horizontal, contentInset)
+            .padding(.top, mode == .recordings ? 6 : mode == .mosaic ? 8 : 10)
+            .padding(.bottom, mode == .recordings ? 0 : mode == .tv ? 12 : 14)
             .overlayPreferenceValue(FocusedVideoBounds.self) { anchor in
                 if monitor.viewingMode == .tv, externalChannels, let anchor {
                     GeometryReader { geometry in
@@ -493,14 +496,14 @@ private struct MonitorView: View {
     @ToolbarContentBuilder private var mainToolbar: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
             HStack(spacing: 8) {
-                Text("Tunerfenster").font(.system(size: 17, weight: .bold))
+                Text("Tunerfenster").font(.system(size: 17, weight: .bold)).foregroundStyle(Color(nsColor: WorkspacePalette.ink))
                 Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
                     .font(.system(size: 16, weight: .semibold)).foregroundStyle(.secondary)
                 Divider().frame(height: 20).padding(.horizontal, 5)
                 ForEach(ViewingMode.allCases) { mode in
                     WorkspaceTab(title: mode.title, symbol: mode.symbol, selected: mode == monitor.viewingMode) { fleet.setMode(mode) }
                 }
-            }.fixedSize().padding(.leading, 12).padding(.vertical, 4)
+            }.fixedSize().padding(.leading, 12).padding(.vertical, 2)
         }
         if #available(macOS 26, *) {
             ToolbarSpacer(.flexible, placement: .automatic)
@@ -732,7 +735,7 @@ private struct TunerTile: View {
                     } else {
                         Text(headerTuner.input.shortName)
                     }
-                }.font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                }.font(.system(size: 13, weight: .semibold)).lineLimit(1)
                     .help(headerTuner.input.input)
                     .accessibilityLabel(headerTuner.input.shortName)
                 if active, preview?.encrypted == true {
@@ -825,7 +828,7 @@ private struct TunerTile: View {
                                 .menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true)
                                 .help(L10n.text("selectPreviewHelp"))
                             } else {
-                                Text(preview?.title ?? "").font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                                Text(preview?.title ?? "").font(.system(size: 14, weight: .semibold)).lineLimit(1)
                             }
                             Spacer(minLength: 4)
                             if focused { PlaybackTrackMenu(playback: playback, compact: true) }
@@ -884,7 +887,7 @@ private struct TunerTile: View {
                 } else {
                     Text(receptionLine(includeSignal: false, includeBitrate: false)).lineLimit(1)
                 }
-            }.font(.system(size: 11, weight: .medium)).monospacedDigit()
+            }.font(.system(size: 11.5, weight: .medium)).monospacedDigit()
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 10).frame(height: 24)
                 .help(receptionHelp)

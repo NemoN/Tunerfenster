@@ -255,6 +255,7 @@ enum Snapshot {
 }
 
 struct GridFit {
+    static let gap = 8.0
     let columns: Int
     let rows: Int
     let width: Double
@@ -271,8 +272,8 @@ struct GridFit {
         let columns = min(columns, maximum)
         let rows = groupedRows(counts: counts, columns: columns)
         let available = height - Double(counts.count) * 40 - Double(max(0, counts.count - 1)) * 8
-        let cellW = (width - Double(columns - 1) * 10) / Double(columns)
-        let cellH = (available - Double(max(0, rows - counts.filter { $0 > 0 }.count)) * 10) / Double(rows)
+        let cellW = (width - Double(columns - 1) * gap) / Double(columns)
+        let cellH = (available - Double(max(0, rows - counts.filter { $0 > 0 }.count)) * gap) / Double(rows)
         return cellW >= 112 && cellH >= 90
     }
 
@@ -285,8 +286,8 @@ struct GridFit {
         for columns in choices {
             let rows = groupedRows(counts: counts, columns: columns)
             let available = height - Double(counts.count) * 40 - Double(max(0, counts.count - 1)) * 8
-            let cellW = max(0, (width - Double(columns - 1) * 10) / Double(columns))
-            let cellH = max(0, (available - Double(max(0, rows - counts.filter { $0 > 0 }.count)) * 10) / Double(rows))
+            let cellW = max(0, (width - Double(columns - 1) * gap) / Double(columns))
+            let cellH = max(0, (available - Double(max(0, rows - counts.filter { $0 > 0 }.count)) * gap) / Double(rows))
             let videoH = max(0, min(cellH - 52, cellW * 9 / 16))
             let area = videoH * videoH * 16 / 9
             if area > bestArea { bestArea = area; best = GridFit(columns: columns, rows: rows, width: cellW, height: cellH) }
@@ -298,14 +299,13 @@ struct GridFit {
         guard count > 0, columns > 0 else { return false }
         let columns = min(columns, count)
         let rows = Int(ceil(Double(count) / Double(columns)))
-        let cellW = (width - Double(columns - 1) * 10) / Double(columns)
-        let cellH = (height - Double(rows - 1) * 10) / Double(rows)
+        let cellW = (width - Double(columns - 1) * gap) / Double(columns)
+        let cellH = (height - Double(rows - 1) * gap) / Double(rows)
         return cellW >= 112 && cellH >= 90
     }
 
     static func calculate(count: Int, width: Double, height: Double, preferredColumns: Int = 0) -> GridFit {
         guard count > 0 else { return GridFit(columns: 1, rows: 1, width: max(0, width), height: max(0, height)) }
-        let gap = 10.0
         let chrome = 52.0
         var best = GridFit(columns: 1, rows: count, width: 0, height: 0)
         var bestArea = -1.0

@@ -35,16 +35,16 @@ struct ProgrammeGuideView: View {
     private var timeline: GuideTimeline { model.timeline(for: nowOnly ? Date() : day) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 10) {
                 WorkspaceSearch(title: L10n.text("guideSearch"), text: $search, showsShortcut: true).frame(minWidth: 100, maxWidth: 395)
                 channelPicker
                 ChannelGroupFilters(tags: model.tags, group: groupBinding)
                 Spacer(minLength: 2)
                 refreshAndCount
-            }.controlSize(.large).buttonStyle(WorkspaceButtonStyle())
+            }.padding(.horizontal, 6).controlSize(.large).buttonStyle(WorkspaceButtonStyle())
             Divider()
-            dateControls
+            dateControls.padding(.horizontal, 6)
             Divider()
             if let filterError { Text(filterError).foregroundStyle(.secondary).font(.caption) }
             if let error = model.error {
@@ -54,8 +54,9 @@ struct ProgrammeGuideView: View {
             GuideLiveSplitView(timeline: { timelinePanel },
                                details: { programmeDetails.clipShape(RoundedRectangle(cornerRadius: 8)) },
                                video: liveTile)
+                .padding(.top, 4)
         }
-        .padding(.top, 4).frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: refreshTrigger) { _, _ in refreshGuide() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
             updateClock(afterWake: true)
@@ -148,7 +149,7 @@ struct ProgrammeGuideView: View {
                     (liveStream?.serverID == selection.serverID ? liveStream?.channel : nil)
                 TimelineView(.periodic(from: .now, by: 15)) { context in
                     let current = event.isCurrent(at: context.date)
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             if let sourceMonitor, let sourceChannel, sourceChannel.hasLogoReference {
                                 WorkspaceChannelLogo(monitor: sourceMonitor, channel: sourceChannel, nameFallback: true)
@@ -175,8 +176,10 @@ struct ProgrammeGuideView: View {
                         if selection.serverID == guideServerID,
                            let next = timeline.rows.first(where: { $0.id == event.channelUuid })?.events.first(where: { $0.start >= event.stop }) {
                             Divider()
-                            Text(L10n.text("guideNextProgramme").uppercased()).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                            ProgrammeSummary(event: next, clockFormat: clockFormat, prominent: false)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(L10n.text("guideNextProgramme").uppercased()).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                ProgrammeSummary(event: next, clockFormat: clockFormat, prominent: false)
+                            }
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(14)
                 }
@@ -230,18 +233,25 @@ struct ProgrammeGuideView: View {
         HStack(spacing: 6) {
             Button { changeDay(by: -1) } label: { Image(systemName: "chevron.left") }
                 .accessibilityLabel(L10n.text("guidePreviousDay"))
-            ScrollView(.horizontal) {
-                HStack(spacing: 0) {
-                    ForEach(0..<7, id: \.self) { offset in
-                        let today = Calendar.current.startOfDay(for: Date())
-                        let date = Calendar.current.date(byAdding: .day, value: offset, to: today) ?? today
-                        let label = date.formatted(.dateTime.weekday(.abbreviated).day().locale(language.language.locale))
-                        WorkspaceTab(title: offset == 0 ? L10n.text("guideToday") + " · " + label : label,
-                                     selected: Calendar.current.isDate(day, inSameDayAs: date)) { navigate(to: date) }
-                    }
-                }
-            }.scrollIndicators(.hidden).frame(maxWidth: 605).frame(height: 34)
-                .workspaceSegments()
+            GeometryReader { geometry in
+                let calendar = Calendar.current
+                let today = calendar.startOfDay(for: Date())
+                let selected = calendar.dateComponents([.day], from: today, to: calendar.startOfDay(for: day)).day
+                ScrollView(.horizontal) {
+                    HStack(spacing: 0) {
+                        ForEach(0..<7, id: \.self) { offset in
+                            let date = calendar.date(byAdding: .day, value: offset, to: today) ?? today
+                            let label = date.formatted(.dateTime.weekday(.abbreviated).day().locale(language.language.locale))
+                            WorkspaceTab(title: offset == 0 ? L10n.text("guideToday") + " · " + label : label,
+                                         selected: selected == offset, fillsWidth: true) { navigate(to: date) }
+                                .fixedSize(horizontal: offset == 0, vertical: true)
+                                .overlay(alignment: .leading) {
+                                    if offset > 0, selected != offset, selected != offset - 1 { WorkspaceSegmentDivider() }
+                                }
+                        }
+                    }.frame(minWidth: geometry.size.width)
+                }.scrollIndicators(.hidden)
+            }.frame(maxWidth: 572).frame(height: 33).workspaceSegments()
             Button { changeDay(by: 1) } label: { Image(systemName: "chevron.right") }
                 .accessibilityLabel(L10n.text("guideNextDay"))
             Button { choosingDate.toggle() } label: { Image(systemName: "calendar") }

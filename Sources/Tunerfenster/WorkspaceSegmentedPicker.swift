@@ -1,8 +1,38 @@
 import SwiftUI
 import AppKit
 
-/// The AppKit control exposes the selected bezel color while handling keyboard focus and VoiceOver.
-struct WorkspaceSegmentedPicker<Value: Hashable>: NSViewRepresentable {
+struct WorkspaceSegmentedPicker<Value: Hashable>: View {
+    let title: String
+    let values: [Value]
+    @Binding var selection: Value
+    let label: (Value) -> String
+
+    var body: some View {
+        NativeSegments(title: title, values: values, selection: $selection, label: label)
+            .overlay {
+                // Match the native equal-width hit regions. AppKit owns input, focus and accessibility.
+                HStack(spacing: 0) {
+                    ForEach(values.indices, id: \.self) { index in
+                        let value = values[index]
+                        let selected = value == selection
+                        Text(label(value)).font(.system(size: 14, weight: selected ? .semibold : .medium))
+                            .lineLimit(1)
+                            .foregroundStyle(Color(nsColor: selected ? WorkspacePalette.blue : WorkspacePalette.ink))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(selected ? Color(nsColor: WorkspacePalette.tab) : .clear,
+                                        in: RoundedRectangle(cornerRadius: 6))
+                            .overlay(alignment: .leading) {
+                                if index > 0, !selected, values[index - 1] != selection { WorkspaceSegmentDivider() }
+                            }
+                    }
+                }
+                .workspaceSegments().allowsHitTesting(false).accessibilityHidden(true)
+            }
+            .frame(height: 33)
+    }
+}
+
+private struct NativeSegments<Value: Hashable>: NSViewRepresentable {
     let title: String
     let values: [Value]
     @Binding var selection: Value
@@ -14,7 +44,7 @@ struct WorkspaceSegmentedPicker<Value: Hashable>: NSViewRepresentable {
         let control = NSSegmentedControl()
         control.trackingMode = .selectOne
         control.segmentStyle = .rounded
-        control.segmentDistribution = .fill
+        control.segmentDistribution = .fillEqually
         control.selectedSegmentBezelColor = WorkspacePalette.tab
         control.controlSize = .large
         control.font = .systemFont(ofSize: 14, weight: .medium)
@@ -30,18 +60,19 @@ struct WorkspaceSegmentedPicker<Value: Hashable>: NSViewRepresentable {
             let text = label(value)
             if control.label(forSegment: index) != text { control.setLabel(text, forSegment: index) }
         }
-        control.selectedSegment = values.firstIndex(of: selection) ?? -1
+        let selected = values.firstIndex(of: selection) ?? -1
+        if control.selectedSegment != selected { control.selectedSegment = selected }
         control.setAccessibilityLabel(title)
         control.isEnabled = context.environment.isEnabled
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSSegmentedControl, context: Context) -> CGSize? {
-        CGSize(width: proposal.width ?? nsView.intrinsicContentSize.width, height: 34)
+        CGSize(width: proposal.width ?? nsView.intrinsicContentSize.width, height: 33)
     }
 
     final class Coordinator: NSObject {
-        var picker: WorkspaceSegmentedPicker
-        init(_ picker: WorkspaceSegmentedPicker) { self.picker = picker }
+        var picker: NativeSegments
+        init(_ picker: NativeSegments) { self.picker = picker }
 
         @objc func selectSegment(_ sender: NSSegmentedControl) {
             guard picker.values.indices.contains(sender.selectedSegment) else { return }

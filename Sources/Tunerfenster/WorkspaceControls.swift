@@ -24,7 +24,7 @@ struct WorkspaceSearch: View {
                 Text(verbatim: "⌘F").font(.callout).foregroundStyle(.secondary).accessibilityHidden(true)
             }
         }
-        .font(.system(size: 14)).padding(.horizontal, 12).frame(height: 34)
+        .font(.system(size: 14.5)).padding(.horizontal, 12).frame(height: 33)
         .background(Color(nsColor: WorkspacePalette.searchField), in: RoundedRectangle(cornerRadius: 6))
         .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: focused ? WorkspacePalette.blue : WorkspacePalette.controlBorder)) }
         .background {
@@ -37,6 +37,7 @@ struct WorkspaceTab: View {
     let title: String
     var symbol: String? = nil
     let selected: Bool
+    var fillsWidth = false
     let action: () -> Void
 
     var body: some View {
@@ -46,7 +47,7 @@ struct WorkspaceTab: View {
                 Text(title)
             }
             .font(.system(size: 14, weight: selected ? .semibold : .medium)).lineLimit(1)
-            .padding(.horizontal, symbol == nil ? 17 : 18).frame(height: 34)
+            .padding(.horizontal, symbol == nil ? 15 : 18).frame(maxWidth: fillsWidth ? .infinity : nil).frame(height: 33)
             .foregroundStyle(selected ? Color(nsColor: WorkspacePalette.blue) : .primary)
             .background(selected ? Color(nsColor: WorkspacePalette.tab) : .clear, in: RoundedRectangle(cornerRadius: 6))
             .contentShape(Rectangle())
@@ -57,6 +58,7 @@ struct WorkspaceTab: View {
 struct ChannelGroupFilters: View {
     let tags: [GuideTag]
     @Binding var group: String
+    var maximumWidth: CGFloat = 208
 
     var body: some View {
         WorkspaceMenu(title: tags.first(where: { $0.key == group })?.val ?? L10n.text("guideAllGroups"), symbol: "square.3.layers.3d") {
@@ -64,7 +66,7 @@ struct ChannelGroupFilters: View {
                 Text(L10n.text("guideAllGroups")).tag("")
                 ForEach(tags) { Text($0.val).tag($0.key) }
             }.pickerStyle(.inline)
-        }.frame(minWidth: 95, idealWidth: 176, maxWidth: 205)
+        }.frame(minWidth: 95, idealWidth: 176, maxWidth: maximumWidth)
         let favorite = tags.first(where: \.isFavorites)
         Button {
             if let favorite { group = group == favorite.key ? "" : favorite.key }
@@ -124,7 +126,7 @@ struct WorkspaceMenu<Content: View>: View {
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.down").font(.caption).accessibilityHidden(true)
             }
-            .font(.system(size: 14, weight: .medium)).padding(.horizontal, 13).frame(height: 34)
+            .font(.system(size: 14, weight: .medium)).padding(.horizontal, 13).frame(height: 33)
             .background(Color(nsColor: WorkspacePalette.control), in: RoundedRectangle(cornerRadius: 6))
             .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: WorkspacePalette.controlBorder)) }
             .contentShape(Rectangle())
@@ -144,7 +146,7 @@ struct WorkspaceButtonStyle: ButtonStyle {
         configuration.label
             .font(.system(size: 14, weight: .medium))
             .padding(.horizontal, 12)
-            .frame(minWidth: 35, maxWidth: expands ? .infinity : nil, minHeight: 34)
+            .frame(minWidth: 35, maxWidth: expands ? .infinity : nil, minHeight: 33)
             .foregroundStyle(prominent ? Color.white : selected ? Color(nsColor: WorkspacePalette.blue) : .primary)
             .background {
                 RoundedRectangle(cornerRadius: 7)
@@ -157,6 +159,13 @@ struct WorkspaceButtonStyle: ButtonStyle {
             }
             .contentShape(RoundedRectangle(cornerRadius: 7))
             .opacity(enabled ? 1 : 0.5)
+    }
+}
+
+struct WorkspaceSegmentDivider: View {
+    var body: some View {
+        Rectangle().fill(Color(nsColor: WorkspacePalette.controlBorder)).frame(width: 1, height: 19)
+            .accessibilityHidden(true)
     }
 }
 

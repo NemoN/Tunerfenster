@@ -181,8 +181,8 @@ struct FleetRecordingsView: View {
                     Text(L10n.text("myRecordings")).font(.system(size: 15, weight: .bold))
                     Spacer()
                     if catalogue.loading { ProgressView().controlSize(.small) }
-                }.padding(.horizontal, 12).padding(.top, 12)
-                Divider().padding(.horizontal, 12)
+                }.padding(.horizontal, 22).padding(.top, 13)
+                Divider().padding(.horizontal, 20)
                 if offline.downloadingID != nil {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)

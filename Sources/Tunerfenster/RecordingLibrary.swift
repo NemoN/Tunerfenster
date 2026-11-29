@@ -44,8 +44,10 @@ struct SavedRecording: Decodable, Equatable, Identifiable, Sendable {
     var watched: Double? = nil
     var progress: RecordingProgress { .init(playposition: playposition, playcount: playcount, watched: watched) }
     var id: String { uuid }
+    private var baseTitle: String? { text(disp_title) ?? title?.localized }
+    var programmeTitle: String { baseTitle ?? L10n.text("untitledRecording") }
     var name: String {
-        guard let base = text(disp_title) ?? title?.localized else { return L10n.text("untitledRecording") }
+        guard let base = baseTitle else { return L10n.text("untitledRecording") }
         return RecordingTitle.display(base, subtitle: subtitleText, detail: detail)
     }
     var detail: String? { text(disp_description) ?? description?.localized ?? text(disp_summary) ?? summary?.localized }

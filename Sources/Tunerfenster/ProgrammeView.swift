@@ -117,7 +117,7 @@ struct ProgrammeView: View {
     }
 
     private var programmeContent: some View {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
                 TimelineView(.periodic(from: .now, by: 15)) { context in
                     programmeHeader(current: monitor.programme?.current(at: context.date))
                 }
@@ -138,7 +138,7 @@ struct ProgrammeView: View {
                     TimelineView(.periodic(from: .now, by: 15)) { context in
                         let current = monitor.programme?.current(at: context.date)
                         let next = monitor.programme?.next(at: context.date)
-                        VStack(alignment: .leading, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 8) {
                             if let current {
                                 programme(current, label: "programmeNow", prominent: true)
                                 if !titleOnly {
@@ -200,7 +200,7 @@ struct ProgrammeView: View {
     }
 
     private func programme(_ event: Programme, label: String, prominent: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             if !prominent { Text(L10n.text(label).uppercased()).font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
             ProgrammeSummary(event: event, clockFormat: clockFormat, prominent: prominent, titleOnly: titleOnly)
         }

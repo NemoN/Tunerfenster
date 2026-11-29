@@ -46,7 +46,7 @@ struct RecordingFilterBar: View {
                 Button(L10n.text("refreshRecordings"), action: refresh)
             } label: { Image(systemName: "ellipsis") }.menuIndicator(.hidden)
                 .fixedSize().accessibilityLabel(L10n.text("moreActions"))
-        }.controlSize(.large)
+        }.padding(.horizontal, 16).controlSize(.large)
         .onChange(of: channels) { _, values in
             if !filters.channel.isEmpty && !values.contains(filters.channel) { filters.channel = "" }
         }
@@ -82,7 +82,7 @@ extension View {
                 Color(nsColor: WorkspacePalette.panel)
                 if selected {
                     RoundedRectangle(cornerRadius: 6)
-                        .fill(Color(nsColor: WorkspacePalette.onAir))
+                        .fill(Color(nsColor: WorkspacePalette.selection))
                         .padding(.horizontal, 5).padding(.vertical, 1)
                 }
             })

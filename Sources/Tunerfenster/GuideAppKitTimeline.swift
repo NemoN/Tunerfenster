@@ -58,11 +58,11 @@ struct GuideAppKitTimelineView: NSViewRepresentable {
 
 @MainActor
 final class GuideNativeTimeline: NSView {
-    static let channelWidth: CGFloat = 207
+    static let channelWidth: CGFloat = 201
     static let channelLogoWidth: CGFloat = 51
     static let headerHeight: CGFloat = 30
-    static let rowHeight: CGFloat = 56
-    static let basePointsPerSecond: CGFloat = 360 / 3600
+    static let rowHeight: CGFloat = 49
+    static let basePointsPerSecond: CGFloat = 166 / 3600
     private let scroll = NSScrollView()
     private let canvas = GuideNativeCanvas()
     private let headers = GuideNativeHeaders()
@@ -92,7 +92,7 @@ final class GuideNativeTimeline: NSView {
     private(set) var logosOnly = false
     private(set) var zoomScale: Double = 1
     var pointsPerSecond: CGFloat { Self.basePointsPerSecond * CGFloat(zoomScale) }
-    var tickInterval: TimeInterval { zoomScale < 1 ? 1800 : zoomScale < 2 ? 900 : 600 }
+    var tickInterval: TimeInterval { zoomScale < 1 ? 3600 : zoomScale <= 2 ? 1800 : 900 }
 
     override var isFlipped: Bool { true }
     var offset: NSPoint { scroll.contentView.bounds.origin }
@@ -466,12 +466,12 @@ private final class GuideNativeCanvas: NSView {
                 }
                 let textWidth = max(0, rect.maxX - textX - 6)
                 let subtitle = event.subtitle.flatMap { !$0.isEmpty && $0 != event.title ? $0 : nil }
-                let top = rect.minY + (subtitle == nil ? 17 : 8)
+                let top = subtitle == nil ? rect.midY - 9 : rect.minY + 5
                 guideText(event.title ?? "–", in: NSRect(x: textX, y: top, width: textWidth, height: 18),
-                          font: .systemFont(ofSize: 14, weight: .semibold), color: .labelColor)
+                          font: .systemFont(ofSize: 15, weight: .semibold), color: WorkspacePalette.ink)
                 if let subtitle {
-                    guideText(subtitle, in: NSRect(x: textX, y: rect.minY + 28, width: textWidth, height: 16),
-                              font: .systemFont(ofSize: 12), color: WorkspacePalette.secondary)
+                    guideText(subtitle, in: NSRect(x: textX, y: rect.minY + 24, width: textWidth, height: 16),
+                              font: .systemFont(ofSize: 13), color: WorkspacePalette.secondary)
                 }
                 if clipped > 1 && clipped < rect.width - 1 {
                     let fade = NSRect(x: rect.minX + clipped, y: rect.minY, width: 14, height: rect.height)
@@ -530,7 +530,7 @@ private final class GuideNativeHeaders: NSView, NSViewToolTipOwner {
             let y = CGFloat(index) * GuideNativeTimeline.rowHeight - owner.offset.y
             let logo = owner.logo(for: row.id)
             if let image = logo {
-                let box = NSRect(x: 8, y: y + 7, width: GuideNativeTimeline.channelLogoWidth, height: 42)
+                let box = NSRect(x: 8, y: y + 5, width: GuideNativeTimeline.channelLogoWidth, height: GuideNativeTimeline.rowHeight - 10)
                 let scale = min(box.width / image.size.width, box.height / image.size.height)
                 let size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
                 let imageRect = NSRect(x: box.midX - size.width / 2, y: box.midY - size.height / 2,
@@ -545,14 +545,14 @@ private final class GuideNativeHeaders: NSView, NSViewToolTipOwner {
                            from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             }
             if !owner.logosOnly, let number = row.channel?.number, number > 0 {
-                guideText(number.formatted(.number.grouping(.never)), in: NSRect(x: 65, y: y + 20, width: owner.numberColumnWidth, height: 16),
+                guideText(number.formatted(.number.grouping(.never)), in: NSRect(x: 65, y: y + (GuideNativeTimeline.rowHeight - 16) / 2, width: owner.numberColumnWidth, height: 16),
                           font: .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular),
                           color: .secondaryLabelColor, alignment: .right)
             }
             if !owner.logosOnly {
                 let nameX = 65 + owner.numberColumnWidth + 6
-                guideText(row.name, in: NSRect(x: nameX, y: y + 19, width: max(0, bounds.width - 8 - nameX), height: 19),
-                          font: .systemFont(ofSize: NSFont.systemFontSize), color: .labelColor)
+                guideText(row.name, in: NSRect(x: nameX, y: y + (GuideNativeTimeline.rowHeight - 19) / 2, width: max(0, bounds.width - 8 - nameX), height: 19),
+                          font: .systemFont(ofSize: 14), color: WorkspacePalette.ink)
             }
             WorkspacePalette.border.setFill()
             NSRect(x: 0, y: y + GuideNativeTimeline.rowHeight - 0.5, width: bounds.width, height: 0.5).fill()

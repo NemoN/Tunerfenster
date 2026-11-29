@@ -41,12 +41,12 @@ struct RecordingsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
                 WorkspaceSegmentedPicker(title: L10n.text("recordingsMode"), values: RecordingWorkspaceSection.allCases,
                                          selection: $section) { item in
                     item == .recordings ? item.title + " " + String(totalCount) : item.title
-                }.frame(minWidth: 400, idealWidth: 500, maxWidth: 515)
+                }.frame(minWidth: 400, idealWidth: 490, maxWidth: 500)
                 Spacer(minLength: 0)
                 if fleet.hasMultipleServers {
                     Picker(L10n.text("serverList"), selection: Binding(get: { serverFilter }, set: { filter in
@@ -62,11 +62,12 @@ struct RecordingsView: View {
                     .labelsHidden().frame(maxWidth: 180)
                     .help(L10n.text("selectServerHelp"))
                 }
-            }
+            }.padding(.horizontal, 16)
             if let management = section.managementSection {
                 RecordingManagementView(sources: sources, preferredServerID: fleet.activeID,
                                         showServerNames: fleet.hasMultipleServers,
                                         section: management, refreshID: managementRefreshID)
+                    .padding(.horizontal, 16)
             } else if fleet.hasMultipleServers && serverFilter == .all {
                 FleetRecordingsView(fleet: fleet, library: library, sources: sources, refreshID: managementRefreshID, totalCount: $totalCount)
             } else {
@@ -119,8 +120,8 @@ struct RecordingsView: View {
                     Text(L10n.text("myRecordings")).font(.system(size: 15, weight: .bold))
                     Spacer()
                     if library.loading { ProgressView().controlSize(.small) }
-                }.padding(.horizontal, 12).padding(.top, 12)
-                Divider().padding(.horizontal, 12)
+                }.padding(.horizontal, 22).padding(.top, 13)
+                Divider().padding(.horizontal, 20)
                 if offline.downloadingID != nil {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
@@ -196,7 +197,7 @@ struct RecordingsView: View {
                                     }
                                 }
                             }
-                        }.listStyle(.inset).scrollContentBackground(.hidden).accessibilityLabel(L10n.text("recordingsMode"))
+                        }.listStyle(.inset).padding(.horizontal, 8).scrollContentBackground(.hidden).accessibilityLabel(L10n.text("recordingsMode"))
                             .contextMenu(forSelectionType: String.self) { _ in } primaryAction: { ids in
                                 guard ids.count == 1, let id = ids.first,
                                       let item = library.displayItems.first(where: { $0.id == id }), item.canPlay || library.hasLocalFile(item) else { return }
@@ -505,7 +506,7 @@ struct RecordingPlayerView: View {
                     Divider().frame(height: 32)
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(item.name).font(.system(size: 18, weight: .bold)).lineLimit(2).textSelection(.enabled)
+                    Text(item.programmeTitle).font(.system(size: 18, weight: .bold)).lineLimit(2).textSelection(.enabled)
                     Text([item.subtitleText, item.channelname, item.dateLabel].compactMap { $0 }.joined(separator: " · "))
                         .font(.system(size: 14)).foregroundStyle(Color(nsColor: WorkspacePalette.secondary)).lineLimit(1)
                 }
@@ -516,9 +517,9 @@ struct RecordingPlayerView: View {
                     Button(L10n.text("fullScreen")) { playbackWindow.toggleFullScreen() }.disabled(needsStart)
                     Button(L10n.text("deleteRecording"), role: .destructive) { library.requestDeletion(item) }.disabled(!library.canDelete(item))
                 } label: { Image(systemName: "ellipsis") }.menuIndicator(.hidden).fixedSize().accessibilityLabel(L10n.text("moreActions"))
-            }.padding(12)
+            }.padding(.horizontal, 16).padding(.vertical, 10)
             player(item)
-                .padding(.horizontal, 10).padding(.bottom, 2)
+                .padding(.horizontal, 12).padding(.bottom, 2)
         }
         .recordingPanel()
     }

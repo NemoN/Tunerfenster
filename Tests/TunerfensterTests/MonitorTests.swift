@@ -184,8 +184,8 @@ final class MonitorTests: XCTestCase {
                 for preferred in [0, 1, 4, 6] {
                     let fit = GridFit.calculate(count: count, width: width, height: height, preferredColumns: preferred)
                     XCTAssertGreaterThanOrEqual(fit.columns * fit.rows, count)
-                    XCTAssertLessThanOrEqual(fit.width * Double(fit.columns) + Double(fit.columns - 1) * 10, width + 0.001)
-                    XCTAssertLessThanOrEqual(fit.height * Double(fit.rows) + Double(fit.rows - 1) * 10, height + 0.001)
+                    XCTAssertLessThanOrEqual(fit.width * Double(fit.columns) + Double(fit.columns - 1) * GridFit.gap, width + 0.001)
+                    XCTAssertLessThanOrEqual(fit.height * Double(fit.rows) + Double(fit.rows - 1) * GridFit.gap, height + 0.001)
                 }
             }
         }

@@ -13,7 +13,7 @@ final class GroupedGridFitTests: XCTestCase {
         let fit = GridFit.calculateGroups(counts: counts, width: 1200, height: 800, preferredColumns: 4)
         XCTAssertEqual(fit.columns, 4)
         XCTAssertEqual(fit.rows, 6)
-        XCTAssertEqual(fit.height * 6 + 4 * 10 + 2 * 40 + 8, 800, accuracy: 0.001)
+        XCTAssertEqual(fit.height * 6 + 4 * GridFit.gap + 2 * 40 + 8, 800, accuracy: 0.001)
         XCTAssertTrue(GridFit.canFitGroups(counts: counts, width: 1200, height: 800, columns: 4))
         XCTAssertFalse(GridFit.canFitGroups(counts: counts, width: 1200, height: 400, columns: 4))
     }

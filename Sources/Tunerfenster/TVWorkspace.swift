@@ -34,9 +34,9 @@ struct TVWorkspace: View {
                 HStack(spacing: 10) {
                     if !externalChannels {
                         WorkspaceSearch(title: L10n.text("tvChannelSearch"), text: $search)
-                            .frame(minWidth: 110, maxWidth: 355)
+                            .frame(minWidth: 110, maxWidth: 356)
                             .onChange(of: search) { _, value in if !value.isEmpty { listVisible = true } }
-                        ChannelGroupFilters(tags: tags, group: groupBinding)
+                        ChannelGroupFilters(tags: tags, group: groupBinding, maximumWidth: 232)
                             .onChange(of: group) { _, _ in listVisible = true }
                     }
                     Spacer(minLength: 0)
@@ -60,7 +60,7 @@ struct TVWorkspace: View {
                     .popover(isPresented: $compactDetails) { inspector.frame(width: 310, height: 480).padding(8) }
                 }.controlSize(.large).buttonStyle(WorkspaceButtonStyle())
                 Divider()
-                HStack(spacing: 10) {
+                HStack(spacing: 14) {
                     if !externalChannels && listVisible {
                         channelList.frame(width: logosOnly ? 92 : min(242, max(178, geometry.size.width * 0.18)))
                             .recordingPanel()
@@ -88,6 +88,7 @@ struct TVWorkspace: View {
                         .anchorPreference(key: FocusedVideoBounds.self, value: .bounds) { $0 }
                     if detailsVisible && !narrow { inspector.frame(width: min(330, geometry.size.width * 0.245)) }
                 }
+                .padding(.bottom, geometry.size.height >= 550 ? 18 : 0)
             }
         }
         .task(id: "\(serverID)|\(monitor.connected)|\(monitor.channelIconRevision)|\(externalChannels)|\(reload)") {
@@ -147,8 +148,8 @@ struct TVWorkspace: View {
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
                     .accessibilityLabel(L10n.text("channelList"))
-                    .onChange(of: active, initial: true) { _, id in if let id { proxy.scrollTo(id, anchor: .center) } }
-                    .onChange(of: rows.map(\.id)) { _, _ in if let active { proxy.scrollTo(active, anchor: .center) } }
+                    .onChange(of: active, initial: true) { _, id in if let id { proxy.scrollTo(id) } }
+                    .onChange(of: rows.map(\.id)) { _, _ in if let active { proxy.scrollTo(active) } }
                 }
             }
         }.disabled(!monitor.connected || monitor.paused)
@@ -171,7 +172,7 @@ struct TVWorkspace: View {
                 }.lineLimit(1)
             }
         }
-        .padding(.horizontal, 8).frame(maxWidth: .infinity, alignment: .leading).frame(height: 48)
+        .padding(.horizontal, 8).frame(maxWidth: .infinity, alignment: .leading).frame(height: 46)
         .contentShape(Rectangle())
         .listRowBackground(Group {
             if selected {
@@ -195,7 +196,8 @@ struct TVWorkspace: View {
                 } label: {
                     Text(L10n.text("receptionDetails")).font(.system(size: 15, weight: .bold))
                 }
-            }.padding(12).frame(maxWidth: .infinity, alignment: .leading).recordingPanel()
+            }.padding(.horizontal, 16).padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading).recordingPanel()
         }
     }
 }
