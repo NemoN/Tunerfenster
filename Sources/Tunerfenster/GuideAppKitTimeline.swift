@@ -475,7 +475,7 @@ private final class GuideNativeCanvas: NSView {
                 }
                 if clipped > 1 && clipped < rect.width - 1 {
                     let fade = NSRect(x: rect.minX + clipped, y: rect.minY, width: 14, height: rect.height)
-                    NSGradient(starting: NSColor.labelColor.withAlphaComponent(0.18), ending: .clear)?.draw(in: fade, angle: 0)
+                    NSGradient(starting: NSColor.black.withAlphaComponent(0.18), ending: .clear)?.draw(in: fade, angle: 0)
                 }
                 NSGraphicsContext.restoreGraphicsState()
             }
@@ -614,8 +614,9 @@ private final class GuideNativeClock: NSView {
             }
         }
         if showsNow {
-            WorkspacePalette.live.setFill()
+            WorkspacePalette.timeBadge.setFill()
             NSBezierPath(roundedRect: badge, xRadius: 6, yRadius: 6).fill()
+            WorkspacePalette.live.setFill()
             NSRect(x: nowX - 0.75, y: badge.maxY, width: 1.5, height: bounds.height - badge.maxY).fill()
             label.draw(at: NSPoint(x: nowX - size.width / 2, y: badge.midY - size.height / 2), withAttributes: style)
         }

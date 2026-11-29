@@ -63,29 +63,32 @@ struct AppearanceButton: View {
 
 /// Shared by the SwiftUI workspaces and the AppKit programme grid.
 enum WorkspacePalette {
-    static let canvas = pair(0xFBFCFD, 0x1C1D20)
-    static let panel = pair(0xFEFEFF, 0x25262A)
-    static let chromeTop = pair(0xF5F6F8, 0x303137)
-    static let chromeBottom = pair(0xEDF0F4, 0x282A2E)
-    static let idle = pair(0xE9EAEE, 0x323439)
-    static let border = pair(0xD8DEE7, 0x474B54, contrastLight: 0x7B8290, contrastDark: 0x989FAB)
-    static let controlBorder = pair(0xC5CDD9, 0x636873, contrastLight: 0x767D89, contrastDark: 0xABB2BC)
-    static let secondary = pair(0x454D5E, 0xC5CAD4)
-    static let blue = pair(0x0063ED, 0x72AEFF, contrastLight: 0x0049B8, contrastDark: 0xA8D1FF)
-    static let primaryButton = pair(0x0063ED, 0x125CC4)
-    static let tab = pair(0xCFE3FD, 0x263F60)
-    static let selection = pair(0xD8E9FE, 0x283F5E)
-    static let onAir = pair(0xE9F2FE, 0x243345)
-    static let upcoming = pair(0xF2F5F9, 0x2B2D33)
-    static let live = pair(0xEE0029, 0xFF5168)
-    static let connected = pair(0x00B626, 0x50DB73)
+    static let canvas = pair(0xFBFCFD, 0x10151C)
+    static let panel = pair(0xFEFEFF, 0x1B222C)
+    static let searchField = pair(0xFEFEFF, 0x151C25)
+    static let control = pair(0xFEFEFF, 0x283340)
+    static let chromeTop = pair(0xF5F6F8, 0x252E39)
+    static let chromeBottom = pair(0xEDF0F4, 0x1F2731)
+    static let idle = pair(0xE9EAEE, 0x26313D)
+    static let border = pair(0xD8DEE7, 0x364351, contrastLight: 0x7B8290, contrastDark: 0x989FAB)
+    static let controlBorder = pair(0xC5CDD9, 0x556578, contrastLight: 0x767D89, contrastDark: 0xABB2BC)
+    static let secondary = pair(0x454D5E, 0xB5C2D1)
+    static let blue = pair(0x0063ED, 0x92C2FF, contrastLight: 0x0049B8, contrastDark: 0xA8D1FF)
+    static let primaryButton = pair(0x0063ED, 0x3669A3)
+    static let tab = pair(0xCFE3FD, 0x293F59)
+    static let selection = pair(0xD8E9FE, 0x2C4563)
+    static let onAir = pair(0xE9F2FE, 0x243343)
+    static let upcoming = pair(0xF2F5F9, 0x202934)
+    static let live = pair(0xEE0029, 0xFF8B98)
+    static let timeBadge = pair(0xEE0029, 0xA13849, contrastDark: 0x852D3D)
+    static let connected = pair(0x00B626, 0x78CA9D)
 
     static var chrome: LinearGradient {
         LinearGradient(colors: [Color(nsColor: chromeTop), Color(nsColor: chromeBottom)],
                        startPoint: .top, endPoint: .bottom)
     }
 
-    private static func pair(_ light: Int, _ dark: Int, contrastLight: Int? = nil, contrastDark: Int? = nil) -> NSColor {
+    fileprivate static func pair(_ light: Int, _ dark: Int, contrastLight: Int? = nil, contrastDark: Int? = nil) -> NSColor {
         NSColor(name: nil) { appearance in
             let rgb: Int
             switch appearance.bestMatch(from: [.accessibilityHighContrastDarkAqua, .accessibilityHighContrastAqua, .darkAqua, .aqua]) {
@@ -171,10 +174,10 @@ enum ThemeColors {
         return color.withAlphaComponent(max(color.alphaComponent, 0.6))
     })
 
-    static let recording = Color(red: 0.70, green: 0.06, blue: 0.09)
-    static let recordingPulse = Color(red: 0.55, green: 0.03, blue: 0.05)
+    static let recording = Color(nsColor: WorkspacePalette.pair(0xB30F17, 0xFF8B98, contrastDark: 0xFFC1C9))
+    static let recordingPulse = Color(nsColor: WorkspacePalette.pair(0x8C080D, 0xE47887, contrastDark: 0xFFAFBB))
     static let active = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .systemGreen :
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? WorkspacePalette.connected :
             NSColor(calibratedRed: 0.06, green: 0.40, blue: 0.18, alpha: 1)
     })
 

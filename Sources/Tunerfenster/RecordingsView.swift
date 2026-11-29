@@ -1,13 +1,15 @@
 import SwiftUI
 
 struct LocalRecordingBadge: View {
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
         Text("LOCAL")
             .font(.system(size: 9, weight: .semibold))
             .foregroundStyle(.white)
             .padding(.horizontal, 3)
             .padding(.vertical, 1)
-            .background(Color(nsColor: .systemRed), in: RoundedRectangle(cornerRadius: 2))
+            .background(Color(nsColor: scheme == .dark ? WorkspacePalette.tab : .systemRed), in: RoundedRectangle(cornerRadius: 2))
             .fixedSize()
             .layoutPriority(1)
             .help(L10n.text("offlineAvailable"))

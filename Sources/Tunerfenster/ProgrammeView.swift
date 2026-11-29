@@ -368,7 +368,7 @@ struct RecordingButtonStyle: ButtonStyle {
             .frame(maxWidth: expands ? .infinity : nil, minHeight: compact ? 26 : 34)
             .foregroundStyle(color)
             .background {
-                RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: WorkspacePalette.panel))
+                RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: WorkspacePalette.control))
                     .brightness(configuration.isPressed ? -0.08 : 0)
             }
             .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: WorkspacePalette.controlBorder)) }

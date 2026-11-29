@@ -22,7 +22,7 @@ struct WorkspaceSearch: View {
             }
         }
         .font(.system(size: 14)).padding(.horizontal, 12).frame(height: 34)
-        .background(Color(nsColor: WorkspacePalette.panel), in: RoundedRectangle(cornerRadius: 6))
+        .background(Color(nsColor: WorkspacePalette.searchField), in: RoundedRectangle(cornerRadius: 6))
         .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: focused ? WorkspacePalette.blue : WorkspacePalette.controlBorder)) }
         .background {
             Button(title) { focused = true }.keyboardShortcut("f").opacity(0).accessibilityHidden(true)
@@ -122,7 +122,7 @@ struct WorkspaceMenu<Content: View>: View {
                 Image(systemName: "chevron.down").font(.caption).accessibilityHidden(true)
             }
             .font(.system(size: 14, weight: .medium)).padding(.horizontal, 13).frame(height: 34)
-            .background(Color(nsColor: WorkspacePalette.panel), in: RoundedRectangle(cornerRadius: 6))
+            .background(Color(nsColor: WorkspacePalette.control), in: RoundedRectangle(cornerRadius: 6))
             .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: WorkspacePalette.controlBorder)) }
             .contentShape(Rectangle())
         }
@@ -145,7 +145,7 @@ struct WorkspaceButtonStyle: ButtonStyle {
             .foregroundStyle(prominent ? Color.white : selected ? Color(nsColor: WorkspacePalette.blue) : .primary)
             .background {
                 RoundedRectangle(cornerRadius: 7)
-                    .fill(Color(nsColor: prominent ? WorkspacePalette.primaryButton : selected ? WorkspacePalette.selection : WorkspacePalette.panel))
+                    .fill(Color(nsColor: prominent ? WorkspacePalette.primaryButton : selected ? WorkspacePalette.selection : WorkspacePalette.control))
                     .brightness(configuration.isPressed ? -0.09 : 0)
             }
             .overlay {
