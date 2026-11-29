@@ -2,6 +2,14 @@ import XCTest
 @testable import Tunerfenster
 
 final class GroupedGridFitTests: XCTestCase {
+    func testSmallTwentyTunerWindowHasRoomForTileControls() {
+        let fit = GridFit.calculate(count: 20, width: 668, height: 352, preferredColumns: 5)
+        XCTAssertGreaterThanOrEqual(fit.width, 120)
+        XCTAssertGreaterThanOrEqual(fit.height, 66)
+        XCTAssertGreaterThanOrEqual(fit.rows * fit.columns, 20)
+        XCTAssertLessThanOrEqual(fit.height * Double(fit.rows) + Double(fit.rows - 1) * GridFit.gap, 352.001)
+    }
+
     func testRowsAreCalculatedSeparatelyForEachServer() {
         XCTAssertEqual(GridFit.groupedRows(counts: [14, 8], columns: 4), 6)
         XCTAssertEqual(GridFit.groupedRows(counts: [3, 3], columns: 4), 2)

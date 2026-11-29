@@ -186,6 +186,7 @@ private struct MonitorView: View {
     @StateObject private var gridResize = GridResizeState()
     @State private var choosingTVChannel = false
     @State private var mosaicSearch = ""
+    @State private var compactToolbar = false
     @AppStorage("tvExternalChannelList") private var externalChannels = false
     @AppStorage(AppAppearance.preferenceKey) private var appearance = AppAppearance.system
     @State private var workspaceRecordingCount = 0
@@ -294,10 +295,11 @@ private struct MonitorView: View {
                                          leaveZoom: { fleet.leaveZoom() },
                                          switchChannel: { monitor.switchFocusedChannel(direction: $0) },
                                          toggleMute: { fleet.toggleMute() }))
+        .onGeometryChange(for: Bool.self) { $0.size.width < 920 } action: { compactToolbar = $0 }
         .toolbar { mainToolbar }
         .toolbarBackground(WorkspacePalette.chrome, for: .windowToolbar)
         .toolbarBackground(.visible, for: .windowToolbar)
-        .toolbar(videoOnly ? .hidden : .visible, for: .windowToolbar)
+        .toolbar(videoOnly || compactToolbar ? .hidden : .visible, for: .windowToolbar)
         .environmentObject(playbackWindow)
         .onChange(of: channelDrawerContext, initial: true) { _, context in
             playbackWindow.setChannelDrawerContext(context)
@@ -318,6 +320,16 @@ private struct MonitorView: View {
         let mode = monitor.viewingMode
         let contentInset: CGFloat = mode == .recordings ? 0 : mode == .mosaic ? 16 : 10
         return VStack(spacing: 0) {
+            if compactToolbar {
+                HStack(spacing: 6) {
+                    modeTabs
+                    Spacer(minLength: 4)
+                    serverControls
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 38).background(WorkspacePalette.chrome)
+                Divider()
+            }
             if monitor.viewingMode == .mosaic {
                 mosaicBar.padding(.horizontal, contentInset).padding(.vertical, 9)
                 Divider()
@@ -346,7 +358,7 @@ private struct MonitorView: View {
             Group {
                 if monitor.viewingMode == .epg {
                     ProgrammeGuideView(monitor: monitor, refreshTrigger: monitor.guideRefreshID,
-                                       guideServerID: fleet.activeID, liveStream: fleet.guideStream,
+                                       guideServerID: fleet.activeID, compact: compactToolbar, liveStream: fleet.guideStream,
                                        hasLiveStream: fleet.guideTile != nil,
                                        playChannel: { fleet.playGuideChannel($0) },
                                        liveTile: (showGuideLiveVideo ? fleet.guideTile : nil).map { tile in
@@ -379,7 +391,7 @@ private struct MonitorView: View {
                                         LazyVGrid(columns: Array(repeating: GridItem(.fixed(fit.width), spacing: GridFit.gap), count: fit.columns), alignment: .center, spacing: GridFit.gap) {
                                             ForEach(tiles) { tile in
                                                 TunerTile(tuner: tile.tuner, monitor: node.monitor,
-                                                          playback: node.monitor.player(for: tile.tuner.id), focused: false) {
+                                                          playback: node.monitor.player(for: tile.tuner.id), focused: false, compact: fit.width < 185) {
                                                     fleet.focus(tile)
                                                 }.frame(width: fit.width, height: max(90, fit.height))
                                             }
@@ -398,7 +410,7 @@ private struct MonitorView: View {
                             ForEach(visibleTiles) { tile in
                                 TunerTile(tuner: tile.tuner, monitor: tile.server.monitor,
                                           playback: tile.server.monitor.player(for: tile.tuner.id), focused: false,
-                                          serverName: fleet.hasMultipleServers ? tile.server.profile.label : nil) {
+                                          serverName: fleet.hasMultipleServers ? tile.server.profile.label : nil, compact: fit.width < 185) {
                                     fleet.focus(tile)
                                 }
                                 .frame(width: fit.width, height: fit.height)
@@ -422,7 +434,7 @@ private struct MonitorView: View {
                     let fit = GridFit.calculate(count: visible.count, width: geometry.size.width, height: geometry.size.height, preferredColumns: focusedID == nil ? columns : 1)
                     LazyVGrid(columns: Array(repeating: GridItem(.fixed(fit.width), spacing: GridFit.gap), count: fit.columns), alignment: .center, spacing: GridFit.gap) {
                         ForEach(visible) { tuner in
-                            TunerTile(tuner: tuner, monitor: monitor, playback: monitor.player(for: tuner.id), focused: focusedID == tuner.id) {
+                            TunerTile(tuner: tuner, monitor: monitor, playback: monitor.player(for: tuner.id), focused: focusedID == tuner.id, compact: focusedID != tuner.id && fit.width < 185) {
                                 monitor.focus(tuner.id)
                             }
                             .frame(width: fit.width, height: fit.height)
@@ -500,9 +512,7 @@ private struct MonitorView: View {
                 Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
                     .font(.system(size: 16, weight: .semibold)).foregroundStyle(.secondary)
                 Divider().frame(height: 20).padding(.horizontal, 5)
-                ForEach(ViewingMode.allCases) { mode in
-                    WorkspaceTab(title: mode.title, symbol: mode.symbol, selected: mode == monitor.viewingMode) { fleet.setMode(mode) }
-                }
+                modeTabs
             }.fixedSize().padding(.leading, 12).padding(.vertical, 2)
         }
         if #available(macOS 26, *) {
@@ -511,44 +521,56 @@ private struct MonitorView: View {
             ToolbarItem(placement: .automatic) { Spacer() }
         }
         ToolbarItem(placement: .primaryAction) {
-            HStack(spacing: 8) {
-                Circle().fill(monitor.connected ? Color(nsColor: WorkspacePalette.connected) : .orange).frame(width: 8, height: 8)
-                    .accessibilityLabel(L10n.text(monitor.connected ? "connected" : "disconnected"))
-                Menu {
-                    ForEach(fleet.nodes) { node in
-                        Button { fleet.activate(node.id) } label: {
-                            if node.id == fleet.activeID { Label(node.profile.label, systemImage: "checkmark") }
-                            else { Text(node.profile.label) }
-                        }
-                        .disabled(node.monitor.connection.address != node.profile.address || node.monitor.connection.username != node.profile.username)
-                    }
-                } label: {
-                    Text(fleet.activeNode.profile.label).lineLimit(1)
-                }.fixedSize().help(L10n.text("selectServerHelp"))
-                Divider().frame(height: 18)
-                Button { settingsVisible = true } label: { Image(systemName: "gearshape") }
-                    .help(L10n.text("settings")).accessibilityLabel(L10n.text("settings"))
-                Menu {
-                    Button(L10n.text("fullScreen"), action: playbackWindow.toggleFullScreen)
-                    Button(L10n.text("refresh"), action: refreshWorkspace)
-                    Button(L10n.text("managementTitle")) { recordingSection = .planned; fleet.setMode(.recordings) }
-                    if monitor.canSelectFocusedTuner {
-                        Picker(L10n.text("tvTuner"), selection: Binding(get: { focusedID ?? "" }, set: monitor.selectFocusedTuner)) {
-                            ForEach(monitor.tuners) { Text(monitor.headerTuner(for: $0).input.shortName).tag($0.id) }
-                        }
-                    }
-                    Divider()
-                    Picker(L10n.text("appearance"), selection: $appearance) {
-                        ForEach(AppAppearance.allCases) { Text($0.title).tag($0) }
-                    }
-                    Picker(L10n.text("language"), selection: $language.language) {
-                        ForEach(AppLanguage.allCases) { Text($0.name).tag($0) }
-                    }
-                    PollingIntervalMenu(monitor: monitor) { settingsVisible = true }
-                } label: { Image(systemName: "ellipsis") }
-                    .menuIndicator(.hidden).accessibilityLabel(L10n.text("moreActions"))
-            }.buttonStyle(.borderless)
+            serverControls
         }
+    }
+
+    private var modeTabs: some View {
+        ForEach(ViewingMode.allCases) { mode in
+            WorkspaceTab(title: mode.title, symbol: compactToolbar ? nil : mode.symbol, selected: mode == monitor.viewingMode) {
+                fleet.setMode(mode)
+            }
+        }
+    }
+
+    private var serverControls: some View {
+        HStack(spacing: 8) {
+            Circle().fill(monitor.connected ? Color(nsColor: WorkspacePalette.connected) : .orange).frame(width: 8, height: 8)
+                .accessibilityLabel(L10n.text(monitor.connected ? "connected" : "disconnected"))
+            Menu {
+                ForEach(fleet.nodes) { node in
+                    Button { fleet.activate(node.id) } label: {
+                        if node.id == fleet.activeID { Label(node.profile.label, systemImage: "checkmark") }
+                        else { Text(node.profile.label) }
+                    }
+                    .disabled(node.monitor.connection.address != node.profile.address || node.monitor.connection.username != node.profile.username)
+                }
+            } label: {
+                Text(fleet.activeNode.profile.label).lineLimit(1).frame(maxWidth: compactToolbar ? 100 : nil)
+            }.fixedSize().help(L10n.text("selectServerHelp"))
+            Divider().frame(height: 18)
+            Button { settingsVisible = true } label: { Image(systemName: "gearshape") }
+                .help(L10n.text("settings")).accessibilityLabel(L10n.text("settings"))
+            Menu {
+                Button(L10n.text("fullScreen"), action: playbackWindow.toggleFullScreen)
+                Button(L10n.text("refresh"), action: refreshWorkspace)
+                Button(L10n.text("managementTitle")) { recordingSection = .planned; fleet.setMode(.recordings) }
+                if monitor.canSelectFocusedTuner {
+                    Picker(L10n.text("tvTuner"), selection: Binding(get: { focusedID ?? "" }, set: monitor.selectFocusedTuner)) {
+                        ForEach(monitor.tuners) { Text(monitor.headerTuner(for: $0).input.shortName).tag($0.id) }
+                    }
+                }
+                Divider()
+                Picker(L10n.text("appearance"), selection: $appearance) {
+                    ForEach(AppAppearance.allCases) { Text($0.title).tag($0) }
+                }
+                Picker(L10n.text("language"), selection: $language.language) {
+                    ForEach(AppLanguage.allCases) { Text($0.name).tag($0) }
+                }
+                PollingIntervalMenu(monitor: monitor) { settingsVisible = true }
+            } label: { Image(systemName: "ellipsis") }
+                .menuIndicator(.hidden).accessibilityLabel(L10n.text("moreActions"))
+        }.buttonStyle(.borderless)
     }
 
     private var connectionColor: Color {
@@ -691,6 +713,7 @@ private struct TunerTile: View {
     @ObservedObject var playback: Playback
     let focused: Bool
     var serverName: String? = nil
+    var compact = false
     let toggleFocus: () -> Void
     @State private var choosingChannel = false
     @State private var showingReception = false
@@ -771,22 +794,28 @@ private struct TunerTile: View {
                     }
                 }.font(.system(size: 10, weight: .semibold)).foregroundStyle(stateColor)
                     .fixedSize(horizontal: true, vertical: false)
-                Button { choosingChannel.toggle() } label: { Image(systemName: "list.bullet") }
-                    .buttonStyle(.plain).help(L10n.text("chooseChannel"))
-                    .accessibilityLabel(L10n.text("chooseChannelFor", headerTuner.input.shortName))
-                    .popover(isPresented: $choosingChannel, arrowEdge: .bottom) {
-                        ChannelSelectionView(monitor: monitor, tuner: tuner) { choosingChannel = false }
+                if compact {
+                    Menu {
+                        Button(L10n.text("chooseChannel")) { choosingChannel = true }
+                        Button(L10n.text("receptionDetails")) { showingReception = true }
+                        Button(L10n.text("enlargeTuner"), action: toggleFocus)
+                    } label: {
+                        Image(systemName: "ellipsis").frame(width: 22, height: 20)
                     }
-                Button { showingReception.toggle() } label: { Image(systemName: "info.circle") }
-                    .buttonStyle(.plain).help(L10n.text("receptionDetails"))
-                    .accessibilityLabel(L10n.text("receptionFor", headerTuner.input.shortName))
-                    .popover(isPresented: $showingReception, arrowEdge: .bottom) {
-                        ReceptionDetailsView(monitor: monitor, tuner: tuner)
-                    }
-                if monitor.viewingMode != .tv { Button(action: toggleFocus) {
-                    Image(systemName: focused ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                }.buttonStyle(.plain).help(focused ? L10n.text("showAllTuners") : L10n.text("enlargeTuner"))
-                    .accessibilityLabel(focused ? L10n.text("showAllTuners") : L10n.text("enlargeNamedTuner", headerTuner.input.shortName)) }
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+                    .accessibilityLabel(L10n.text("moreActions")).help(L10n.text("moreActions"))
+                } else {
+                    Button { choosingChannel.toggle() } label: { Image(systemName: "list.bullet") }
+                        .buttonStyle(.plain).help(L10n.text("chooseChannel"))
+                        .accessibilityLabel(L10n.text("chooseChannelFor", headerTuner.input.shortName))
+                    Button { showingReception.toggle() } label: { Image(systemName: "info.circle") }
+                        .buttonStyle(.plain).help(L10n.text("receptionDetails"))
+                        .accessibilityLabel(L10n.text("receptionFor", headerTuner.input.shortName))
+                    if monitor.viewingMode != .tv { Button(action: toggleFocus) {
+                        Image(systemName: focused ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                    }.buttonStyle(.plain).help(focused ? L10n.text("showAllTuners") : L10n.text("enlargeTuner"))
+                        .accessibilityLabel(focused ? L10n.text("showAllTuners") : L10n.text("enlargeNamedTuner", headerTuner.input.shortName)) }
+                }
                 if focused {
                     Button { showingStatistics.toggle() } label: {
                         Image(systemName: "chart.bar.xaxis")
@@ -797,7 +826,13 @@ private struct TunerTile: View {
                     .accessibilityLabel(L10n.text(showingStatistics ? "hideStreamStatistics" : "showStreamStatistics"))
                     .accessibilityValue(L10n.text(showingStatistics ? "visible" : "hidden"))
                 }
-            }.padding(.horizontal, 10).frame(height: 28)
+            }.padding(.horizontal, compact ? 6 : 10).frame(height: compact ? 23 : 28)
+            .popover(isPresented: $choosingChannel, arrowEdge: .bottom) {
+                ChannelSelectionView(monitor: monitor, tuner: tuner) { choosingChannel = false }
+            }
+            .popover(isPresented: $showingReception, arrowEdge: .bottom) {
+                ReceptionDetailsView(monitor: monitor, tuner: tuner)
+            }
 
             ZStack {
                 if stateKey == "idle" { Color(nsColor: WorkspacePalette.idle) } else { Color.black }
@@ -846,16 +881,21 @@ private struct TunerTile: View {
                     }
                 } else if stateKey == "idle" {
                     Button { choosingChannel = true } label: {
-                        VStack(spacing: 5) {
-                            Image(systemName: "display").font(.system(size: 26))
-                                .overlay(alignment: .topTrailing) {
-                                    Image(systemName: "plus").font(.system(size: 13, weight: .semibold))
-                                        .padding(2).background(Color(nsColor: WorkspacePalette.idle)).offset(x: 6)
-                                }.accessibilityHidden(true)
-                            Text(L10n.text("freeTuner")).font(.headline)
-                            Text(L10n.text("chooseChannel")).font(.system(size: 13)).foregroundStyle(Color(nsColor: WorkspacePalette.secondary))
-                        }.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
+                        if compact {
+                            Label(L10n.text("freeTuner"), systemImage: "display").font(.callout.weight(.medium))
+                                .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+                        } else {
+                            VStack(spacing: 5) {
+                                Image(systemName: "display").font(.system(size: 26))
+                                    .overlay(alignment: .topTrailing) {
+                                        Image(systemName: "plus").font(.system(size: 13, weight: .semibold))
+                                            .padding(2).background(Color(nsColor: WorkspacePalette.idle)).offset(x: 6)
+                                    }.accessibilityHidden(true)
+                                Text(L10n.text("freeTuner")).font(.headline)
+                                Text(L10n.text("chooseChannel")).font(.system(size: 13)).foregroundStyle(Color(nsColor: WorkspacePalette.secondary))
+                            }.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+                        }
+                    }.buttonStyle(.plain).help(L10n.text("chooseChannel"))
                 } else {
                     VStack(spacing: 6) {
                         Image(systemName: !monitor.connected ? "wifi.slash" : headerTuner.hasOwnPreview ? "play.rectangle" : headerTuner.hasEPG ? "list.bullet.rectangle" : "tv")
@@ -885,14 +925,15 @@ private struct TunerTile: View {
                     ViewThatFits(in: .horizontal) {
                         receptionRow(input: input, showSignal: true)
                         receptionRow(input: input, showSignal: false)
-                        Text(receptionLine(includeSignal: false, includeBitrate: false)).lineLimit(1)
+                        Text(compactReceptionSummary).fixedSize()
+                        Text(monitor.displayedMultiplex(for: tuner)?.frequencyLabel ?? receptionLine(includeSignal: false, includeBitrate: false)).lineLimit(1)
                     }
                 } else {
                     Text(receptionLine(includeSignal: false, includeBitrate: false)).lineLimit(1)
                 }
             }.font(.system(size: 11.5, weight: .medium)).monospacedDigit()
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 10).frame(height: 24)
+                .padding(.horizontal, compact ? 6 : 10).frame(height: compact ? 18 : 24)
                 .help(receptionHelp)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(receptionHelp)

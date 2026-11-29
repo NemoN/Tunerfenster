@@ -73,6 +73,8 @@ struct RecordingSplitView<First: View, Second: View>: NSViewControllerRepresenta
 
     func updateNSViewController(_ controller: NSSplitViewController, context: Context) {
         // Retain the hosting controllers so resizing and catalogue refreshes keep view state.
+        let firstItem = controller.splitViewItems[0]
+        if firstItem.minimumThickness != minimumFirst { firstItem.minimumThickness = minimumFirst }
         (controller.splitViewItems[0].viewController as? NSHostingController<AnyView>)?.rootView =
             AnyView(first().environment(\.self, context.environment))
         (controller.splitViewItems[1].viewController as? NSHostingController<AnyView>)?.rootView =

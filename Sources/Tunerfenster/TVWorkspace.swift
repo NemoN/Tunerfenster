@@ -30,13 +30,15 @@ struct TVWorkspace: View {
     var body: some View {
         GeometryReader { geometry in
             let narrow = geometry.size.width < 930
-            VStack(spacing: 12) {
-                HStack(spacing: 10) {
+            let compactControls = geometry.size.width < 820
+            let compactList = geometry.size.width < 1040
+            VStack(spacing: compactControls ? 8 : 12) {
+                HStack(spacing: compactControls ? 8 : 10) {
                     if !externalChannels {
                         WorkspaceSearch(title: L10n.text("tvChannelSearch"), text: $search)
                             .frame(minWidth: 110, maxWidth: 356)
                             .onChange(of: search) { _, value in if !value.isEmpty { listVisible = true } }
-                        ChannelGroupFilters(tags: tags, group: groupBinding, maximumWidth: 232)
+                        ChannelGroupFilters(tags: tags, group: groupBinding, maximumWidth: 232, compact: compactControls)
                             .onChange(of: group) { _, _ in listVisible = true }
                     }
                     Spacer(minLength: 0)
@@ -49,7 +51,11 @@ struct TVWorkspace: View {
                             if window.channelDrawer.isOpen { window.channelDrawer.dismiss() }
                             else if !window.openChannelDrawer(on: window.channelDrawer.savedSide ?? .left) { choosingChannel = true }
                         } else { listVisible.toggle() }
-                    } label: { Label(L10n.text("channelList"), systemImage: "list.bullet") }
+                    } label: {
+                        if compactControls { Image(systemName: "list.bullet") }
+                        else { Label(L10n.text("channelList"), systemImage: "list.bullet") }
+                    }
+                    .accessibilityLabel(L10n.text("channelList")).help(L10n.text("channelList"))
                     .popover(isPresented: $choosingChannel) {
                         ChannelSelectionView(monitor: monitor, tuner: tuner) { choosingChannel = false }
                     }
@@ -60,9 +66,9 @@ struct TVWorkspace: View {
                     .popover(isPresented: $compactDetails) { inspector.frame(width: 310, height: 480).padding(8) }
                 }.controlSize(.large).buttonStyle(WorkspaceButtonStyle())
                 Divider()
-                HStack(spacing: 14) {
+                HStack(spacing: compactList ? 10 : 14) {
                     if !externalChannels && listVisible {
-                        channelList.frame(width: logosOnly ? 92 : min(242, max(178, geometry.size.width * 0.18)))
+                        channelList(compact: compactList).frame(width: logosOnly ? 92 : min(242, max(200, geometry.size.width * 0.18)))
                             .recordingPanel()
                     }
                     VStack(spacing: 0) {
@@ -119,7 +125,7 @@ struct TVWorkspace: View {
         }
     }
 
-    private var channelList: some View {
+    private func channelList(compact: Bool) -> some View {
         let active = monitor.channel(for: tuner)?.uuid
         let visible = rows.filter {
             (!logosOnly || $0.channel.hasLogoReference && !failedLogos.contains($0.id)) &&
@@ -139,7 +145,7 @@ struct TVWorkspace: View {
                         monitor.playTVChannel(row.channel)
                     })) {
                         ForEach(visible) { row in
-                            channelRow(row, selected: row.id == active)
+                            channelRow(row, selected: row.id == active, compact: compact)
                                 .tag(row.id)
                                 .listRowInsets(EdgeInsets())
                                 .listRowSeparator(.hidden)
@@ -155,24 +161,26 @@ struct TVWorkspace: View {
         }.disabled(!monitor.connected || monitor.paused)
     }
 
-    private func channelRow(_ row: TVChannelRow, selected: Bool) -> some View {
+    private func channelRow(_ row: TVChannelRow, selected: Bool, compact: Bool) -> some View {
         let event = currentEvents[row.id]
         let title = event?.isCurrent(at: Date()) == true ? event?.title : nil
-        return HStack(spacing: 10) {
+        return HStack(spacing: compact ? 6 : 10) {
             WorkspaceChannelLogo(monitor: monitor, channel: row.channel,
                                  unavailable: { failedLogos.insert(row.id) })
-                .frame(width: logosOnly ? 70 : 63, height: 34)
+                .frame(width: logosOnly ? 70 : compact ? 42 : 63, height: 34)
             if !logosOnly {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(row.channel.name).font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(Color(nsColor: .labelColor))
                     if let title {
                         Text(title).font(.system(size: 12)).foregroundStyle(Color(nsColor: WorkspacePalette.secondary))
+                            .lineLimit(compact ? 2 : 1)
                     }
                 }.lineLimit(1)
             }
         }
-        .padding(.horizontal, 8).frame(maxWidth: .infinity, alignment: .leading).frame(height: 46)
+        .padding(.horizontal, 8).frame(maxWidth: .infinity, alignment: .leading).frame(height: compact && !logosOnly ? 50 : 46)
+        .help([row.channel.name, title].compactMap { $0 }.joined(separator: " · "))
         .contentShape(Rectangle())
         .listRowBackground(Group {
             if selected {

@@ -99,8 +99,13 @@ final class GuideNativeTimeline: NSView {
     var viewport: NSSize { scroll.contentView.bounds.size }
     var contentWidth: CGFloat { CGFloat(timeline.end.timeIntervalSince(timeline.start)) * pointsPerSecond }
     var contentHeight: CGFloat { CGFloat(timeline.rows.count) * Self.rowHeight }
+    var stacksChannelNumber: Bool { !logosOnly && bounds.width < 600 }
+    var logoWidth: CGFloat { stacksChannelNumber ? max(32, numberColumnWidth) : Self.channelLogoWidth }
+    var numberX: CGFloat { 8 + logoWidth + 6 }
     var channelColumnWidth: CGFloat {
-        logosOnly ? Self.channelLogoWidth + 16 : max(Self.channelWidth, 65 + numberColumnWidth + 6 + 72)
+        if logosOnly { return logoWidth + 16 }
+        if stacksChannelNumber { return max(146, numberX + 80) }
+        return max(Self.channelWidth, numberX + numberColumnWidth + 6 + 72)
     }
 
     override init(frame frameRect: NSRect) {
@@ -456,15 +461,14 @@ private final class GuideNativeCanvas: NSView {
                 }
                 NSGraphicsContext.saveGraphicsState()
                 path.addClip()
-                let clipped = max(0, visible.minX - rect.minX)
-                let leading = 10 + min(clipped, max(0, rect.width - 100))
-                var textX = rect.minX + leading
+                let visibleEvent = rect.intersection(visible)
+                var textX = visibleEvent.minX + 10
                 if status == .recording {
                     NSColor.systemRed.setFill()
                     NSBezierPath(ovalIn: NSRect(x: textX, y: rect.minY + 10, width: 7, height: 7)).fill()
                     textX += 11
                 }
-                let textWidth = max(0, rect.maxX - textX - 6)
+                let textWidth = max(0, visibleEvent.maxX - textX - 6)
                 let subtitle = event.subtitle.flatMap { !$0.isEmpty && $0 != event.title ? $0 : nil }
                 let top = subtitle == nil ? rect.midY - 9 : rect.minY + 5
                 guideText(event.title ?? "–", in: NSRect(x: textX, y: top, width: textWidth, height: 18),
@@ -473,8 +477,8 @@ private final class GuideNativeCanvas: NSView {
                     guideText(subtitle, in: NSRect(x: textX, y: rect.minY + 24, width: textWidth, height: 16),
                               font: .systemFont(ofSize: 13), color: WorkspacePalette.secondary)
                 }
-                if clipped > 1 && clipped < rect.width - 1 {
-                    let fade = NSRect(x: rect.minX + clipped, y: rect.minY, width: 14, height: rect.height)
+                if visibleEvent.minX > rect.minX + 1 {
+                    let fade = NSRect(x: visibleEvent.minX, y: rect.minY, width: 8, height: rect.height)
                     NSGradient(starting: NSColor.black.withAlphaComponent(0.18), ending: .clear)?.draw(in: fade, angle: 0)
                 }
                 NSGraphicsContext.restoreGraphicsState()
@@ -530,7 +534,8 @@ private final class GuideNativeHeaders: NSView, NSViewToolTipOwner {
             let y = CGFloat(index) * GuideNativeTimeline.rowHeight - owner.offset.y
             let logo = owner.logo(for: row.id)
             if let image = logo {
-                let box = NSRect(x: 8, y: y + 5, width: GuideNativeTimeline.channelLogoWidth, height: GuideNativeTimeline.rowHeight - 10)
+                let box = NSRect(x: 8, y: y + 5, width: owner.logoWidth,
+                                 height: owner.stacksChannelNumber ? 22 : GuideNativeTimeline.rowHeight - 10)
                 let scale = min(box.width / image.size.width, box.height / image.size.height)
                 let size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
                 let imageRect = NSRect(x: box.midX - size.width / 2, y: box.midY - size.height / 2,
@@ -546,12 +551,15 @@ private final class GuideNativeHeaders: NSView, NSViewToolTipOwner {
                            from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             }
             if !owner.logosOnly, let number = row.channel?.number, number > 0 {
-                guideText(number.formatted(.number.grouping(.never)), in: NSRect(x: 65, y: y + (GuideNativeTimeline.rowHeight - 16) / 2, width: owner.numberColumnWidth, height: 16),
+                let numberRect = owner.stacksChannelNumber
+                    ? NSRect(x: 8, y: y + 28, width: owner.logoWidth, height: 16)
+                    : NSRect(x: owner.numberX, y: y + (GuideNativeTimeline.rowHeight - 16) / 2, width: owner.numberColumnWidth, height: 16)
+                guideText(number.formatted(.number.grouping(.never)), in: numberRect,
                           font: .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular),
-                          color: WorkspacePalette.secondary, alignment: .right)
+                          color: WorkspacePalette.secondary, alignment: owner.stacksChannelNumber ? .center : .right)
             }
             if !owner.logosOnly {
-                let nameX = 65 + owner.numberColumnWidth + 6
+                let nameX = owner.stacksChannelNumber ? owner.numberX : owner.numberX + owner.numberColumnWidth + 6
                 guideText(row.name, in: NSRect(x: nameX, y: y + (GuideNativeTimeline.rowHeight - 19) / 2, width: max(0, bounds.width - 8 - nameX), height: 19),
                           font: .systemFont(ofSize: 14), color: WorkspacePalette.ink)
             }
@@ -589,15 +597,18 @@ private final class GuideNativeClock: NSView {
         guideText(String(owner.timeline.rows.count), in: NSRect(x: owner.channelColumnWidth - 40, y: 7, width: 34, height: 17),
                   font: .systemFont(ofSize: 12, weight: .medium), color: WorkspacePalette.secondary)
         NSGraphicsContext.saveGraphicsState()
-        NSRect(x: owner.channelColumnWidth, y: 0, width: owner.viewport.width, height: bounds.height).clip()
+        let visibleTimes = NSRect(x: owner.channelColumnWidth, y: 0, width: owner.viewport.width, height: bounds.height)
+        visibleTimes.clip()
         let now = Date()
         let nowX = owner.channelColumnWidth + CGFloat(now.timeIntervalSince(owner.timeline.start)) * owner.pointsPerSecond - owner.offset.x
-        let showsNow = now >= owner.timeline.start && now < owner.timeline.end
+        let showsNow = now >= owner.timeline.start && now < owner.timeline.end && (visibleTimes.minX...visibleTimes.maxX).contains(nowX)
         let label = owner.timeLabel(now) as NSString
         let style: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold),
                                                         .foregroundColor: NSColor.white]
         let size = label.size(withAttributes: style)
-        let badge = NSRect(x: nowX - size.width / 2 - 8, y: 4, width: size.width + 16, height: 20)
+        let badgeWidth = size.width + 16
+        let badgeX = max(visibleTimes.minX, min(nowX - badgeWidth / 2, visibleTimes.maxX - badgeWidth))
+        let badge = NSRect(x: badgeX, y: 4, width: badgeWidth, height: 20)
         let tickFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         let tickWidth = CGFloat(owner.tickInterval) * owner.pointsPerSecond
         let first = max(0, Int(floor(owner.offset.x / tickWidth)))
@@ -619,7 +630,7 @@ private final class GuideNativeClock: NSView {
             NSBezierPath(roundedRect: badge, xRadius: 6, yRadius: 6).fill()
             WorkspacePalette.live.setFill()
             NSRect(x: nowX - 0.75, y: badge.maxY, width: 1.5, height: bounds.height - badge.maxY).fill()
-            label.draw(at: NSPoint(x: nowX - size.width / 2, y: badge.midY - size.height / 2), withAttributes: style)
+            label.draw(at: NSPoint(x: badge.midX - size.width / 2, y: badge.midY - size.height / 2), withAttributes: style)
         }
         NSGraphicsContext.restoreGraphicsState()
         WorkspacePalette.border.setFill()

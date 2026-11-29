@@ -4,6 +4,22 @@ import SwiftUI
 @testable import Tunerfenster
 
 final class GuideLiveLayoutTests: XCTestCase {
+    @MainActor func testCompactGuideGivesTheEmptyInspectorWidthBackToTheTimeline() {
+        let content = AnyView(Text("Timeline"))
+        let view = GuideLiveSplitContainer(timeline: content, details: content, video: nil)
+        view.frame = NSRect(x: 0, y: 0, width: 680, height: 300)
+        let timeline = view.subviews[0]
+        view.update(timeline: content, details: content, video: nil, showsDetails: false)
+        view.layout()
+        XCTAssertEqual(timeline.frame, view.bounds)
+        XCTAssertTrue(view.subviews[1].isHidden)
+        view.update(timeline: content, details: content, video: nil, showsDetails: true)
+        view.layout()
+        XCTAssertTrue(timeline === view.subviews[0])
+        XCTAssertFalse(view.subviews[1].isHidden)
+        XCTAssertLessThan(timeline.frame.width, view.bounds.width)
+    }
+
     func testLiveVideoKeepsAspectRatioAndFitsTheGuide() {
         let size = CGSize(width: 1000, height: 600)
         let small = GuideLiveLayout(size: size, preferredWidth: 320, showsVideo: true)

@@ -538,6 +538,7 @@
 "streamingReload" = "Seite neu laden";
 "streamingPageFailed" = "Die Seite konnte nicht geladen werden.";
 "clearSearch" = "Suche löschen";
+"compactSearch" = "Suchen";
 "favorites" = "Favoriten";
 "minutesRemaining" = "Noch %@ Min.";
 "minutesDuration" = "%@ Min.";

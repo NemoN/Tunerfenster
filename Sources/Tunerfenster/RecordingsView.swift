@@ -454,6 +454,7 @@ struct RecordingFolderGroup<Row: View>: View {
 }
 
 struct RecordingPlayerView: View {
+    @State private var compactHeader = false
     @EnvironmentObject private var playbackWindow: PlaybackWindow
     @ObservedObject private var language = LanguageStore.shared
     @ObservedObject var library: RecordingLibrary
@@ -474,8 +475,11 @@ struct RecordingPlayerView: View {
             if let item = library.selected {
                 if item.subtitleText != nil || item.detail != nil {
                     GeometryReader { geometry in
+                        // Leave space for video above the two-row transport in a narrow detail pane.
+                        let minimumPlayer: CGFloat = geometry.size.width < 470
+                            ? min(250, max(165, geometry.size.height - 71)) : 165
                         RecordingSplitView(name: "TunerfensterRecordingPlayerWorkspace", isVertical: false,
-                                           minimumFirst: 165, minimumSecond: 60, initialFraction: 0.78,
+                                           minimumFirst: minimumPlayer, minimumSecond: 60, initialFraction: 0.78,
                                            initialLength: geometry.size.height, proportionalResize: true) {
                             playbackPanel(item).frame(maxHeight: .infinity)
                         } second: {
@@ -499,16 +503,18 @@ struct RecordingPlayerView: View {
     }
 
     private func playbackPanel(_ item: SavedRecording) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
+        let metadata = [item.subtitleText, item.channelname, item.dateLabel].compactMap { $0 }.joined(separator: " · ")
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: compactHeader ? 8 : 12) {
                 if let channel = monitor.recordingChannel(for: item), channel.hasLogoReference {
-                    WorkspaceChannelLogo(monitor: monitor, channel: channel).frame(width: 64, height: 34)
+                    WorkspaceChannelLogo(monitor: monitor, channel: channel).frame(width: compactHeader ? 40 : 64, height: 34)
                     Divider().frame(height: 32)
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.programmeTitle).font(.system(size: 18, weight: .bold)).lineLimit(2).textSelection(.enabled)
-                    Text([item.subtitleText, item.channelname, item.dateLabel].compactMap { $0 }.joined(separator: " · "))
-                        .font(.system(size: 14)).foregroundStyle(Color(nsColor: WorkspacePalette.secondary)).lineLimit(1)
+                    Text(metadata).font(.system(size: compactHeader ? 13 : 14))
+                        .foregroundStyle(Color(nsColor: WorkspacePalette.secondary)).lineLimit(compactHeader ? 2 : 1)
+                        .help(metadata)
                 }
                 Spacer(minLength: 3)
                 Menu {
@@ -517,11 +523,12 @@ struct RecordingPlayerView: View {
                     Button(L10n.text("fullScreen")) { playbackWindow.toggleFullScreen() }.disabled(needsStart)
                     Button(L10n.text("deleteRecording"), role: .destructive) { library.requestDeletion(item) }.disabled(!library.canDelete(item))
                 } label: { Image(systemName: "ellipsis") }.menuIndicator(.hidden).fixedSize().accessibilityLabel(L10n.text("moreActions"))
-            }.padding(.horizontal, 16).padding(.vertical, 10)
+            }.padding(.horizontal, compactHeader ? 10 : 16).padding(.vertical, compactHeader ? 6 : 10)
             player(item)
                 .padding(.horizontal, 12).padding(.bottom, 2)
         }
         .recordingPanel()
+        .onGeometryChange(for: Bool.self) { $0.size.width < 470 } action: { compactHeader = $0 }
     }
 
     private func player(_ item: SavedRecording) -> some View {

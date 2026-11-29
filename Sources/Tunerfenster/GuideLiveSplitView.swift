@@ -6,6 +6,7 @@ struct GuideLiveSplitView<Timeline: View, Details: View>: NSViewRepresentable {
     @ViewBuilder let timeline: () -> Timeline
     @ViewBuilder let details: () -> Details
     let video: AnyView?
+    var showsDetails = true
 
     func makeNSView(context: Context) -> GuideLiveSplitContainer {
         GuideLiveSplitContainer(timeline: AnyView(timeline().environment(\.self, context.environment)),
@@ -16,7 +17,7 @@ struct GuideLiveSplitView<Timeline: View, Details: View>: NSViewRepresentable {
     func updateNSView(_ view: GuideLiveSplitContainer, context: Context) {
         view.update(timeline: AnyView(timeline().environment(\.self, context.environment)),
                     details: AnyView(details().environment(\.self, context.environment)),
-                    video: video.map { AnyView($0.environment(\.self, context.environment)) })
+                    video: video.map { AnyView($0.environment(\.self, context.environment)) }, showsDetails: showsDetails)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: GuideLiveSplitContainer, context: Context) -> CGSize? {
@@ -33,7 +34,7 @@ final class GuideLiveSplitContainer: NSView {
     private let horizontalHandle = GuideLiveHandle(vertical: true)
     private let verticalHandle = GuideLiveHandle(vertical: false)
     private let defaults: UserDefaults
-    private var preferredWidth: CGFloat
+    private var preferredWidth: CGFloat?
     private var showsVideo: Bool
 
     override var isFlipped: Bool { true }
@@ -49,8 +50,7 @@ final class GuideLiveSplitContainer: NSView {
         self.timeline.sizingOptions = []
         self.details.sizingOptions = []
         self.video.sizingOptions = []
-        let saved = defaults.object(forKey: Self.widthKey) as? Double ?? 310
-        preferredWidth = saved.isFinite ? saved : 310
+        if let saved = defaults.object(forKey: Self.widthKey) as? Double, saved.isFinite { preferredWidth = saved }
         super.init(frame: .zero)
         self.video.isHidden = !showsVideo
         horizontalHandle.isHidden = !showsVideo
@@ -63,7 +63,7 @@ final class GuideLiveSplitContainer: NSView {
     }
     required init?(coder: NSCoder) { nil }
 
-    func update(timeline: AnyView, details: AnyView, video: AnyView?) {
+    func update(timeline: AnyView, details: AnyView, video: AnyView?, showsDetails: Bool = true) {
         self.timeline.rootView = timeline
         self.details.rootView = details
         self.video.rootView = video ?? AnyView(EmptyView())
@@ -71,16 +71,24 @@ final class GuideLiveSplitContainer: NSView {
         if visible != showsVideo { showsVideo = visible; needsLayout = true }
         self.video.isHidden = !visible
         horizontalHandle.isHidden = !visible
+        let hideSidebar = !showsDetails && !visible
+        if self.details.isHidden != hideSidebar {
+            self.details.isHidden = hideSidebar
+            verticalHandle.isHidden = hideSidebar
+            needsLayout = true
+            needsDisplay = true
+        }
         horizontalHandle.setAccessibilityLabel(L10n.text("guideResizeLiveVideo"))
         verticalHandle.setAccessibilityLabel(L10n.text("guideResizeSidebar"))
     }
 
     private var currentLayout: GuideLiveLayout {
-        GuideLiveLayout(size: bounds.size, preferredWidth: preferredWidth, showsVideo: showsVideo)
+        GuideLiveLayout(size: bounds.size, preferredWidth: preferredWidth ?? min(310, bounds.width * 0.35), showsVideo: showsVideo)
     }
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
+        guard !details.isHidden else { return }
         let layout = currentLayout
         let sidebar = NSRect(x: layout.timelineWidth + layout.columnGap, y: 0,
                              width: layout.sidebarWidth, height: bounds.height)
@@ -99,6 +107,10 @@ final class GuideLiveSplitContainer: NSView {
 
     override func layout() {
         super.layout()
+        if details.isHidden {
+            setFrame(timeline, bounds)
+            return
+        }
         let layout = currentLayout
         let sidebarX = layout.timelineWidth + layout.columnGap
         setFrame(timeline, NSRect(x: 0, y: 0, width: layout.timelineWidth, height: bounds.height))
@@ -119,7 +131,9 @@ final class GuideLiveSplitContainer: NSView {
         needsLayout = true
     }
 
-    private func saveWidth() { defaults.set(Double(preferredWidth), forKey: Self.widthKey) }
+    private func saveWidth() {
+        if let preferredWidth { defaults.set(Double(preferredWidth), forKey: Self.widthKey) }
+    }
 }
 
 private final class GuideLiveHandle: NSView {

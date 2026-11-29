@@ -7,6 +7,7 @@ struct RecordingTransportView: View {
     @ObservedObject var playback: Playback
     @ObservedObject private var preferences: CommercialPreferences
     let item: SavedRecording
+    @State private var compact = false
     var fullScreen = false
     var onEditingChanged: (Bool) -> Void = { _ in }
 
@@ -24,7 +25,19 @@ struct RecordingTransportView: View {
         let hasDuration = !needsStart && playback.durationSeconds > 0
         let duration = hasDuration ? playback.durationSeconds : library.commercialFileDuration ?? item.recordedDuration
         let estimated = hasDuration ? playback.timelineEstimated : duration > 0
-        VStack(alignment: .leading, spacing: 6) {
+        let scrubber = HStack(spacing: 6) {
+            Text(Self.time(position)).monospacedDigit().font(.system(size: 12, weight: .medium)).fixedSize()
+            RecordingTimeline(value: Binding(get: { position }, set: { library.seekPlayback(to: $0) }),
+                              maximum: max(duration, position, 1), enabled: !needsStart && playback.canSeek,
+                              commercialBreaks: library.commercialBreaks,
+                              onEditingChanged: { editing in library.setTimelineEditing(editing); onEditingChanged(editing) },
+                              onEditingEnded: { library.savePlaybackPosition() })
+                .frame(height: 24)
+            Text((estimated ? "≈ " : "") + Self.time(duration)).monospacedDigit().font(.system(size: 12, weight: .medium)).fixedSize()
+                .help(L10n.text(estimated ? "estimatedRecordingDuration" : "recordingDuration"))
+        }
+        VStack(alignment: .leading, spacing: compact ? 2 : 6) {
+            if compact { scrubber }
             HStack(spacing: 10) {
                 Button { Task { await library.play(item, fromBeginning: true, preserveSource: true) } } label: {
                     Image(systemName: "backward.end.fill").frame(width: 28, height: 28)
@@ -38,15 +51,7 @@ struct RecordingTransportView: View {
                     .accessibilityLabel(L10n.text(needsStart ? "recordingStartPlayback" : replay ? "replayRecording" : playback.isPaused ? "resumeRecording" : "pauseRecording"))
                     .accessibilityIdentifier("recordingPlaybackToggle")
                     .disabled(library.opening || (!item.canPlay && !library.hasLocalFile(item)))
-                Text(Self.time(position)).monospacedDigit().font(.system(size: 12, weight: .medium))
-                RecordingTimeline(value: Binding(get: { position }, set: { library.seekPlayback(to: $0) }),
-                                  maximum: max(duration, position, 1), enabled: !needsStart && playback.canSeek,
-                                  commercialBreaks: library.commercialBreaks,
-                                  onEditingChanged: { editing in library.setTimelineEditing(editing); onEditingChanged(editing) },
-                                  onEditingEnded: { library.savePlaybackPosition() })
-                    .frame(height: 24)
-                Text((estimated ? "≈ " : "") + Self.time(duration)).monospacedDigit().font(.system(size: 12, weight: .medium))
-                    .help(L10n.text(estimated ? "estimatedRecordingDuration" : "recordingDuration"))
+                if compact { Spacer(minLength: 6) } else { scrubber }
                 PlaybackTrackMenu(playback: playback)
                 Button { library.toggleMute() } label: {
                     Image(systemName: library.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
@@ -63,6 +68,7 @@ struct RecordingTransportView: View {
             .buttonStyle(.plain)
             .font(fullScreen ? .title3 : .body)
         }
+        .onGeometryChange(for: Bool.self) { $0.size.width < 420 } action: { compact = $0 }
         .onChange(of: preferences.host) { _, _ in library.loadCommercials(force: true) }
         .onChange(of: preferences.port) { _, _ in library.loadCommercials(force: true) }
     }

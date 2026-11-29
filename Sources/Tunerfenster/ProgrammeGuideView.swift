@@ -8,6 +8,7 @@ struct ProgrammeGuideView: View {
     @StateObject private var model = ProgrammeGuideModel()
     var refreshTrigger: UUID = UUID()
     var guideServerID: String
+    var compact = false
     var liveStream: ServerFleet.GuideStream? = nil
     var hasLiveStream = false
     var playChannel: (Channel) -> Void = { _ in }
@@ -36,10 +37,10 @@ struct ProgrammeGuideView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 10) {
-                WorkspaceSearch(title: L10n.text("guideSearch"), text: $search, showsShortcut: true).frame(minWidth: 100, maxWidth: 395)
+            HStack(spacing: compact ? 7 : 10) {
+                WorkspaceSearch(title: L10n.text("guideSearch"), text: $search, showsShortcut: !compact).frame(minWidth: 100, maxWidth: 395)
                 channelPicker
-                ChannelGroupFilters(tags: model.tags, group: groupBinding)
+                ChannelGroupFilters(tags: model.tags, group: groupBinding, compact: compact)
                 Spacer(minLength: 2)
                 refreshAndCount
             }.padding(.horizontal, 6).controlSize(.large).buttonStyle(WorkspaceButtonStyle())
@@ -53,7 +54,7 @@ struct ProgrammeGuideView: View {
             }
             GuideLiveSplitView(timeline: { timelinePanel },
                                details: { programmeDetails.clipShape(RoundedRectangle(cornerRadius: 8)) },
-                               video: liveTile)
+                               video: liveTile, showsDetails: !compact || selected != nil)
                 .padding(.top, 4)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -233,25 +234,19 @@ struct ProgrammeGuideView: View {
         HStack(spacing: 6) {
             Button { changeDay(by: -1) } label: { Image(systemName: "chevron.left") }
                 .accessibilityLabel(L10n.text("guidePreviousDay"))
-            GeometryReader { geometry in
-                let calendar = Calendar.current
-                let today = calendar.startOfDay(for: Date())
-                let selected = calendar.dateComponents([.day], from: today, to: calendar.startOfDay(for: day)).day
-                ScrollView(.horizontal) {
-                    HStack(spacing: 0) {
-                        ForEach(0..<7, id: \.self) { offset in
-                            let date = calendar.date(byAdding: .day, value: offset, to: today) ?? today
-                            let label = date.formatted(.dateTime.weekday(.abbreviated).day().locale(language.language.locale))
-                            WorkspaceTab(title: offset == 0 ? L10n.text("guideToday") + " · " + label : label,
-                                         selected: selected == offset, fillsWidth: true) { navigate(to: date) }
-                                .fixedSize(horizontal: offset == 0, vertical: true)
-                                .overlay(alignment: .leading) {
-                                    if offset > 0, selected != offset, selected != offset - 1 { WorkspaceSegmentDivider() }
-                                }
+            if compact {
+                WorkspaceMenu(title: dayLabel(day), symbol: "calendar") {
+                    ForEach(0..<7, id: \.self) { offset in
+                        let date = Calendar.current.date(byAdding: .day, value: offset, to: Calendar.current.startOfDay(for: Date())) ?? day
+                        Button { navigate(to: date) } label: {
+                            if Calendar.current.isDate(day, inSameDayAs: date) { Label(dayLabel(date), systemImage: "checkmark") }
+                            else { Text(dayLabel(date)) }
                         }
-                    }.frame(minWidth: geometry.size.width)
-                }.scrollIndicators(.hidden)
-            }.frame(maxWidth: 572).frame(height: 33).workspaceSegments()
+                    }
+                }.fixedSize().accessibilityLabel(L10n.text("guideDay")).accessibilityValue(dayLabel(day))
+            } else {
+                dayStrip
+            }
             Button { changeDay(by: 1) } label: { Image(systemName: "chevron.right") }
                 .accessibilityLabel(L10n.text("guideNextDay"))
             Button { choosingDate.toggle() } label: { Image(systemName: "calendar") }
@@ -279,6 +274,32 @@ struct ProgrammeGuideView: View {
                 zoomButton(direction: 1)
             }.workspaceSegments()
         }.controlSize(.regular).buttonStyle(WorkspaceButtonStyle())
+    }
+
+    private func dayLabel(_ date: Date) -> String {
+        let label = date.formatted(.dateTime.weekday(.abbreviated).day().locale(language.language.locale))
+        return Calendar.current.isDateInToday(date) ? L10n.text("guideToday") + " · " + label : label
+    }
+
+    private var dayStrip: some View {
+        GeometryReader { geometry in
+            let calendar = Calendar.current
+            let today = calendar.startOfDay(for: Date())
+            let selected = calendar.dateComponents([.day], from: today, to: calendar.startOfDay(for: day)).day
+            ScrollView(.horizontal) {
+                HStack(spacing: 0) {
+                    ForEach(0..<7, id: \.self) { offset in
+                        let date = calendar.date(byAdding: .day, value: offset, to: today) ?? today
+                        WorkspaceTab(title: dayLabel(date),
+                                     selected: selected == offset, fillsWidth: true) { navigate(to: date) }
+                            .fixedSize(horizontal: true, vertical: true)
+                            .overlay(alignment: .leading) {
+                                if offset > 0, selected != offset, selected != offset - 1 { WorkspaceSegmentDivider() }
+                            }
+                    }
+                }.frame(minWidth: geometry.size.width)
+            }.scrollIndicators(.hidden)
+        }.frame(maxWidth: 572).frame(height: 33).workspaceSegments()
     }
 
     private func zoomButton(direction: Int) -> some View {

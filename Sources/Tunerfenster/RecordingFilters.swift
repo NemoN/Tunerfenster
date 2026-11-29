@@ -17,6 +17,7 @@ struct RecordingFilters {
 }
 
 struct RecordingFilterBar: View {
+    @State private var compact = false
     @Binding var filters: RecordingFilters
     @Binding var sort: RecordingSort
     let channels: [String]
@@ -24,7 +25,7 @@ struct RecordingFilterBar: View {
     let refresh: () -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: compact ? 7 : 10) {
             WorkspaceSearch(title: L10n.text("searchRecordingLibrary"), text: $filters.search)
                 .frame(minWidth: 130, maxWidth: 395)
             WorkspaceMenu(title: filters.channel.isEmpty ? L10n.text("guideAllChannels") : filters.channel, symbol: "tv") {
@@ -32,9 +33,13 @@ struct RecordingFilterBar: View {
                     Text(L10n.text("guideAllChannels")).tag("")
                     ForEach(channels, id: \.self) { Text($0).tag($0) }
                 }.pickerStyle(.inline)
-            }.frame(minWidth: 95, idealWidth: 180, maxWidth: 200)
-            Toggle(isOn: $filters.unseen) { Label(L10n.text("unseenFilter"), systemImage: "circle") }
-                .toggleStyle(.button).buttonStyle(WorkspaceButtonStyle(selected: filters.unseen))
+            }.frame(minWidth: 145, idealWidth: 180, maxWidth: 200)
+            Toggle(isOn: $filters.unseen) {
+                if compact { Image(systemName: filters.unseen ? "checkmark.circle" : "circle") }
+                else { Label(L10n.text("unseenFilter"), systemImage: "circle") }
+            }
+            .toggleStyle(.button).buttonStyle(WorkspaceButtonStyle(selected: filters.unseen))
+            .accessibilityLabel(L10n.text("unseenFilter")).help(L10n.text("unseenFilter"))
             Spacer(minLength: 0)
             WorkspaceMenu(title: L10n.text("sortField" + sort.field.rawValue.capitalized), symbol: sort.ascending ? "arrow.up" : "arrow.down") {
                 Picker(L10n.text("recordingSort"), selection: $sort) {
@@ -47,6 +52,7 @@ struct RecordingFilterBar: View {
             } label: { Image(systemName: "ellipsis") }.menuIndicator(.hidden)
                 .fixedSize().accessibilityLabel(L10n.text("moreActions"))
         }.padding(.horizontal, 16).controlSize(.large)
+        .onGeometryChange(for: Bool.self) { $0.size.width < 800 } action: { compact = $0 }
         .onChange(of: channels) { _, values in
             if !filters.channel.isEmpty && !values.contains(filters.channel) { filters.channel = "" }
         }

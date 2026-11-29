@@ -538,6 +538,7 @@
 "streamingReload" = "Reload page";
 "streamingPageFailed" = "The page couldn’t be loaded.";
 "clearSearch" = "Clear search";
+"compactSearch" = "Search";
 "favorites" = "Favorites";
 "minutesRemaining" = "%@ min left";
 "minutesDuration" = "%@ min";

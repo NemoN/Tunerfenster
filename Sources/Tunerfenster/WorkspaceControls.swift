@@ -11,8 +11,12 @@ struct WorkspaceSearch: View {
             Image(systemName: "magnifyingglass").foregroundStyle(.primary).accessibilityHidden(true)
             ZStack(alignment: .leading) {
                 if text.isEmpty {
-                    Text(title).foregroundStyle(Color(nsColor: WorkspacePalette.secondary))
-                        .lineLimit(1).allowsHitTesting(false).accessibilityHidden(true)
+                    ViewThatFits(in: .horizontal) {
+                        Text(title).fixedSize()
+                        Text(L10n.text("compactSearch")).fixedSize()
+                    }
+                    .foregroundStyle(Color(nsColor: WorkspacePalette.secondary))
+                    .allowsHitTesting(false).accessibilityHidden(true)
                 }
                 TextField("", text: $text).textFieldStyle(.plain).focused($focused)
                     .accessibilityLabel(title)
@@ -27,6 +31,7 @@ struct WorkspaceSearch: View {
         .font(.system(size: 14.5)).padding(.horizontal, 12).frame(height: 33)
         .background(Color(nsColor: WorkspacePalette.searchField), in: RoundedRectangle(cornerRadius: 6))
         .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: focused ? WorkspacePalette.blue : WorkspacePalette.controlBorder)) }
+        .help(title)
         .background {
             Button(title) { focused = true }.keyboardShortcut("f").opacity(0).accessibilityHidden(true)
         }
@@ -59,6 +64,7 @@ struct ChannelGroupFilters: View {
     let tags: [GuideTag]
     @Binding var group: String
     var maximumWidth: CGFloat = 208
+    var compact = false
 
     var body: some View {
         WorkspaceMenu(title: tags.first(where: { $0.key == group })?.val ?? L10n.text("guideAllGroups"), symbol: "square.3.layers.3d") {
@@ -71,9 +77,11 @@ struct ChannelGroupFilters: View {
         Button {
             if let favorite { group = group == favorite.key ? "" : favorite.key }
         } label: {
-            Label(L10n.text("favorites"), systemImage: group == favorite?.key ? "star.fill" : "star")
+            if compact { Image(systemName: group == favorite?.key ? "star.fill" : "star") }
+            else { Label(L10n.text("favorites"), systemImage: group == favorite?.key ? "star.fill" : "star") }
         }
         .buttonStyle(WorkspaceButtonStyle(selected: group == favorite?.key))
+        .accessibilityLabel(L10n.text("favorites")).help(L10n.text("favorites"))
         .accessibilityAddTraits(group == favorite?.key ? .isSelected : [])
         .disabled(favorite == nil)
     }
@@ -121,8 +129,13 @@ struct WorkspaceMenu<Content: View>: View {
     var body: some View {
         Menu(content: content) {
             HStack(spacing: 8) {
-                Image(systemName: symbol).accessibilityHidden(true)
-                Text(title).lineLimit(1)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        Image(systemName: symbol).accessibilityHidden(true)
+                        Text(title)
+                    }.fixedSize()
+                    Text(title).lineLimit(1)
+                }
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.down").font(.caption).accessibilityHidden(true)
             }
@@ -132,7 +145,7 @@ struct WorkspaceMenu<Content: View>: View {
             .contentShape(Rectangle())
         }
         .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain)
-        .accessibilityLabel(title)
+        .accessibilityLabel(title).help(title)
     }
 }
 

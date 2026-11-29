@@ -256,6 +256,12 @@ enum Snapshot {
 
 struct GridFit {
     static let gap = 8.0
+    private var fitsCompactControls: Bool { width >= 120 && height >= 66 }
+
+    private func ranksAbove(_ other: GridFit, area: Double, previousArea: Double) -> Bool {
+        if fitsCompactControls != other.fitsCompactControls { return fitsCompactControls }
+        return area > previousArea
+    }
     let columns: Int
     let rows: Int
     let width: Double
@@ -290,7 +296,8 @@ struct GridFit {
             let cellH = max(0, (available - Double(max(0, rows - counts.filter { $0 > 0 }.count)) * gap) / Double(rows))
             let videoH = max(0, min(cellH - 52, cellW * 9 / 16))
             let area = videoH * videoH * 16 / 9
-            if area > bestArea { bestArea = area; best = GridFit(columns: columns, rows: rows, width: cellW, height: cellH) }
+            let candidate = GridFit(columns: columns, rows: rows, width: cellW, height: cellH)
+            if candidate.ranksAbove(best, area: area, previousArea: bestArea) { bestArea = area; best = candidate }
         }
         return best
     }
@@ -317,9 +324,10 @@ struct GridFit {
             let cellH = max(0, (height - Double(rows - 1) * gap) / Double(rows))
             let videoH = max(0, min(cellH - chrome, cellW * 9 / 16))
             let area = videoH * videoH * 16 / 9
-            if area > bestArea {
+            let candidate = GridFit(columns: columns, rows: rows, width: cellW, height: cellH)
+            if candidate.ranksAbove(best, area: area, previousArea: bestArea) {
                 bestArea = area
-                best = GridFit(columns: columns, rows: rows, width: cellW, height: cellH)
+                best = candidate
             }
         }
         return best
