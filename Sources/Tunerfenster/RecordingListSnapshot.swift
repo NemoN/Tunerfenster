@@ -2,6 +2,7 @@ import Foundation
 
 /// Text and ordering belong to a catalogue revision, not to each scroll/layout pass.
 final class RecordingListSnapshot {
+    let channelNames: [String]
     let tree: RecordingFolderTree
     let columns: RecordingMetadataColumns
     let rows: [String: RecordingListRow]
@@ -12,6 +13,7 @@ final class RecordingListSnapshot {
 
     init(items: [SavedRecording], storageRoots: [RecordingStorage], sort: RecordingSort, term: String) {
         self.term = term
+        channelNames = Set(items.compactMap(\.channelname).filter { !$0.isEmpty }).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         let tree = RecordingFolderTree(items: items, storageRoots: storageRoots).flatteningSingleRecordingFolders()
         self.tree = tree
         var folderNames = [String: String]()
@@ -37,7 +39,7 @@ final class RecordingListSnapshot {
         }
         prepare(tree.folders, within: [])
         folderEntries = children
-        filtered = term.isEmpty ? items : sort.sorted(items.filter { rows[$0.id]?.matches(term) == true }, names: names)
+        filtered = sort.sorted(term.isEmpty ? items : items.filter { rows[$0.id]?.matches(term) == true }, names: names)
     }
 }
 

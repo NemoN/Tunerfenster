@@ -437,7 +437,7 @@ private final class GuideNativeCanvas: NSView {
         let now = Date()
         let lineColor = NSColor.separatorColor.withAlphaComponent(0.45)
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let currentFill = dark ? NSColor.white.withAlphaComponent(0.12) : NSColor.systemYellow.withAlphaComponent(0.16)
+        let currentFill = NSColor.controlAccentColor.withAlphaComponent(dark ? 0.18 : 0.085)
         for index in owner.visibleRows(in: paint) {
             let row = owner.timeline.rows[index]
             let y = CGFloat(index) * GuideNativeTimeline.rowHeight
@@ -453,7 +453,7 @@ private final class GuideNativeCanvas: NSView {
                     owner.selectedID == event.id ? NSColor.controlAccentColor.withAlphaComponent(0.22) :
                     event.isCurrent(at: now) ? currentFill : NSColor.labelColor.withAlphaComponent(0.035)
                 fill.setFill(); path.fill()
-                if status == .scheduled && owner.selectedID == event.id {
+                if owner.selectedID == event.id {
                     NSColor.controlAccentColor.setStroke(); path.lineWidth = 1.5; path.stroke()
                 }
                 NSGraphicsContext.saveGraphicsState()
@@ -589,6 +589,8 @@ private final class GuideNativeClock: NSView {
         background.setFill(); dirtyRect.fill()
         guideText(L10n.text("guideChannel"), in: NSRect(x: 8, y: 7, width: owner.channelColumnWidth - 16, height: 17),
                   font: .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium), color: .secondaryLabelColor)
+        guideText(String(owner.timeline.rows.count), in: NSRect(x: owner.channelColumnWidth - 40, y: 7, width: 34, height: 17),
+                  font: .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium), color: .secondaryLabelColor)
         NSGraphicsContext.saveGraphicsState()
         NSRect(x: owner.channelColumnWidth, y: 0, width: owner.viewport.width, height: bounds.height).clip()
         let tickWidth = CGFloat(owner.tickInterval) * owner.pointsPerSecond
@@ -604,8 +606,14 @@ private final class GuideNativeClock: NSView {
         let x = owner.channelColumnWidth + CGFloat(now.timeIntervalSince(owner.timeline.start)) * owner.pointsPerSecond - owner.offset.x
         if now >= owner.timeline.start && now < owner.timeline.end {
             NSColor.systemRed.setFill()
-            let pointer = NSBezierPath(); pointer.move(to: NSPoint(x: x - 4, y: bounds.height - 3))
-            pointer.line(to: NSPoint(x: x + 4, y: bounds.height - 3)); pointer.line(to: NSPoint(x: x, y: bounds.height + 2)); pointer.close(); pointer.fill()
+            let label = owner.timeLabel(now) as NSString
+            let style: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold),
+                                                        .foregroundColor: NSColor.white]
+            let size = label.size(withAttributes: style)
+            let badge = NSRect(x: x - size.width / 2 - 5, y: 4, width: size.width + 10, height: 20)
+            NSBezierPath(roundedRect: badge, xRadius: 6, yRadius: 6).fill()
+            NSRect(x: x - 0.75, y: badge.maxY, width: 1.5, height: bounds.height - badge.maxY).fill()
+            label.draw(at: NSPoint(x: x - size.width / 2, y: badge.midY - size.height / 2), withAttributes: style)
         }
         NSGraphicsContext.restoreGraphicsState()
         NSColor.separatorColor.withAlphaComponent(0.6).setFill()

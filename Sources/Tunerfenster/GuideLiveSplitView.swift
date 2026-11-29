@@ -49,8 +49,8 @@ final class GuideLiveSplitContainer: NSView {
         self.timeline.sizingOptions = []
         self.details.sizingOptions = []
         self.video.sizingOptions = []
-        let saved = defaults.object(forKey: Self.widthKey) as? Double ?? 360
-        preferredWidth = saved.isFinite ? saved : 360
+        let saved = defaults.object(forKey: Self.widthKey) as? Double ?? 310
+        preferredWidth = saved.isFinite ? saved : 310
         super.init(frame: .zero)
         self.video.isHidden = !showsVideo
         horizontalHandle.isHidden = !showsVideo
@@ -144,5 +144,47 @@ private final class GuideLiveHandle: NSView {
     }
     override func accessibilityPerformDecrement() -> Bool {
         resize?((startWidth?() ?? 360) - 20); finish?(); return true
+    }
+}
+
+struct GuideLivePreview: View {
+    let tuner: Tuner
+    @ObservedObject var monitor: Monitor
+    @ObservedObject var playback: Playback
+    let stop: () -> Void
+    let openTV: () -> Void
+    @State private var choosingChannel = false
+    @State private var reception = false
+    var body: some View {
+        ZStack {
+            Color.black
+            if monitor.connected && !monitor.paused {
+                VideoSurface(playback: playback, onDoubleClick: openTV)
+                if !playback.isPlaying { Text(playback.status).font(.caption).padding(8) }
+            } else { Text(L10n.text(monitor.paused ? "paused" : "disconnected")) }
+        }
+        .overlay(alignment: .bottom) {
+            HStack(spacing: 10) {
+                Text(monitor.preview(for: tuner)?.title ?? tuner.input.shortName).font(.headline).lineLimit(1)
+                Spacer()
+                Button { monitor.toggleAudio(tuner.id) } label: {
+                    Image(systemName: monitor.audioID == tuner.id ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                }.accessibilityLabel(L10n.text(monitor.audioID == tuner.id ? "muteHelp" : "unmuteHelp"))
+                Button(action: openTV) { Image(systemName: "arrow.up.left.and.arrow.down.right") }
+                    .accessibilityLabel(L10n.text("tvMode"))
+            }.buttonStyle(.plain).padding(9).background { VideoControlsBackground(edge: .bottom) }
+        }
+        .overlay(alignment: .topTrailing) {
+            Button(action: stop) { Image(systemName: "xmark").padding(5).background(.black.opacity(0.6), in: Circle()) }
+                .buttonStyle(.plain).padding(6).accessibilityLabel(L10n.text("guideStopStream"))
+        }
+        .contextMenu {
+            Button(L10n.text("chooseChannel")) { choosingChannel = true }
+            Button(L10n.text("receptionDetails")) { reception = true }
+        }
+        .popover(isPresented: $choosingChannel) { ChannelSelectionView(monitor: monitor, tuner: tuner) { choosingChannel = false } }
+        .popover(isPresented: $reception) { ReceptionDetailsView(monitor: monitor, tuner: tuner) }
+        .foregroundStyle(.white).environment(\.colorScheme, .dark)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 }

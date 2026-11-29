@@ -27,8 +27,10 @@ struct TunerStatusSummary: View {
             .help(L10n.text("showTunerUsageHelp"))
             Text("·").accessibilityHidden(true)
             Text(L10n.text(liveCount == 1 ? "previewCountOne" : "previewCountMany", String(liveCount)))
-            Text("·").accessibilityHidden(true)
-            Text(L10n.text(epgCount == 1 ? "epgScanCountOne" : "epgScanCountMany", String(epgCount)))
+            if epgCount > 0 {
+                Text("·").accessibilityHidden(true)
+                Text(L10n.text(epgCount == 1 ? "epgScanCountOne" : "epgScanCountMany", String(epgCount)))
+            }
         }
         .font(.system(size: 12)).foregroundStyle(.secondary)
         .popover(isPresented: $showingUsage, arrowEdge: .bottom) {

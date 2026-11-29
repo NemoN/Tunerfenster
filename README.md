@@ -48,15 +48,15 @@ Tunerfenster connected to a TVHeadend server:
 ### Live TV
 
 You can save multiple TVHeadend servers in Settings. Mosaic groups the tuners
-by server; choose the server at the top left for TV and recordings. Channel
+by server; choose the server at the top right for TV and recordings. Channel
 assignments are saved separately for each server.
 
 TV mode plays the selected tuner and stops the other streams. The programme
 guide shows the current and next
 programmes, their descriptions and programme progress. TVHeadend picons,
 including SRP picons, appear beside the channel name in the enlarged view.
-In Mosaic and TV mode, a filled red circle after the tuner name marks an active
-recording on that TVHeadend input.
+A red dot in a mosaic tile or in the TV player controls marks an active
+recording on that input.
 
 Follow mode shows channels already running on the server. Idle tuners and EPG
 scans have their own labels. To choose a channel yourself, open the selector
@@ -67,17 +67,14 @@ The tile stays in place when TVHeadend picks another tuner. If the mapping is
 unambiguous, the headers swap to show the actual tuners. A following tile does
 not repeat a manual stream from the same input.
 
-Use the up/down buttons or **Choose channel** to change channels in the
-single-channel view. These controls sit before **Use all tuners**. Below the
-programme guide, reception details show frequency, V/H, LOW/HIGH, delivery
-system, modulation, symbol rate, FEC, orbital position, signal, SNR, bitrate
-and continuity errors, where TVHeadend supplies them. The statistics button
-above the video opens VLC's input, demux, video and audio counters over the
-picture, with new values every second.
+The channel list to the left of the TV picture shows what’s on now. Search
+for a channel, choose a group or open your server’s favourites. Click a
+channel to tune in. **Channel list** hides or shows the list. To dock it
+outside the window, turn on that option in Settings.
 
-In TV mode, drag the dot between the programme guide and reception details to
-resize the two panels. A taller reception panel reveals more technical data;
-you can also scroll through it. The panel sizes are saved.
+Programme details and reception data appear on the right. Expand the
+reception panel to see signal readings or click the tuner name for more
+details. The bar chart button on the video opens VLC’s stream statistics.
 
 In the TV programme guide, **Record** starts a recording on TVHeadend. Your
 account needs recording permission and an active recording profile. The EPG
@@ -88,8 +85,9 @@ The elapsed recording time appears next to the stop button as hours:minutes:seco
 
 ### Programme guide and recording schedule
 
-The calendar button opens the programme guide. Choose a day, channel or channel
-group, search programme titles, or select **On now**. Select a programme to see
+Open **EPG** and filter by channel, group, favourites or programme title.
+**Now** jumps to the current time. **20:15** jumps to that evening on the selected
+day. Select a programme to see
 its details and schedule a recording. The schedule button lists planned and
 failed recordings and automatic recording rules. You can edit or cancel future
 recordings and create or edit rules for a title and channel.
@@ -100,7 +98,8 @@ subtitle track. The selection is remembered for that channel or recording.
 ### Recordings
 
 The list shows completed and ongoing recordings from TVHeadend. Search by
-title, channel or folder name. Click a recording to read its programme
+title, channel or folder name, or filter by channel and **Unwatched**.
+Click a recording to read its programme
 information. Double-click it, choose **Play recording** or press **⌘P** to play
 from the saved position with audio. The player has pause, seeking and mute
 controls. Selecting another recording stops playback and shows its information
@@ -144,16 +143,16 @@ displayed name changes; server entries and files stay as they are. Inside a
 folder, the title omits a matching folder prefix: "Tatort: Charlie" appears as
 "Charlie" under "Tatort". Search results and the player use the full title.
 
-Each row shows viewing status, title, channel, date and duration, with Delete
-on the right. The columns use small gaps and aligned dates with leading zeros.
+Each row shows the viewing status and title. The **…** menu on the selected
+recording contains the available actions, including Delete. The columns use small gaps and aligned dates with leading zeros.
 Duration follows the date, with a clock icon and the format
 hours:minutes:seconds. It is the scheduled duration from TVHeadend, which may
 differ from the file duration; a dash means unavailable. As the list narrows,
 channel and date disappear first, then duration. The same widths apply to all
 rows, including folders and search results.
 
-The name, date and clock buttons beside the total count sort by name, date or
-duration. Click the active button again to reverse the order. Folders and
+Use the sort menu beside the result count to choose name, date or duration
+and the sort direction. Folders and
 individual recordings are sorted together, including within folders. For date
 sorting, a folder uses its newest recording; for duration, its longest,
 including subfolders. Missing durations stay at the end in either direction.
@@ -183,7 +182,7 @@ paused, that choice stays until you continue watching. Watched status and
 resume points belong to the server entry, so other clients can read or change
 them too.
 
-To delete a completed recording, use the trash button or context menu. The
+To delete a completed recording, choose **Delete recording** from the **…** menu or the context menu. The
 confirmation names the recording. Confirming permanently deletes its file and
 entry from TVHeadend. Stop a running recording before deleting it.
 
@@ -208,12 +207,10 @@ keeps the controls visible.
 
 The app saves manual channels, viewing mode and the selected TV tuner for each
 server and account, including across temporary outages. Choose English or
-German for menus, settings and status messages. The appearance icon before
-Settings cycles through **Follow system**, **Light** and **Dark** and saves
-your choice.
+German for menus, settings and status messages. Choose **Follow system**, **Light** or **Dark** from the **…** menu at the top right.
 
 The title bar shows the installed version. Set the status refresh interval
-from 1 to 60 seconds in Settings or at the bottom right of the window; the app
+from 1 to 60 seconds in Settings or in the **…** menu. The app
 saves it automatically. Playback uses VLCKit 3.7.4 / libVLC 3.0.24, with separate
 builds for Apple Silicon and Intel.
 

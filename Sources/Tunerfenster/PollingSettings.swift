@@ -34,7 +34,7 @@ struct PollingSettingsView: View {
 
 struct PollingIntervalMenu: View {
     @ObservedObject var monitor: Monitor
-    @State private var customInterval = false
+    let openSettings: () -> Void
 
     var body: some View {
         Menu {
@@ -44,7 +44,7 @@ struct PollingIntervalMenu: View {
                 }
             }
             Divider()
-            Button(L10n.text("customInterval")) { customInterval = true }
+            Button(L10n.text("customInterval"), action: openSettings)
         } label: {
             Text(L10n.text("pollingEvery", String(monitor.pollingSeconds)))
         }
@@ -52,8 +52,5 @@ struct PollingIntervalMenu: View {
         .help(L10n.text("statusPollingInterval"))
         .accessibilityLabel(L10n.text("statusPollingInterval"))
         .accessibilityValue(L10n.text("seconds", String(monitor.pollingSeconds)))
-        .popover(isPresented: $customInterval) {
-            PollingSettingsView(monitor: monitor).padding(18).frame(width: 320).playbackPanel()
-        }
     }
 }

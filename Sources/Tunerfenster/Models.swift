@@ -48,10 +48,12 @@ struct Input: Decodable, Identifiable, Sendable {
         }
     }
 
-    var snrLabel: String? {
+    var snrLabel: String? { compactSNR.map { "SNR " + $0 } }
+
+    var compactSNR: String? {
         switch snr_scale {
-        case 1: return "SNR \(Int(max(0, min(100, (snr ?? 0) / 65535 * 100)))) %"
-        case 2: return L10n.text("snrDB", L10n.decimal((snr ?? 0) / 1000))
+        case 1: return "\(Int(max(0, min(100, (snr ?? 0) / 65535 * 100)))) %"
+        case 2: return L10n.decimal((snr ?? 0) / 1000) + " dB"
         default: return nil
         }
     }

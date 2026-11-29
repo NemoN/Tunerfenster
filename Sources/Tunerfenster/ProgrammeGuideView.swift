@@ -36,15 +36,16 @@ struct ProgrammeGuideView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            GuideFilterLayout {
-                searchField
-                nowToggle
+            HStack(spacing: 10) {
+                WorkspaceSearch(title: L10n.text("guideSearch"), text: $search).frame(minWidth: 100, maxWidth: 395)
                 channelPicker
-                groupPicker
+                ChannelGroupFilters(tags: model.tags, group: groupBinding)
+                Spacer(minLength: 2)
                 refreshAndCount
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            }.controlSize(.large)
+            Divider()
             dateControls
+            Divider()
             if let filterError { Text(filterError).foregroundStyle(.secondary).font(.caption) }
             if let error = model.error {
                 Label(error.localizedDescription, systemImage: "exclamationmark.triangle")
@@ -64,7 +65,7 @@ struct ProgrammeGuideView: View {
                 let today = Calendar.current.startOfDay(for: Date())
                 day = today
                 navigation = GuideNavigation(target: today, isToday: true)
-            } else if previous.day == current.day && Calendar.current.isDateInToday(current.day) {
+            } else if (previous.tag != current.tag || previous.channel != current.channel || previous.title != current.title) && Calendar.current.isDateInToday(current.day) {
                 navigation = GuideNavigation(target: current.day, isToday: true)
             }
         }
@@ -145,59 +146,57 @@ struct ProgrammeGuideView: View {
                 let sourceChannel = selection.serverID == guideServerID ?
                     model.channels.first { $0.uuid == event.channelUuid } :
                     (liveStream?.serverID == selection.serverID ? liveStream?.channel : nil)
-                VStack(alignment: .leading, spacing: 16) {
-                    HStack(alignment: .center, spacing: 12) {
-                        Text(L10n.text("programmeFor", selection.channelName))
-                            .font(.headline).textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        if let sourceMonitor, let sourceChannel {
-                            GuideProgrammeLogo(monitor: sourceMonitor, channel: sourceChannel)
+                TimelineView(.periodic(from: .now, by: 15)) { context in
+                    let current = event.isCurrent(at: context.date)
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            if let sourceMonitor, let sourceChannel, sourceChannel.hasLogoReference {
+                                WorkspaceChannelLogo(monitor: sourceMonitor, channel: sourceChannel, nameFallback: true)
+                                    .frame(width: 76, height: 32)
+                                    .help(selection.channelName)
+                            } else { Text(selection.channelName).font(.headline) }
+                            Spacer()
+                            if current { LiveIndicator() }
                         }
-                    }
-                    TimelineView(.periodic(from: .now, by: 15)) { context in
-                        VStack(alignment: .leading, spacing: 16) {
-                            VStack(alignment: .leading, spacing: 7) {
-                                HStack {
-                                    if event.isCurrent(at: context.date) {
-                                        Text(L10n.text("programmeNow")).font(.subheadline.weight(.semibold))
-                                    } else {
-                                        Text(event.startDate.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(language.language.locale)))
-                                            .font(.subheadline.weight(.semibold))
-                                    }
-                                    Spacer(minLength: 8)
-                                    Text(L10n.time(event.startDate, seconds: false, format: clockFormat) + " – " + L10n.time(event.stopDate, seconds: false, format: clockFormat))
-                                        .font(.caption).foregroundStyle(ThemeColors.detailSecondary).monospacedDigit()
-                                }
-                                Text(event.title ?? L10n.text("programmeUntitled"))
-                                    .font(.title2.weight(.semibold)).textSelection(.enabled)
-                                if let subtitle = event.subtitle, !subtitle.isEmpty, subtitle != event.title {
-                                    Text(subtitle).font(.callout).foregroundStyle(ThemeColors.detailSecondary).textSelection(.enabled)
-                                }
+                        ProgrammeSummary(event: event, clockFormat: clockFormat, showsDate: !current)
+                        if current, let sourceMonitor {
+                            ProgrammeProgressLine(event: event, date: context.date)
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 8) { liveActions(event, selection: selection, sourceMonitor: sourceMonitor, sourceChannel: sourceChannel) }
+                                VStack(alignment: .leading, spacing: 5) { liveActions(event, selection: selection, sourceMonitor: sourceMonitor, sourceChannel: sourceChannel) }
                             }
-                            if event.isCurrent(at: context.date), let sourceMonitor {
-                                ProgressView(value: event.progress(at: context.date))
-                                    .accessibilityLabel(L10n.text("programmeProgress"))
-                                ProgrammeRecordingControls(recorder: sourceMonitor.recorder, event: event,
-                                                           connected: sourceMonitor.connected,
-                                                           startedAt: sourceMonitor.recordingStartedAt(for: event)) {
-                                    refreshID = UUID()
-                                }
-                            } else if event.stop > context.date.timeIntervalSince1970 {
-                                futureRecordingControls(event, selection: selection, sourceMonitor: sourceMonitor)
-                            } else if event.hasRecording {
-                                Label(L10n.text("guideScheduled"), systemImage: "record.circle")
-                            }
+                        } else if event.stop > context.date.timeIntervalSince1970 {
+                            futureRecordingControls(event, selection: selection, sourceMonitor: sourceMonitor)
+                        } else if event.hasRecording {
+                            Label(L10n.text("guideScheduled"), systemImage: "record.circle")
                         }
-                    }
-                    if let detail = event.details { Text(detail).font(.callout).lineSpacing(3).textSelection(.enabled) }
-                    if let error = model.actionError { Text(error.localizedDescription).foregroundStyle(ThemeColors.warning) }
-                }.frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 18)
+                        if let detail = event.details { Text(detail).font(.callout).lineSpacing(2).textSelection(.enabled) }
+                        if let error = model.actionError { Text(error.localizedDescription).foregroundStyle(ThemeColors.warning) }
+                        if selection.serverID == guideServerID,
+                           let next = timeline.rows.first(where: { $0.id == event.channelUuid })?.events.first(where: { $0.start >= event.stop }) {
+                            Divider()
+                            Text(L10n.text("guideNextProgramme").uppercased()).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                            ProgrammeSummary(event: next, clockFormat: clockFormat, prominent: false)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(14)
+                }
             } else {
                 Text(L10n.text("guideSelectProgramme"))
                     .foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(16)
             }
         }
+    }
+
+    @ViewBuilder private func liveActions(_ event: Programme, selection: GuideSelectedProgramme,
+                                          sourceMonitor: Monitor, sourceChannel: Channel?) -> some View {
+        if selection.serverID == guideServerID, let sourceChannel {
+            Button { playChannel(sourceChannel) } label: {
+                Label(L10n.text("watchProgramme"), systemImage: "play.fill")
+            }.buttonStyle(.borderedProminent)
+                .disabled(!monitor.connected || monitor.paused || ChannelPlayback.target(channel: sourceChannel, tuners: monitor.tuners, choices: monitor.choices, preferredID: nil) == nil)
+        }
+        ProgrammeRecordingControls(recorder: sourceMonitor.recorder, event: event, connected: sourceMonitor.connected,
+                                   startedAt: sourceMonitor.recordingStartedAt(for: event)) { refreshID = UUID() }
     }
 
     @ViewBuilder private func futureRecordingControls(_ event: Programme, selection: GuideSelectedProgramme,
@@ -225,63 +224,49 @@ struct ProgrammeGuideView: View {
         }
     }
 
-    private var searchField: some View {
-        TextField(L10n.text("guideSearch"), text: $search)
-            .textFieldStyle(.roundedBorder).frame(width: 200)
-    }
-
-    private var nowToggle: some View {
-        Toggle(L10n.text("guideNow"), isOn: $nowOnly).toggleStyle(.button)
-    }
+    @State private var choosingDate = false
 
     private var dateControls: some View {
         HStack(spacing: 6) {
-            Button { changeDay(by: -1) } label: { GuideDayNavigationIcon(symbol: "chevron.left") }
-                .buttonStyle(.plain)
-                .help(L10n.text("guidePreviousDay"))
+            Button { changeDay(by: -1) } label: { Image(systemName: "chevron.left") }
                 .accessibilityLabel(L10n.text("guidePreviousDay"))
             ScrollView(.horizontal) {
-                HStack(spacing: 6) {
-                    ForEach(0..<8, id: \.self) { offset in
-                        let date = Calendar.current.date(byAdding: .day, value: offset, to: Calendar.current.startOfDay(for: Date())) ?? Date()
-                        let selected = Calendar.current.isDate(day, inSameDayAs: date) && !nowOnly
-                        let fullDate = date.formatted(.dateTime.weekday(.wide).day().month(.wide).year().locale(language.language.locale))
-                        let accessibilityLabel = offset == 0 ? L10n.text("guideToday") + ", " + fullDate : fullDate
-                        Button {
-                            navigate(to: date)
-                        } label: {
-                            GuideDayCalendarIcon(day: Calendar.current.component(.day, from: date), selected: selected, isToday: offset == 0)
-                        }
-                        .accessibilityLabel(accessibilityLabel)
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                        .help(accessibilityLabel)
-                        .buttonStyle(.plain)
+                HStack(spacing: 0) {
+                    ForEach(0..<7, id: \.self) { offset in
+                        let today = Calendar.current.startOfDay(for: Date())
+                        let date = Calendar.current.date(byAdding: .day, value: offset, to: today) ?? today
+                        let label = date.formatted(.dateTime.weekday(.abbreviated).day().locale(language.language.locale))
+                        WorkspaceTab(title: offset == 0 ? L10n.text("guideToday") + " · " + label : label,
+                                     selected: Calendar.current.isDate(day, inSameDayAs: date)) { navigate(to: date) }
                     }
                 }
-            }
-            .scrollIndicators(.hidden).frame(maxWidth: 346).frame(height: 44)
-            Button { changeDay(by: 1) } label: { GuideDayNavigationIcon(symbol: "chevron.right") }
-                .buttonStyle(.plain)
-                .help(L10n.text("guideNextDay"))
+            }.scrollIndicators(.hidden).frame(maxWidth: 565).frame(height: 32)
+                .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.14)).allowsHitTesting(false) }
+            Button { changeDay(by: 1) } label: { Image(systemName: "chevron.right") }
                 .accessibilityLabel(L10n.text("guideNextDay"))
-            Spacer(minLength: 8)
-            DatePicker(L10n.text("guideDay"), selection: Binding(get: { day }, set: { navigate(to: $0) }), displayedComponents: .date)
-                .labelsHidden().frame(width: 125)
-            Button { guideZoom = GuideTimelineZoom.step(guideZoom, by: -1) } label: {
-                Image(systemName: "minus.magnifyingglass")
-            }
-            .disabled(GuideTimelineZoom.normalized(guideZoom) <= GuideTimelineZoom.levels[0])
-            .help(L10n.text("guideZoomOut"))
-            .accessibilityLabel(L10n.text("guideZoomOut"))
+            Button { choosingDate.toggle() } label: { Image(systemName: "calendar") }
+                .accessibilityLabel(L10n.text("dateJump"))
+                .popover(isPresented: $choosingDate) {
+                    DatePicker(L10n.text("guideDay"), selection: Binding(get: { day }, set: { navigate(to: $0); choosingDate = false }), displayedComponents: .date)
+                        .datePickerStyle(.graphical).padding(10)
+                }
+            Divider().frame(height: 23)
+            Button { navigate(to: Date()) } label: { Label(L10n.text("jumpNow"), systemImage: "clock") }
+                .buttonStyle(.borderedProminent)
+                .contextMenu { Toggle(L10n.text("guideNow"), isOn: $nowOnly) }
+            let evening = Calendar.current.date(bySettingHour: 20, minute: 15, second: 0, of: day) ?? day
+            Button {
+                nowOnly = false
+                navigation = GuideNavigation(target: evening, isToday: false)
+            } label: { Label(L10n.time(evening, seconds: false, format: clockFormat), systemImage: "clock") }
+            Spacer(minLength: 4)
+            Button { guideZoom = GuideTimelineZoom.step(guideZoom, by: -1) } label: { Image(systemName: "minus") }
+                .disabled(GuideTimelineZoom.normalized(guideZoom) <= GuideTimelineZoom.levels[0]).accessibilityLabel(L10n.text("guideZoomOut"))
             Text(GuideTimelineZoom.normalized(guideZoom).formatted(.percent.precision(.fractionLength(0)).locale(language.language.locale)))
-                .font(.caption.monospacedDigit()).frame(width: 50)
-            Button { guideZoom = GuideTimelineZoom.step(guideZoom, by: 1) } label: {
-                Image(systemName: "plus.magnifyingglass")
-            }
-            .disabled(GuideTimelineZoom.normalized(guideZoom) >= (GuideTimelineZoom.levels.last ?? 1))
-            .help(L10n.text("guideZoomIn"))
-            .accessibilityLabel(L10n.text("guideZoomIn"))
-        }
+                .font(.caption.monospacedDigit()).frame(width: 43)
+            Button { guideZoom = GuideTimelineZoom.step(guideZoom, by: 1) } label: { Image(systemName: "plus") }
+                .disabled(guideZoom >= (GuideTimelineZoom.levels.last ?? 1)).accessibilityLabel(L10n.text("guideZoomIn"))
+        }.controlSize(.regular)
     }
 
     private func navigate(to date: Date) {
@@ -311,21 +296,16 @@ struct ProgrammeGuideView: View {
     }
 
     private var channelPicker: some View {
-        Picker(L10n.text("guideChannel"), selection: $channel) {
-            Text(L10n.text("guideAllChannels")).tag("")
-            ForEach(model.channels, id: \.uuid) { item in Text(item.name).tag(item.uuid) }
-        }.frame(width: 220)
+        WorkspaceMenu(title: model.channels.first(where: { $0.uuid == channel })?.name ?? L10n.text("guideAllChannels"), symbol: "tv") {
+            Picker(L10n.text("guideChannel"), selection: $channel) {
+                Text(L10n.text("guideAllChannels")).tag("")
+                ForEach(model.channels, id: \.uuid) { item in Text(item.name).tag(item.uuid) }
+            }.pickerStyle(.inline)
+        }.frame(minWidth: 90, idealWidth: 170, maxWidth: 200)
     }
 
-    private var groupPicker: some View {
-        Picker(L10n.text("guideGroup"), selection: Binding(get: { tag }, set: { value in
-            tag = value
-            GuideGroupPreferences.save(value, serverID: guideServerID)
-        })) {
-            ForEach(model.tags.filter(\.isFavorites)) { item in Text(item.val).tag(item.key) }
-            Text(L10n.text("guideAllGroups")).tag("")
-            ForEach(model.tags.filter { !$0.isFavorites }) { item in Text(item.val).tag(item.key) }
-        }.frame(width: 180)
+    private var groupBinding: Binding<String> {
+        Binding(get: { tag }, set: { value in tag = value; GuideGroupPreferences.save(value, serverID: guideServerID) })
     }
 
     private func refreshGuide() {
@@ -337,113 +317,19 @@ struct ProgrammeGuideView: View {
 
     private var refreshAndCount: some View {
         HStack(spacing: 8) {
-            Button(action: refreshGuide) { Image(systemName: "arrow.clockwise") }
-                .help(L10n.text("refresh"))
             Text(L10n.text("guideCount", String(model.events.filter { query.includes($0) }.count)))
                 .font(.caption).foregroundStyle(.secondary).fixedSize()
+            Button(action: refreshGuide) { Image(systemName: "arrow.clockwise") }
+                .help(L10n.text("refresh")).accessibilityLabel(L10n.text("refresh"))
             if model.loading { ProgressView().controlSize(.small) }
         }
-    }
-}
-
-private struct GuideProgrammeLogo: View {
-    @ObservedObject var monitor: Monitor
-    let channel: Channel
-    @State private var logo: (key: String, image: NSImage)?
-
-    private var logoKey: String {
-        [monitor.connection.baseURL?.absoluteString ?? "", monitor.connection.username, channel.uuid,
-         channel.icon_public_url ?? "", String(monitor.channelIconRevision), monitor.connected ? "online" : "offline"]
-            .joined(separator: "\n")
-    }
-
-    var body: some View {
-        ZStack {
-            if let logo, logo.key == logoKey {
-                ChannelLogoArtwork(image: logo.image)
-                    .frame(width: 84, height: 50).offset(y: 10)
-                    .accessibilityLabel(L10n.text("channelLogo", channel.name))
-            }
-        }
-        .frame(width: 84, height: 34)
-        .task(id: logoKey) {
-            let key = logoKey
-            let image = await monitor.channelIcon(for: channel)
-            guard !Task.isCancelled else { return }
-            logo = image.map { (key, $0) }
-        }
-    }
-}
-
-private struct GuideDayCalendarIcon: View {
-    let day: Int
-    let selected: Bool
-    let isToday: Bool
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var hovered = false
-
-    private let todayColor = Color(red: 0.78, green: 0.48, blue: 0.16)
-    private let calendarRed = Color(red: 0.72, green: 0.29, blue: 0.27)
-
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 4).fill(Color(nsColor: .controlBackgroundColor))
-            RoundedRectangle(cornerRadius: 4)
-                .fill(LinearGradient(colors: [.white.opacity(colorScheme == .dark ? 0.16 : 0.50),
-                                              .black.opacity(colorScheme == .dark ? 0.16 : 0.12)],
-                                     startPoint: .top, endPoint: .bottom))
-            RoundedRectangle(cornerRadius: 4)
-                .fill(selected ? Color.accentColor.opacity(0.10) : isToday ? todayColor.opacity(0.15) : Color.primary.opacity(hovered ? 0.06 : 0))
-            VStack(spacing: 0) {
-                Rectangle().fill(LinearGradient(colors: [selected ? Color.accentColor : isToday ? todayColor : calendarRed,
-                                                       (selected ? Color.accentColor : isToday ? todayColor : calendarRed).opacity(0.78)],
-                                              startPoint: .top, endPoint: .bottom)).frame(height: 8)
-                Text(String(day)).font(.system(size: 17, weight: .semibold)).monospacedDigit().foregroundStyle(.primary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }.clipShape(RoundedRectangle(cornerRadius: 4))
-            HStack(spacing: 12) {
-                Capsule().fill(Color.primary.opacity(0.72)).frame(width: 2, height: 6)
-                Capsule().fill(Color.primary.opacity(0.72)).frame(width: 2, height: 6)
-            }
-            .frame(maxHeight: .infinity, alignment: .top)
-            .padding(.top, 1)
-            RoundedRectangle(cornerRadius: 4)
-                .strokeBorder(selected ? Color.accentColor : isToday ? todayColor.opacity(0.75) : Color.secondary.opacity(0.45), lineWidth: selected ? 1.2 : 0.8)
-            if isToday && selected {
-                Circle().fill(todayColor).frame(width: 4, height: 4)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                    .padding(3)
-            }
-        }
-        .frame(width: 34, height: 38)
-        .shadow(color: .black.opacity(0.12), radius: 1, y: 1)
-        .frame(width: 38, height: 42)
-        .contentShape(Rectangle())
-        .onHover { hovered = $0 }
-        .accessibilityHidden(true)
-    }
-}
-
-private struct GuideDayNavigationIcon: View {
-    let symbol: String
-    @State private var hovered = false
-
-    var body: some View {
-        Image(systemName: symbol).font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(hovered ? Color.primary : Color.secondary)
-            .frame(width: 26, height: 38)
-            .background(RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(hovered ? 0.08 : 0)))
-            .contentShape(Rectangle())
-            .onHover { hovered = $0 }
-            .accessibilityHidden(true)
     }
 }
 
 struct GuideLiveLayout {
     static let aspect: CGFloat = 16 / 9
     static let divider: CGFloat = 11
-    // The tuner header and reception row are outside the video surface.
-    static let tileChrome: CGFloat = 28 + 24
+    static let tileChrome: CGFloat = 0
     private let maximumWidth: CGFloat
     let sidebarWidth: CGFloat
     let timelineWidth: CGFloat

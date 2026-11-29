@@ -49,14 +49,14 @@ Tunerfenster an einem TVHeadend-Server:
 
 In den Einstellungen kannst du mehrere TVHeadend-Server hinterlegen. Das
 Mosaik gruppiert ihre Tuner nach Server; für TV und Aufnahmen wählst du den Server
-oben links. Senderzuordnungen werden pro Server gespeichert.
+oben rechts. Senderzuordnungen werden pro Server gespeichert.
 
 Im TV-Modus läuft der gewählte Tuner, die übrigen Streams stoppen. Der
 Programmführer zeigt die laufende und
 die nächste Sendung mit Beschreibung und Fortschritt. TVHeadend-Senderlogos,
 auch SRP-Picons, stehen in der vergrößerten Ansicht neben dem Sendernamen.
-Im Mosaik und im TV-Modus zeigt ein roter ausgefüllter Kreis hinter dem
-Tunernamen eine laufende Aufnahme auf diesem TVHeadend-Eingang an.
+Ein roter Punkt in der Mosaikkachel oder in der TV-Steuerleiste zeigt eine
+laufende Aufnahme auf dem zugehörigen Eingang an.
 
 **Folgen** zeigt Sender, die bereits auf dem Server laufen. Freie Tuner und
 EPG-Abfragen haben eigene Statusanzeigen. Um selbst einen Sender zu wählen,
@@ -69,17 +69,15 @@ Ist die Zuordnung eindeutig, tauschen die Kopfzeilen ihre Beschriftungen und
 zeigen die tatsächlichen Tuner. Eine folgende Kachel spielt denselben
 manuellen Stream vom gleichen Eingang nicht noch einmal ab.
 
-In der Einzelansicht wechselst du den Sender mit den Pfeilbuttons oder
-**Sender wählen**. Diese stehen vor **Alle belegen**. Unter dem EPG findest du
-Frequenz, V/H, LOW/HIGH, Empfangsart, Modulation, Symbolrate, FEC,
-Satellitenposition, Signal, SNR, Datenrate und CC-Fehler, soweit TVHeadend sie
-liefert. Das Statistiksymbol über dem Video blendet VLCs Eingangs-, Demux-,
-Video- und Audiozähler ins Bild ein. Die Werte werden jede Sekunde aktualisiert.
+Links neben dem TV-Bild steht die Senderliste mit der laufenden Sendung.
+Über der Liste kannst du nach einem Sender suchen, eine Gruppe wählen oder die
+Favoriten deines Servers aufrufen. Klicke zum Umschalten auf einen Sender.
+**Senderliste** blendet die Liste ein oder aus. In den Einstellungen kannst du
+sie außen am Fenster andocken.
 
-Im TV-Modus kannst du den Punkt zwischen EPG und Empfangsdaten ziehen, um die
-Bereiche zu vergrößern oder zu verkleinern. Ein höherer Empfangsbereich zeigt
-weitere technische Daten; du kannst darin auch scrollen. Die Aufteilung wird
-gespeichert.
+Rechts stehen die Sendungsinfos und die ausklappbaren Empfangsdaten. Ein
+Klick auf den Tunernamen öffnet weitere technische Angaben. Die Taste mit
+dem Balkendiagramm im Videobild zeigt die VLC-Statistik.
 
 **Aufnehmen** im EPG des TV-Modus startet eine Aufnahme auf TVHeadend. Dein
 Benutzer braucht Aufnahmerechte und ein aktives Aufnahmeprofil. Das EPG-Ende
@@ -90,8 +88,9 @@ Die bisherige Aufnahmedauer steht neben dem Stoppbutton als Stunden:Minuten:Seku
 
 ### Programmführer und Aufnahmeplanung
 
-Der Kalender öffnet den Programmführer. Wähle einen Tag, Sender oder eine
-Sendergruppe, suche nach Sendungstiteln oder wähle **Läuft jetzt**. Wähle eine
+**EPG** öffnet den Programmführer. Filtere nach Sender, Gruppe, Favoriten
+oder Sendungstitel. **Jetzt** springt zur laufenden Sendung, **20:15** zum
+Abendprogramm des gewählten Tages. Wähle eine
 Sendung, um ihre Informationen zu sehen und eine Aufnahme zu planen. Die
 Aufnahmeplanung zeigt geplante und fehlgeschlagene Aufnahmen sowie automatische
 Aufnahmeregeln. Du kannst zukünftige Aufnahmen bearbeiten oder absagen und
@@ -104,7 +103,7 @@ den Sender oder die Aufnahme gespeichert.
 ### Aufnahmen
 
 Die Liste zeigt abgeschlossene und laufende Aufnahmen von TVHeadend. Du kannst
-nach Titel, Sender oder Ordnername suchen. Ein Klick zeigt die Sendungsinfos.
+nach Titel, Sender oder Ordnername suchen und nach Sender oder **Ungesehen** filtern. Ein Klick zeigt die Sendungsinfos.
 Ein Doppelklick, **Aufnahme abspielen** oder **⌘P** startet die Wiedergabe mit
 Ton an der gespeicherten Position. Der Player hat Pause, Zeitleiste und
 Tonsteuerung. Wenn du eine andere Aufnahme auswählst, stoppt die Wiedergabe.
@@ -154,8 +153,8 @@ Innerhalb eines Ordners entfällt dessen Name am Anfang des Titels:
 "Tatort: Charlie" steht unter "Tatort" als "Charlie". Suche und Player zeigen
 den vollständigen Titel.
 
-Jede Zeile zeigt Gesehen-Status, Titel, Sender, Datum und Dauer, rechts steht
-Löschen. Die Spalten haben kleine Abstände und ausgerichtete Datumsangaben mit
+Jede Zeile zeigt den Gesehen-Status und den Titel. Das Menü **…** der
+ausgewählten Aufnahme enthält die verfügbaren Aktionen, darunter Löschen. Die Spalten haben kleine Abstände und ausgerichtete Datumsangaben mit
 führenden Nullen. Die Dauer steht hinter dem Datum, mit Uhrsymbol und im
 Format Stunden:Minuten:Sekunden. Sie stammt aus der Planung von TVHeadend und
 kann von der Dateilänge abweichen. Ein Strich bedeutet, dass die Angabe fehlt.
@@ -163,8 +162,8 @@ Wird die Liste schmaler, verschwinden zuerst Sender und Datum, danach die
 Dauer. Das gilt bei derselben Listenbreite für alle Zeilen, auch in Ordnern
 und Suchergebnissen.
 
-Die Symbole für Name, Datum und Dauer neben der Gesamtzahl sortieren die
-Liste. Ein weiterer Klick auf das aktive Symbol kehrt die Reihenfolge um.
+Im Sortiermenü neben der Trefferzahl wählst du Name, Datum oder Dauer
+und die gewünschte Reihenfolge.
 Ordner und einzelne Aufnahmen werden gemeinsam einsortiert, auch innerhalb
 von Ordnern. Für Ordner zählt beim Datum die neueste Aufnahme, bei der Dauer
 die längste, jeweils einschließlich der Unterordner. Fehlende Dauerangaben
@@ -198,7 +197,7 @@ den gewählten Status mit TVHeadend. Bei pausierter Wiedergabe bleibt die
 Auswahl bestehen, bis du weiterschaust. Status und Position gehören zum
 Servereintrag; andere Clients können sie ebenfalls lesen oder ändern.
 
-Abgeschlossene Aufnahmen löschst du über den Papierkorb oder das Kontextmenü.
+Abgeschlossene Aufnahmen löschst du über **Aufnahme löschen** im Menü **…** oder im Kontextmenü.
 Die Bestätigung nennt die Aufnahme. Wenn du bestätigst, werden Datei und
 Eintrag dauerhaft von TVHeadend gelöscht. Laufende Aufnahmen musst du vorher
 beenden.
@@ -228,11 +227,10 @@ den Regler ziehst, bleibt sie sichtbar.
 Die App speichert manuelle Sender, Modus und gewählten TV-Tuner für jeden
 Server und Benutzer, auch über vorübergehende Ausfälle hinweg. Du kannst
 Deutsch oder Englisch für Menüs, Einstellungen und Statusmeldungen wählen.
-Das Darstellungssymbol vor den Einstellungen wechselt zwischen **System
-folgen**, **Hell** und **Dunkel** und speichert die Auswahl.
+Im Menü **…** oben rechts wählst du **System folgen**, **Hell** oder **Dunkel**.
 
 Die Titelzeile zeigt die installierte Version. Das Abfrageintervall für den
-Tunerstatus stellst du in den Einstellungen oder rechts unten im Fenster auf
+Tunerstatus stellst du in den Einstellungen oder im Menü **…** auf
 1 bis 60 Sekunden ein. Die App speichert es automatisch. Die Wiedergabe nutzt
 VLCKit 3.7.4 / libVLC 3.0.24; es gibt getrennte Builds für Apple Silicon und
 Intel.

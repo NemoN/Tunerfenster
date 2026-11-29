@@ -49,6 +49,22 @@ final class RecordingListSnapshotTests: XCTestCase {
         }
     }
 
+    func testChannelAndUnwatchedFiltersKeepSearchOrderAndUsePendingProgress() {
+        var first = item("one", "Episode A", "Series")
+        first.channelname = "One"
+        var second = item("two", "Episode B", "Series")
+        second.channelname = "Two"
+        var third = item("three", "Episode C", "Series")
+        third.channelname = "One"
+        let snapshot = RecordingListSnapshot(items: [first, second, third], storageRoots: roots, sort: .nameDescending, term: "Episode")
+        XCTAssertEqual(snapshot.channelNames, ["One", "Two"])
+        var filters = RecordingFilters(search: "Episode", channel: "One", unseen: true)
+        let visible = filters.results(in: snapshot) { RecordingProgress(playcount: $0.id == "three" ? 1 : 0) }
+        XCTAssertEqual(visible.map(\.id), ["one"])
+        filters.unseen = false
+        XCTAssertEqual(filters.results(in: snapshot, progress: { $0.progress }).map(\.id), ["three", "one"])
+    }
+
     func testCacheReusesLayoutDataButRebuildsForSortSearchLanguageAndInvalidation() {
         let defaults = UserDefaults.standard, old = defaults.object(forKey: "interfaceLanguage")
         defer { if let old { defaults.set(old, forKey: "interfaceLanguage") } else { defaults.removeObject(forKey: "interfaceLanguage") } }

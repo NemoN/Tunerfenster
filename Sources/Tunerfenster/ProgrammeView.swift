@@ -142,7 +142,7 @@ struct ProgrammeView: View {
                             if let current {
                                 programme(current, label: "programmeNow", prominent: true)
                                 if !titleOnly {
-                                    ProgressView(value: current.progress(at: context.date)).accessibilityLabel(L10n.text("programmeProgress"))
+                                    ProgrammeProgressLine(event: current, date: context.date)
                                     if monitor.viewingMode == .tv && !compact {
                                         recordingControls(current)
                                     }
@@ -171,24 +171,18 @@ struct ProgrammeView: View {
     }
 
     private func programmeHeader(current: Programme?) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            HStack(alignment: .center, spacing: 8) {
-                Text(L10n.text("programmeFor", monitor.preview(for: tuner)?.title ?? monitor.headerTuner(for: tuner).input.shortName))
-                    .font(.headline).textSelection(.enabled)
-                    .lineLimit(compact ? 2 : nil)
-                    .fixedSize(horizontal: false, vertical: true)
-                if compact, monitor.viewingMode == .tv, monitor.connected, !monitor.paused,
-                   !monitor.programmeLoading, monitor.programmeError == nil, let current {
-                    recordingControls(current, compact: true)
-                        .layoutPriority(1)
-                }
-            }.frame(maxWidth: .infinity, alignment: .leading)
+        HStack(spacing: 8) {
             if let logo, logo.key == logoKey {
-                ChannelLogoArtwork(image: logo.image)
-                    .frame(width: 84, height: 50, alignment: .center)
-                    .frame(height: 34)
-                    .offset(y: 10)
+                ChannelLogoArtwork(image: logo.image).frame(width: 78, height: 33)
                     .accessibilityLabel(L10n.text("channelLogo", monitor.programmeChannel?.name ?? ""))
+            } else {
+                Text(monitor.preview(for: tuner)?.title ?? monitor.headerTuner(for: tuner).input.shortName)
+                    .font(.headline).lineLimit(1)
+            }
+            Spacer()
+            if current != nil && monitor.connected && !monitor.paused { LiveIndicator() }
+            if compact, monitor.viewingMode == .tv, let current {
+                recordingControls(current, compact: true)
             }
         }
     }
@@ -206,23 +200,32 @@ struct ProgrammeView: View {
     }
 
     private func programme(_ event: Programme, label: String, prominent: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack {
-                Text(L10n.text(label)).font(.subheadline.weight(.semibold))
-                Spacer(minLength: 8)
-                Text("\(time(event.startDate)) – \(time(event.stopDate))")
-                    .font(.caption).foregroundStyle(ThemeColors.detailSecondary).monospacedDigit()
-            }
-            Text(event.title ?? L10n.text("programmeUntitled"))
-                .font(prominent ? .title2.weight(.semibold) : .headline).textSelection(.enabled)
-            if !titleOnly, let subtitle = event.subtitle, !subtitle.isEmpty, subtitle != event.title {
-                Text(subtitle).font(.callout).foregroundStyle(ThemeColors.detailSecondary).textSelection(.enabled)
-            }
+        VStack(alignment: .leading, spacing: 6) {
+            if !prominent { Text(L10n.text(label).uppercased()).font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
+            ProgrammeSummary(event: event, clockFormat: clockFormat, prominent: prominent, titleOnly: titleOnly)
         }
     }
+}
 
-    private func time(_ date: Date) -> String {
-        L10n.time(date, seconds: false, format: clockFormat)
+struct ProgrammeSummary: View {
+    let event: Programme
+    let clockFormat: ClockFormat
+    var prominent = true
+    var showsDate = false
+    var titleOnly = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if showsDate { Text(event.startDate.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(L10n.language.locale))).font(.caption) }
+            Text(event.title ?? L10n.text("programmeUntitled")).font(prominent ? .system(size: 17, weight: .bold) : .headline)
+            if !titleOnly {
+                if let subtitle = event.subtitle, !subtitle.isEmpty, subtitle != event.title { Text(subtitle).font(.callout).foregroundStyle(.secondary) }
+                Text(L10n.time(event.startDate, seconds: false, format: clockFormat) + " – " +
+                     L10n.time(event.stopDate, seconds: false, format: clockFormat) + " · " +
+                     L10n.text("minutesDuration", String(Int(max(0, event.stop - event.start) / 60))))
+                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            }
+        }.textSelection(.enabled)
     }
 }
 
@@ -350,11 +353,12 @@ struct RecordingButtonStyle: ButtonStyle {
         configuration.label
             .font(compact ? .caption.weight(.medium) : .callout.weight(.medium))
             .padding(.horizontal, compact ? 8 : 11).padding(.vertical, compact ? 5 : 6)
-            .foregroundStyle(.white)
+            .foregroundStyle(color)
             .background {
-                RoundedRectangle(cornerRadius: 6).fill(color)
-                    .brightness(configuration.isPressed ? -0.12 : 0)
+                RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .controlBackgroundColor))
+                    .brightness(configuration.isPressed ? -0.08 : 0)
             }
+            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.20)) }
             .contentShape(RoundedRectangle(cornerRadius: 6))
             .opacity(enabled ? 1 : 0.45)
     }

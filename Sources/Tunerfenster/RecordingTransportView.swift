@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct RecordingTransportView: View {
+    @EnvironmentObject private var window: PlaybackWindow
     @ObservedObject private var language = LanguageStore.shared
     @ObservedObject var library: RecordingLibrary
     @ObservedObject var playback: Playback
@@ -54,6 +55,10 @@ struct RecordingTransportView: View {
                     .accessibilityLabel(L10n.text("recordingAudio"))
                     .accessibilityValue(L10n.text(library.muted ? "audioMuted" : "audioOn"))
                     .disabled(needsStart)
+                if !fullScreen {
+                    Button(action: window.toggleFullScreen) { Image(systemName: "viewfinder") }
+                        .disabled(needsStart).accessibilityLabel(L10n.text("fullScreen"))
+                }
             }
             .buttonStyle(.plain)
             .font(fullScreen ? .title3 : .body)
@@ -62,9 +67,20 @@ struct RecordingTransportView: View {
         .onChange(of: preferences.port) { _, _ in library.loadCommercials(force: true) }
     }
 
-    private static func time(_ seconds: Double) -> String {
+    static func time(_ seconds: Double) -> String {
         let value = Int(max(0, seconds.isFinite ? seconds : 0))
         return value >= 3600 ? String(format: "%d:%02d:%02d", value / 3600, value / 60 % 60, value % 60) :
             String(format: "%d:%02d", value / 60, value % 60)
+    }
+}
+
+struct RecordingPlaybackStatus: View {
+    @ObservedObject var playback: Playback
+    let item: SavedRecording
+    var body: some View {
+        let duration = playback.durationSeconds > 0 ? playback.durationSeconds : item.recordedDuration
+        Text(L10n.text("workspacePlayback"))
+        Text(RecordingTransportView.time(playback.positionSeconds) + " / " + RecordingTransportView.time(duration))
+            .monospacedDigit()
     }
 }

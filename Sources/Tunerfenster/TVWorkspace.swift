@@ -1,0 +1,296 @@
+import SwiftUI
+
+struct TVWorkspace: View {
+    @ObservedObject var monitor: Monitor
+    let tuner: Tuner
+    let serverID: String
+    let externalChannels: Bool
+    @Binding var choosingChannel: Bool
+    let togglePause: () -> Void
+    @EnvironmentObject private var window: PlaybackWindow
+    @ObservedObject private var language = LanguageStore.shared
+    @AppStorage("tvInlineChannelsVisible") private var listVisible = true
+    @AppStorage("focusedDetailsVisible") private var detailsVisible = true
+    @AppStorage(ChannelDisplayPreferences.tvDrawerLogosOnly) private var logosOnly = false
+    @State private var search = ""
+    @State private var group = ""
+    @State private var tags = [GuideTag]()
+    @State private var rows = [TVChannelRow]()
+    @State private var currentEvents = [String: Programme]()
+    @State private var failedLogos = Set<String>()
+    @State private var groupError = false
+    @State private var reload = UUID()
+    @State private var compactDetails = false
+    @State private var receptionExpanded = true
+
+    private var groupBinding: Binding<String> {
+        Binding(get: { group }, set: { group = $0; GuideGroupPreferences.save($0, serverID: serverID) })
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let narrow = geometry.size.width < 930
+            VStack(spacing: 10) {
+                HStack(spacing: 10) {
+                    if !externalChannels {
+                        WorkspaceSearch(title: L10n.text("tvChannelSearch"), text: $search)
+                            .frame(minWidth: 110, maxWidth: 355)
+                            .onChange(of: search) { _, value in if !value.isEmpty { listVisible = true } }
+                        ChannelGroupFilters(tags: tags, group: groupBinding)
+                            .onChange(of: group) { _, _ in listVisible = true }
+                    }
+                    Spacer(minLength: 0)
+                    Button { monitor.switchFocusedChannel(direction: -1) } label: { Image(systemName: "chevron.up") }
+                        .disabled(!monitor.canSwitchFocusedChannel).accessibilityLabel(L10n.text("previousChannel"))
+                    Button { monitor.switchFocusedChannel(direction: 1) } label: { Image(systemName: "chevron.down") }
+                        .disabled(!monitor.canSwitchFocusedChannel).accessibilityLabel(L10n.text("nextChannel"))
+                    Button {
+                        if externalChannels {
+                            if window.channelDrawer.isOpen { window.channelDrawer.dismiss() }
+                            else if !window.openChannelDrawer(on: window.channelDrawer.savedSide ?? .left) { choosingChannel = true }
+                        } else { listVisible.toggle() }
+                    } label: { Label(L10n.text("channelList"), systemImage: "list.bullet") }
+                    .popover(isPresented: $choosingChannel) {
+                        ChannelSelectionView(monitor: monitor, tuner: tuner) { choosingChannel = false }
+                    }
+                    Button {
+                        if narrow { compactDetails.toggle() } else { detailsVisible.toggle() }
+                    } label: { Image(systemName: "info.circle") }
+                    .accessibilityLabel(L10n.text("programmeGuide"))
+                    .popover(isPresented: $compactDetails) { inspector.frame(width: 310, height: 460).padding(8) }
+                }.controlSize(.large)
+                Divider()
+                HStack(spacing: 10) {
+                    if !externalChannels && listVisible {
+                        channelList.frame(width: logosOnly ? 92 : min(242, max(178, geometry.size.width * 0.18)))
+                            .recordingPanel()
+                    }
+                    VStack(spacing: 0) {
+                        TVPlayer(monitor: monitor, tuner: tuner, playback: monitor.player(for: tuner.id),
+                                 chooseChannel: { choosingChannel = true }, togglePause: togglePause)
+                        if let event = monitor.programme?.current(at: Date()) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(event.title ?? L10n.text("programmeUntitled")).font(.headline)
+                                if let sub = event.subtitle, sub != event.title { Text(sub).foregroundStyle(.secondary) }
+                            }.lineLimit(1).padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }.recordingPanel()
+                        .overlay(alignment: .leading) {
+                            if !externalChannels && listVisible {
+                                Button { listVisible = false } label: {
+                                    Image(systemName: "chevron.left").font(.system(size: 9, weight: .semibold))
+                                        .frame(width: 14, height: 27)
+                                        .background(Color(nsColor: .controlBackgroundColor), in: Capsule())
+                                        .overlay { Capsule().strokeBorder(.primary.opacity(0.16)) }
+                                }.buttonStyle(.plain).offset(x: -12).accessibilityLabel(L10n.text("hideChannelList"))
+                            }
+                        }
+                        .anchorPreference(key: FocusedVideoBounds.self, value: .bounds) { $0 }
+                    if detailsVisible && !narrow { inspector.frame(width: min(330, geometry.size.width * 0.245)) }
+                }
+            }
+        }
+        .task(id: "\(serverID)|\(monitor.connected)|\(monitor.channelIconRevision)|\(externalChannels)|\(reload)") {
+            guard !externalChannels, monitor.connected, let api = monitor.programmeAPI else { return }
+            do {
+                let loaded = try await api.guideTags()
+                try Task.checkCancellation()
+                tags = loaded; group = GuideGroupPreferences.selected(serverID: serverID, tags: loaded)
+                groupError = false
+            } catch { if !Task.isCancelled { groupError = true } }
+        }
+        .onChange(of: monitor.channelIconRevision) { _, _ in failedLogos.removeAll() }
+        .task(id: "\(group)|\(monitor.channelIconRevision)|\(monitor.tuners.map(\.id))|\(externalChannels)") {
+            guard !externalChannels else { return }
+            rows = monitor.tvChannelRows(group: group)
+        }
+        .task(id: "\(monitor.connected)|\(serverID)|\(language.language.rawValue)|\(externalChannels)|\(listVisible)") {
+            guard monitor.connected, !externalChannels, listVisible, let api = monitor.programmeAPI else { return }
+            while !Task.isCancelled {
+                if let events = try? await api.guideEvents(query: GuideQuery(day: Date(), nowOnly: true), language: language.language) {
+                    guard !Task.isCancelled else { return }
+                    let now = Date()
+                    currentEvents = Dictionary(events.filter { $0.isCurrent(at: now) }.map { ($0.channelUuid, $0) },
+                                               uniquingKeysWith: { $0.start > $1.start ? $0 : $1 })
+                }
+                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+            }
+        }
+    }
+
+    private var channelList: some View {
+        let active = monitor.channel(for: tuner)?.uuid
+        let visible = rows.filter {
+            (!logosOnly || $0.channel.hasLogoReference && !failedLogos.contains($0.id)) &&
+            (search.isEmpty || $0.channel.name.localizedStandardContains(search))
+        }
+        return VStack(spacing: 0) {
+            if groupError {
+                Button(L10n.text("tvChannelGroupsRetry")) { reload = UUID() }.help(L10n.text("tvFilterUnavailable")).padding(6)
+            }
+            if visible.isEmpty {
+                Text(L10n.text("noMatchingChannels")).font(.callout).foregroundStyle(.secondary).padding(12)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(visible) { row in
+                                let selected = active == row.id
+                                Button { if !selected { monitor.playTVChannel(row.channel) } } label: {
+                                    HStack(spacing: 9) {
+                                        WorkspaceChannelLogo(monitor: monitor, channel: row.channel,
+                                                             unavailable: { failedLogos.insert(row.id) })
+                                            .frame(width: logosOnly ? 70 : 55, height: 34)
+                                        if !logosOnly {
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(row.channel.name).font(.system(size: 13, weight: .semibold))
+                                                if let event = currentEvents[row.id], event.isCurrent(at: Date()), let title = event.title {
+                                                    Text(title).font(.caption).foregroundStyle(.secondary)
+                                                }
+                                            }.lineLimit(1)
+                                        }
+                                    }.padding(.horizontal, 8).frame(maxWidth: .infinity, alignment: .leading).frame(height: 46)
+                                        .background(selected ? Color.accentColor.opacity(0.14) : .clear)
+                                        .overlay { if selected { RoundedRectangle(cornerRadius: 5).strokeBorder(Color.accentColor) } }
+                                        .contentShape(Rectangle())
+                                }.buttonStyle(.plain).accessibilityLabel(row.channel.name)
+                                    .accessibilityAddTraits(selected ? .isSelected : []).id(row.id)
+                                Divider()
+                            }
+                        }
+                    }
+                    .onChange(of: active, initial: true) { _, id in if let id { proxy.scrollTo(id, anchor: .center) } }
+                    .onChange(of: rows.map(\.id)) { _, _ in if let active { proxy.scrollTo(active, anchor: .center) } }
+                }
+            }
+        }.disabled(!monitor.connected || monitor.paused)
+    }
+
+    private var inspector: some View {
+        VStack(spacing: 9) {
+            ProgrammeView(monitor: monitor, tuner: tuner).recordingPanel()
+            VStack(alignment: .leading, spacing: 8) {
+                DisclosureGroup(isExpanded: $receptionExpanded) {
+                    TVReceptionTable(monitor: monitor, tuner: tuner)
+                } label: {
+                    Text(L10n.text("receptionDetails")).font(.headline)
+                }
+            }.padding(12).frame(maxWidth: .infinity, alignment: .leading).recordingPanel()
+        }
+    }
+}
+
+struct WorkspaceChannelLogo: View {
+    @ObservedObject var monitor: Monitor
+    let channel: Channel
+    var nameFallback = false
+    var unavailable: () -> Void = {}
+    @State private var logo: (key: String, image: NSImage)?
+    private var key: String {
+        [monitor.connection.address, monitor.connection.username, channel.uuid, channel.icon_public_url ?? "",
+         String(monitor.connected), String(monitor.channelIconRevision)].joined(separator: "|")
+    }
+    var body: some View {
+        ZStack {
+            if let logo, logo.key == key { ChannelLogoArtwork(image: logo.image) }
+            else if nameFallback { Text(channel.name).font(.headline).lineLimit(2) }
+        }
+        .accessibilityLabel(L10n.text("channelLogo", channel.name))
+        .task(id: key) {
+            let request = key
+            let image = await monitor.channelIcon(for: channel)
+            guard !Task.isCancelled else { return }
+            logo = image.map { (request, $0) }
+            if image == nil && monitor.connected { unavailable() }
+        }
+    }
+}
+
+private struct TVReceptionTable: View {
+    @ObservedObject var monitor: Monitor
+    let tuner: Tuner
+    @State private var details = false
+    var body: some View {
+        let physical = monitor.headerTuner(for: tuner)
+        let mux = monitor.displayedMultiplex(for: tuner)
+        let sources = monitor.sources(for: tuner)
+        VStack(alignment: .leading, spacing: 5) {
+            Button { details = true } label: {
+                Text(physical.input.shortName).foregroundStyle(.secondary).lineLimit(1)
+            }.buttonStyle(.plain).help(L10n.text("receptionDetails"))
+                .popover(isPresented: $details) { ReceptionDetailsView(monitor: monitor, tuner: tuner) }
+            if let frequency = mux?.frequencyLabel { row("frequency", frequency) }
+            if sources.count == 1, let input = sources.first, input.stream != nil {
+                row("signal", input.compactSignal)
+                if let snr = input.compactSNR { row("snr", snr) }
+                row("dataRate", L10n.text("bitrate", L10n.decimal((input.bps ?? 0) / 1_000_000)))
+                row("continuityErrors", input.cc.map(String.init) ?? "–")
+            } else { Text(L10n.text("noReceptionData")).foregroundStyle(.secondary) }
+        }.font(.caption)
+    }
+    private func row(_ key: String, _ value: String) -> some View {
+        VStack(spacing: 3) {
+            Divider()
+            HStack { Text(L10n.text(key)); Spacer(); Text(value).monospacedDigit() }
+        }
+    }
+}
+
+private struct TVPlayer: View {
+    @EnvironmentObject private var window: PlaybackWindow
+    @ObservedObject var monitor: Monitor
+    let tuner: Tuner
+    @ObservedObject var playback: Playback
+    let chooseChannel: () -> Void
+    let togglePause: () -> Void
+    @State private var statistics = false
+    var body: some View {
+        let preview = monitor.preview(for: tuner)
+        ZStack {
+            Color.black
+            if monitor.connected, !monitor.paused, preview != nil {
+                VideoSurface(playback: playback, onDoubleClick: window.toggleFullScreen).id(ObjectIdentifier(playback))
+                if !playback.isPlaying { Text(playback.status).font(.caption).padding(8).background(.black.opacity(0.7)) }
+            } else {
+                Button(monitor.paused ? L10n.text("resume") : L10n.text("chooseChannel"),
+                       action: monitor.paused ? togglePause : chooseChannel).disabled(!monitor.connected)
+            }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .bottom) {
+            HStack(spacing: 8) {
+                Text(preview?.title ?? tuner.input.shortName).fontWeight(.semibold).lineLimit(1)
+                if preview?.encrypted == true {
+                    Image(systemName: "key.horizontal.fill").accessibilityLabel(L10n.text("encryptedStream"))
+                }
+                if monitor.recordingInputIDs.contains(monitor.headerTuner(for: tuner).id) {
+                    Image(systemName: "record.circle.fill").foregroundStyle(.red).accessibilityLabel(L10n.text("recordingActive"))
+                }
+                if playback.isPlaying && !monitor.paused { LiveIndicator(onVideo: true) }
+                Spacer(minLength: 2)
+                Button(action: togglePause) { controlIcon(monitor.paused ? "play.fill" : "pause.fill") }
+                    .accessibilityLabel(L10n.text(monitor.paused ? "resume" : "pause"))
+                Button { monitor.toggleAudio(tuner.id) } label: {
+                    controlIcon(monitor.audioID == tuner.id ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                }.accessibilityLabel(L10n.text(monitor.audioID == tuner.id ? "muteHelp" : "unmuteHelp"))
+                PlaybackTrackMenu(playback: playback)
+                Button { statistics.toggle() } label: { controlIcon("chart.bar.xaxis") }
+                    .accessibilityLabel(L10n.text("showStreamStatistics"))
+                Button(action: window.toggleFullScreen) { controlIcon("viewfinder") }.accessibilityLabel(L10n.text("fullScreen"))
+            }.buttonStyle(.plain).padding(.horizontal, 12).padding(.vertical, 6).background { VideoControlsBackground(edge: .bottom) }
+        }
+        .overlay(alignment: .topLeading) {
+            if statistics { StreamStatisticsOverlay(playback: playback) { statistics = false }.padding(10) }
+        }
+        .contextMenu { Button(L10n.text("chooseChannel"), action: chooseChannel) }
+        .environment(\.colorScheme, .dark).foregroundStyle(.white)
+    }
+
+    private func controlIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 15, weight: .medium))
+            .frame(width: 30, height: 30)
+            .contentShape(Rectangle())
+    }
+
+}
