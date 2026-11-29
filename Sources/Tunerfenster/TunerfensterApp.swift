@@ -106,6 +106,7 @@ struct TunerfensterApp: App {
                 .task { await updater.runAutomaticChecks() }
                 .sheet(isPresented: $settingsVisible) { ConnectionView(fleet: fleet, updater: updater) }
         }
+        .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1320, height: 820)
         .windowResizability(.contentMinSize)
         .commands {
@@ -122,9 +123,10 @@ struct TunerfensterApp: App {
             CommandMenu(L10n.text("playbackMenu")) {
                 Button(monitor.viewingMode == .recordings ? L10n.text("recordingTogglePause") : monitor.paused ? L10n.text("resume") : L10n.text("pauseAll")) {
                     if monitor.viewingMode == .recordings { monitor.recordings.togglePause() } else { fleet.togglePause() }
-                }.keyboardShortcut("p")
+                }.keyboardShortcut("p").disabled(monitor.viewingMode == .epg)
                 Button(L10n.text("refresh")) { Task {
-                    if monitor.viewingMode == .recordings { await monitor.recordings.refresh() }
+                    if monitor.viewingMode == .epg { monitor.guideRefreshID = UUID() }
+                    else if monitor.viewingMode == .recordings { await monitor.recordings.refresh() }
                     else { fleet.refreshAll() }
                 } }.keyboardShortcut("r")
                 Divider()
@@ -133,7 +135,14 @@ struct TunerfensterApp: App {
             CommandMenu(L10n.text("viewingMode")) {
                 Button(L10n.text("mosaicMode")) { fleet.setMode(.mosaic) }.keyboardShortcut("1")
                 Button(L10n.text("tvMode")) { fleet.setMode(.tv) }.keyboardShortcut("2")
-                Button(L10n.text("recordingsMode")) { fleet.setMode(.recordings) }.keyboardShortcut("3")
+                Button(L10n.text("epgMode")) { fleet.setMode(.epg) }.keyboardShortcut("3")
+                Button(L10n.text("recordingsMode")) { fleet.setMode(.recordings) }.keyboardShortcut("4")
+                Divider()
+                Menu(L10n.text("streamingPreview")) {
+                    ForEach(StreamingProvider.allCases) { provider in
+                        Button(provider.name) { openWindow(id: provider.rawValue) }
+                    }
+                }
             }
             CommandMenu(L10n.text("language")) {
                 Picker(L10n.text("language"), selection: $language.language) {
@@ -147,6 +156,16 @@ struct TunerfensterApp: App {
                 .preferredColorScheme(appearance.colorScheme)
         }
         .windowResizability(.contentSize)
+        Window(StreamingProvider.rtlPlus.name, id: StreamingProvider.rtlPlus.rawValue) {
+            StreamingProviderView(provider: .rtlPlus)
+                .preferredColorScheme(appearance.colorScheme)
+        }
+        .defaultSize(width: 1100, height: 740)
+        Window(StreamingProvider.magentaTV.name, id: StreamingProvider.magentaTV.rawValue) {
+            StreamingProviderView(provider: .magentaTV)
+                .preferredColorScheme(appearance.colorScheme)
+        }
+        .defaultSize(width: 1100, height: 740)
     }
 }
 
@@ -159,12 +178,23 @@ private struct MonitorView: View {
     @Binding var settingsVisible: Bool
     @AppStorage("onlyBusy") private var onlyBusy = false
     @AppStorage("preferredColumns") private var columns = 0
+    @AppStorage("showGuideLiveVideo") private var showGuideLiveVideo = true
+    @AppStorage(ClockFormat.preferenceKey) private var clockFormat = ClockFormat.twentyFourHour
+    @AppStorage(ChannelDisplayPreferences.tvDrawerLogosOnly) private var tvDrawerLogosOnly = false
     private var focusedID: String? { monitor.focusedID }
     @StateObject private var gridResize = GridResizeState()
     @State private var choosingTVChannel = false
+    @State private var recordingSection: RecordingWorkspaceSection = .recordings
+    @State private var recordingServerFilter: RecordingServerFilter = .all
+    @State private var managementRefreshID = UUID()
     @StateObject private var playbackWindow = PlaybackWindow()
-    private var videoAvailable: Bool { focusedID != nil || monitor.viewingMode == .recordings && recordings.selected != nil && recordings.playbackRequested }
+    private var videoAvailable: Bool { focusedID != nil || monitor.viewingMode == .recordings && recordingSection == .recordings && recordings.selected != nil && recordings.playbackRequested }
     private var videoOnly: Bool { playbackWindow.fullScreen && videoAvailable }
+    private var channelDrawerContext: PlaybackWindow.ChannelDrawerContext? {
+        guard monitor.viewingMode == .tv, !settingsVisible, !choosingTVChannel,
+              let focusedID, monitor.tuners.contains(where: { $0.id == focusedID }) else { return nil }
+        return .init(monitor: monitor, serverID: fleet.activeID, logosOnly: tvDrawerLogosOnly)
+    }
 
     private var visible: [Tuner] {
         if let focusedID { return monitor.tuners.filter { $0.id == focusedID } }
@@ -213,7 +243,8 @@ private struct MonitorView: View {
                     FullScreenPlaybackOverlay(visibility: playbackWindow.controls,
                                               title: monitor.preview(for: tuner)?.title ?? tuner.input.shortName,
                                               detail: monitor.headerTuner(for: tuner).input.shortName,
-                                              encrypted: monitor.connected && !monitor.paused && monitor.preview(for: tuner)?.encrypted == true) {
+                                              encrypted: monitor.connected && !monitor.paused && monitor.preview(for: tuner)?.encrypted == true,
+                                              liveMonitor: monitor) {
                         HStack(spacing: 14) {
                             Button { monitor.switchFocusedChannel(direction: -1) } label: {
                                 Image(systemName: "chevron.up").frame(width: 28, height: 28)
@@ -221,7 +252,11 @@ private struct MonitorView: View {
                             Button { monitor.switchFocusedChannel(direction: 1) } label: {
                                 Image(systemName: "chevron.down").frame(width: 28, height: 28)
                             }.help(L10n.text("nextChannelHelp")).accessibilityLabel(L10n.text("nextChannel"))
+                            if monitor.viewingMode == .tv {
+                                TVChannelGroupButton(monitor: monitor, serverID: fleet.activeID, playbackWindow: playbackWindow)
+                            }
                             Spacer()
+                            PlaybackTrackMenu(playback: monitor.player(for: tuner.id))
                             Button { monitor.toggleAudio(tuner.id) } label: {
                                 Image(systemName: monitor.audioID == tuner.id ? "speaker.wave.2.fill" : "speaker.slash.fill")
                                     .frame(width: 28, height: 28)
@@ -238,12 +273,15 @@ private struct MonitorView: View {
         .background(PlaybackWindowBridge(controller: playbackWindow, focused: focusedID != nil,
                                          videoAvailable: videoAvailable,
                                          blocked: settingsVisible || choosingTVChannel,
-                                         leaveZoom: { fleet.setMode(.mosaic) },
+                                         leaveZoom: { fleet.leaveZoom() },
                                          switchChannel: { monitor.switchFocusedChannel(direction: $0) },
                                          toggleMute: { fleet.toggleMute() }))
         .toolbar { mainToolbar }
-        .toolbar(videoOnly ? .hidden : .automatic, for: .windowToolbar)
+        .toolbar(videoOnly ? .hidden : .visible, for: .windowToolbar)
         .environmentObject(playbackWindow)
+        .onChange(of: channelDrawerContext, initial: true) { _, context in
+            playbackWindow.setChannelDrawerContext(context)
+        }
         .task(id: fleet.activeID + "/" + monitor.viewingMode.rawValue) {
             guard monitor.viewingMode == .recordings else { return }
             var ticks = 0
@@ -257,16 +295,17 @@ private struct MonitorView: View {
     }
 
     private var monitorContent: some View {
-        VStack(spacing: 0) {
+        let contentInset: CGFloat = 14
+        return VStack(spacing: 0) {
             if !groupedMosaic { ViewThatFits(in: .horizontal) {
                 HStack(spacing: 16) {
                     serverStatus.fixedSize(horizontal: true, vertical: false)
                     Spacer(minLength: 8)
-                    if monitor.viewingMode != .recordings { channelControls.fixedSize(horizontal: true, vertical: false) }
+                    if monitor.viewingMode == .mosaic || monitor.viewingMode == .tv { channelControls.fixedSize(horizontal: true, vertical: false) }
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     serverStatus
-                    if monitor.viewingMode != .recordings { channelControls }
+                    if monitor.viewingMode == .mosaic || monitor.viewingMode == .tv { channelControls }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -303,10 +342,27 @@ private struct MonitorView: View {
                 }.padding(.horizontal, 18).padding(.bottom, 10)
             }
 
-            GeometryReader { geometry in
+            Group {
+                if monitor.viewingMode == .epg {
+                    ProgrammeGuideView(monitor: monitor, refreshTrigger: monitor.guideRefreshID,
+                                       guideServerID: fleet.activeID, liveStream: fleet.guideStream,
+                                       hasLiveStream: fleet.guideTile != nil,
+                                       playChannel: { fleet.playGuideChannel($0) },
+                                       liveTile: (showGuideLiveVideo ? fleet.guideTile : nil).map { tile in
+                        AnyView(TunerTile(tuner: tile.tuner, monitor: tile.server.monitor,
+                                          playback: tile.server.monitor.player(for: tile.tuner.id), focused: false,
+                                          serverName: fleet.hasMultipleServers ? tile.server.profile.label : nil,
+                                          highlightAudio: false, onClose: { fleet.stopGuideStream() }) {
+                            fleet.openGuideStreamInTV()
+                        }.id(tile.id))
+                    }).id(fleet.activeID)
+                } else {
+                GeometryReader { geometry in
                 Group {
                 if monitor.viewingMode == .recordings {
-                    RecordingsView(library: recordings, monitor: monitor)
+                    RecordingsView(library: recordings, monitor: monitor, fleet: fleet,
+                                   section: $recordingSection, serverFilter: $recordingServerFilter,
+                                   managementRefreshID: managementRefreshID)
                 } else if groupedMosaic {
                     let fit = GridFit.calculateGroups(counts: groupCounts, width: geometry.size.width, height: geometry.size.height, preferredColumns: columns)
                     ScrollView(.vertical) {
@@ -375,15 +431,30 @@ private struct MonitorView: View {
                 .onChange(of: geometry.size) { _, size in
                     gridResize.update(size)
                 }
+                }
+                }
             }
-            .padding(.horizontal, 14).padding(.bottom, 2)
+            .padding(.horizontal, contentInset).padding(.bottom, 2)
+            .overlayPreferenceValue(FocusedVideoBounds.self) { anchor in
+                if monitor.viewingMode == .tv, let anchor {
+                    GeometryReader { geometry in
+                        let midpoint = geometry[anchor].midY
+                        TVChannelGroupButton(monitor: monitor, serverID: fleet.activeID, playbackWindow: playbackWindow,
+                                             side: .left, gutterWidth: contentInset)
+                            .position(x: contentInset / 2, y: midpoint)
+                        TVChannelGroupButton(monitor: monitor, serverID: fleet.activeID, playbackWindow: playbackWindow,
+                                             side: .right, gutterWidth: contentInset)
+                            .position(x: geometry.size.width - contentInset / 2, y: midpoint)
+                    }
+                }
+            }
 
             HStack(spacing: 6) {
-                Text(monitor.viewingMode == .recordings ? L10n.text("recordingsModeStatus") : monitor.paused ? L10n.text("previewsStopped") : monitor.viewingMode == .tv ? L10n.text("tvModeStatus") : fleet.nodes.allSatisfy({ $0.monitor.manual.isEmpty }) ? L10n.text("followingChannels") : L10n.text("manualPreviewCount", String(fleet.nodes.reduce(0) { $0 + $1.monitor.manual.count })))
+                Text(monitor.viewingMode == .epg ? L10n.text(fleet.guideTile == nil ? "epgModeStatus" : "epgModeLiveStatus") : monitor.viewingMode == .recordings ? L10n.text("recordingsModeStatus") : monitor.paused ? L10n.text("previewsStopped") : monitor.viewingMode == .tv ? L10n.text("tvModeStatus") : fleet.nodes.allSatisfy({ $0.monitor.manual.isEmpty }) ? L10n.text("followingChannels") : L10n.text("manualPreviewCount", String(fleet.nodes.reduce(0) { $0 + $1.monitor.manual.count })))
                 Spacer()
                 StreamThroughputView(fleet: fleet)
                 if let update = monitor.lastUpdate {
-                    Text(L10n.text("updatedAt", L10n.time(update)))
+                    Text(L10n.text("updatedAt", L10n.time(update, format: clockFormat)))
                 }
                 PollingIntervalMenu(monitor: monitor)
             }
@@ -402,26 +473,66 @@ private struct MonitorView: View {
     }
 
     @ToolbarContentBuilder private var mainToolbar: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
+            HStack(spacing: 16) {
+                Text("Tunerfenster \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
+                    .font(.system(size: 13, weight: .semibold)).fixedSize()
+                SymbolSegmentedPicker(title: L10n.text("viewingMode"),
+                                  options: ViewingMode.allCases.map { .init(title: $0.title, symbol: $0.symbol) },
+                                  selection: Binding(get: { ViewingMode.allCases.firstIndex(of: monitor.viewingMode) ?? 0 }, set: { index in
+                                      guard ViewingMode.allCases.indices.contains(index) else { return }
+                                      fleet.setMode(ViewingMode.allCases[index])
+                                  }))
+                    .frame(width: 380).help(L10n.text("viewingModeHelp"))
+            }
+        }
         if #available(macOS 26, *) {
             ToolbarSpacer(.flexible, placement: .automatic)
         } else {
             ToolbarItem(placement: .automatic) { Spacer() }
         }
         ToolbarItemGroup(placement: .primaryAction) {
-            SymbolSegmentedPicker(title: L10n.text("viewingMode"),
-                                  options: ViewingMode.allCases.map { .init(title: $0.title, symbol: $0.symbol) },
-                                  selection: Binding(get: { ViewingMode.allCases.firstIndex(of: monitor.viewingMode) ?? 0 }, set: { index in
-                                      guard ViewingMode.allCases.indices.contains(index) else { return }
-                                      fleet.setMode(ViewingMode.allCases[index])
-                                  }))
-                .frame(width: 300).help(L10n.text("viewingModeHelp"))
-            if monitor.viewingMode == .mosaic {
-                SymbolSegmentedPicker(title: L10n.text("showTuners"),
+            SymbolSegmentedPicker(title: L10n.text("showTuners"),
                                       options: [.init(title: L10n.text("all"), symbol: "rectangle.stack"),
                                                 .init(title: L10n.text("busy"), symbol: "antenna.radiowaves.left.and.right")],
                                       selection: Binding(get: { onlyBusy ? 1 : 0 }, set: { onlyBusy = $0 == 1 }))
-                    .frame(width: 160).help(L10n.text("filterHelp"))
-            }
+                .frame(width: 160).padding(.leading, 8).help(L10n.text("filterHelp"))
+                .opacity(monitor.viewingMode == .mosaic ? 1 : 0)
+                .allowsHitTesting(monitor.viewingMode == .mosaic)
+                .accessibilityHidden(monitor.viewingMode != .mosaic)
+            Menu {
+                Picker(L10n.text("columns"), selection: $columns) {
+                    Text(L10n.text("autoFit")).tag(0)
+                    ForEach(1...6, id: \.self) { count in
+                        Text(count == 1 ? L10n.text("oneColumn") : L10n.text("columnCount", String(count))).tag(count)
+                            .disabled(!gridCanFit(columns: count, size: gridResize.size))
+                    }
+                }
+            } label: { Label(L10n.text("grid"), systemImage: "rectangle.split.3x3") }
+                .help(L10n.text("gridHelp"))
+                .opacity(monitor.viewingMode == .mosaic ? 1 : 0)
+                .allowsHitTesting(monitor.viewingMode == .mosaic)
+                .accessibilityHidden(monitor.viewingMode != .mosaic)
+            Button { fleet.togglePause() } label: {
+                Label(monitor.paused ? L10n.text("resume") : L10n.text("pause"), systemImage: monitor.paused ? "play.fill" : "pause.fill")
+            }.help(monitor.paused ? L10n.text("resumeHelp") : L10n.text("pauseHelp"))
+                .opacity(monitor.viewingMode == .mosaic || monitor.viewingMode == .tv ? 1 : 0)
+                .allowsHitTesting(monitor.viewingMode == .mosaic || monitor.viewingMode == .tv)
+                .accessibilityHidden(monitor.viewingMode == .recordings || monitor.viewingMode == .epg)
+            Button { Task {
+                if monitor.viewingMode == .epg { monitor.guideRefreshID = UUID() }
+                else if monitor.viewingMode == .recordings {
+                    if recordingSection == .recordings && (!fleet.hasMultipleServers || recordingServerFilter != .all) { await recordings.refresh() }
+                    else { managementRefreshID = UUID() }
+                }
+                else { fleet.refreshAll() }
+            } } label: { Label(L10n.text("refresh"), systemImage: "arrow.clockwise") }
+                .help(L10n.text(monitor.viewingMode == .recordings ? "refreshRecordings" : "refreshHelp"))
+                .disabled(monitor.viewingMode == .recordings ? recordings.loading : monitor.viewingMode != .epg && monitor.paused)
+            Button { playbackWindow.toggleFullScreen() } label: { Label(L10n.text("fullScreen"), systemImage: "arrow.up.left.and.arrow.down.right") }.help(L10n.text("fullScreenHelp"))
+            Button { recordingSection = .planned; fleet.setMode(.recordings) } label: { Label(L10n.text("managementTitle"), systemImage: "calendar.badge.clock") }
+                .help(L10n.text("managementTitle"))
+            AppearanceButton()
             Menu {
                 Picker(L10n.text("language"), selection: $language.language) {
                     ForEach(AppLanguage.allCases) { option in LanguageOption(language: option).tag(option) }
@@ -431,29 +542,8 @@ private struct MonitorView: View {
                     LanguageFlag(language: language.language)
                     Text(language.language.rawValue.uppercased())
                 }
-            }
-                .help(L10n.text("language")).accessibilityLabel(L10n.text("language"))
+            }.help(L10n.text("language")).accessibilityLabel(L10n.text("language"))
                 .accessibilityValue(language.language.name)
-            if monitor.viewingMode == .mosaic { Menu {
-                Picker(L10n.text("columns"), selection: $columns) {
-                    Text(L10n.text("autoFit")).tag(0)
-                    ForEach(1...6, id: \.self) { count in
-                        Text(count == 1 ? L10n.text("oneColumn") : L10n.text("columnCount", String(count))).tag(count)
-                            .disabled(!gridCanFit(columns: count, size: gridResize.size))
-                    }
-                }
-            } label: { Label(L10n.text("grid"), systemImage: "rectangle.split.3x3") }.help(L10n.text("gridHelp")) }
-            if monitor.viewingMode != .recordings { Button { fleet.togglePause() } label: {
-                Label(monitor.paused ? L10n.text("resume") : L10n.text("pause"), systemImage: monitor.paused ? "play.fill" : "pause.fill")
-            }.help(monitor.paused ? L10n.text("resumeHelp") : L10n.text("pauseHelp")) }
-            Button { Task {
-                if monitor.viewingMode == .recordings { await recordings.refresh() }
-                else { fleet.refreshAll() }
-            } } label: { Label(L10n.text("refresh"), systemImage: "arrow.clockwise") }
-                .help(L10n.text(monitor.viewingMode == .recordings ? "refreshRecordings" : "refreshHelp"))
-                .disabled(monitor.viewingMode == .recordings ? recordings.loading : monitor.paused)
-            Button { playbackWindow.toggleFullScreen() } label: { Label(L10n.text("fullScreen"), systemImage: "arrow.up.left.and.arrow.down.right") }.help(L10n.text("fullScreenHelp"))
-            AppearanceButton()
             Button { settingsVisible = true } label: { Label(L10n.text("settings"), systemImage: "gearshape") }.help(L10n.text("serverHelp"))
         }
     }
@@ -569,6 +659,8 @@ private struct TunerTile: View {
     @ObservedObject var playback: Playback
     let focused: Bool
     var serverName: String? = nil
+    var highlightAudio = true
+    var onClose: (() -> Void)? = nil
     let toggleFocus: () -> Void
     @State private var choosingChannel = false
     @State private var showingReception = false
@@ -604,6 +696,11 @@ private struct TunerTile: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
+                if let onClose {
+                    Button(action: onClose) { Image(systemName: "xmark") }
+                        .buttonStyle(.plain).help(L10n.text("guideStopStream"))
+                        .accessibilityLabel(L10n.text("guideStopStream"))
+                }
                 Group {
                     if !focused, monitor.viewingMode == .mosaic, let number = headerTuner.input.tunerNumber {
                         ViewThatFits(in: .horizontal) {
@@ -631,14 +728,24 @@ private struct TunerTile: View {
                 }
                 Spacer(minLength: 0)
                 Group {
-                    if !focused && stateKey == "followingMode" {
+                    if stateKey == "manualMode" {
+                        if monitor.viewingMode == .mosaic {
+                            Button { monitor.choose(nil, for: tuner) } label: {
+                                Text(shortState).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help(L10n.text("automaticFollow"))
+                            .accessibilityLabel(L10n.text("automaticFollow"))
+                        }
+                    } else if !focused && stateKey == "followingMode" {
                         Image(systemName: "arrow.triangle.2.circlepath")
+                            .help(state).accessibilityLabel(state)
                     } else {
                         Text(shortState).lineLimit(1)
+                            .help(state).accessibilityLabel(state)
                     }
                 }.font(.system(size: 10, weight: .semibold)).foregroundStyle(stateColor)
                     .fixedSize(horizontal: true, vertical: false)
-                    .help(state).accessibilityLabel(state)
                 Button { choosingChannel.toggle() } label: { Image(systemName: "list.bullet") }
                     .buttonStyle(.plain).help(L10n.text("chooseChannel"))
                     .accessibilityLabel(L10n.text("chooseChannelFor", headerTuner.input.shortName))
@@ -651,7 +758,7 @@ private struct TunerTile: View {
                     .popover(isPresented: $showingReception, arrowEdge: .bottom) {
                         ReceptionDetailsView(monitor: monitor, tuner: tuner)
                     }
-                if monitor.viewingMode != .tv { Button(action: toggleFocus) {
+                if onClose == nil && monitor.viewingMode != .tv { Button(action: toggleFocus) {
                     Image(systemName: focused ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                 }.buttonStyle(.plain).help(focused ? L10n.text("showAllTuners") : L10n.text("enlargeTuner"))
                     .accessibilityLabel(focused ? L10n.text("showAllTuners") : L10n.text("enlargeNamedTuner", headerTuner.input.shortName)) }
@@ -670,7 +777,12 @@ private struct TunerTile: View {
             ZStack {
                 Color.black
                 if active {
-                    VideoSurface(playback: playback, onDoubleClick: videoDoubleClick)
+                    VideoSurface(playback: playback, onDoubleClick: onClose == nil ? videoDoubleClick : nil)
+                    if onClose != nil {
+                        Color.clear.contentShape(Rectangle())
+                            .onTapGesture(count: 2, perform: videoDoubleClick)
+                            .accessibilityHidden(true)
+                    }
                     if !playback.isPlaying {
                         VStack(spacing: 7) {
                             if playback.status.contains("…") { ProgressView().controlSize(.small) }
@@ -699,13 +811,14 @@ private struct TunerTile: View {
                                 Text(preview?.title ?? "").font(.system(size: 12, weight: .medium)).lineLimit(1)
                             }
                             Spacer(minLength: 4)
+                            if focused { PlaybackTrackMenu(playback: playback, compact: true) }
                             Button { monitor.toggleAudio(tuner.id) } label: {
                                 Image(systemName: monitor.audioID == tuner.id ? "speaker.wave.2.fill" : "speaker.slash.fill")
                             }.buttonStyle(.plain).help(monitor.audioID == tuner.id ? L10n.text("muteHelp") : L10n.text("unmuteHelp"))
                                 .accessibilityValue(L10n.text(monitor.audioID == tuner.id ? "audioOn" : "audioMuted"))
                                 .accessibilityLabel(L10n.text("audioForChannel", preview?.title ?? tuner.input.shortName))
                         }
-                        .padding(.horizontal, 9).padding(.vertical, 7)
+                        .padding(.horizontal, 9).padding(.vertical, focused ? 3 : 7)
                         .background { VideoControlsBackground(edge: .bottom) }
                     }
                 } else {
@@ -752,7 +865,7 @@ private struct TunerTile: View {
         }
         .background(Color(nsColor: .controlBackgroundColor))
         .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(!focused && monitor.audioID == tuner.id ? Color.accentColor : .primary.opacity(0.12), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(highlightAudio && !focused && monitor.audioID == tuner.id ? Color.accentColor : .primary.opacity(0.12), lineWidth: 1))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(headerTuner.input.shortName), \(state), \(preview?.title ?? "")")
     }
@@ -818,6 +931,10 @@ private struct TunerTile: View {
 private struct ConnectionView: View {
     @ObservedObject private var language = LanguageStore.shared
     @AppStorage(AppAppearance.preferenceKey) private var appearance = AppAppearance.system
+    @AppStorage(ClockFormat.preferenceKey) private var clockFormat = ClockFormat.twentyFourHour
+    @AppStorage("showGuideLiveVideo") private var showGuideLiveVideo = true
+    @AppStorage(ChannelDisplayPreferences.tvDrawerLogosOnly) private var tvDrawerLogosOnly = false
+    @AppStorage(ChannelDisplayPreferences.guideLogosOnly) private var guideLogosOnly = false
     @ObservedObject var fleet: ServerFleet
     @ObservedObject var updater: UpdateChecker
     @Environment(\.dismiss) private var dismiss
@@ -849,6 +966,15 @@ private struct ConnectionView: View {
                 ForEach(AppAppearance.allCases) { option in Text(option.title).tag(option) }
             }
             .help(L10n.text("appearanceNote"))
+            Picker(L10n.text("clockFormat"), selection: $clockFormat) {
+                Text(L10n.text("clockFormat24")).tag(ClockFormat.twentyFourHour)
+                Text(L10n.text("clockFormat12")).tag(ClockFormat.twelveHour)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle(L10n.text("tvDrawerLogosOnly"), isOn: $tvDrawerLogosOnly)
+                Toggle(L10n.text("guideLogosOnly"), isOn: $guideLogosOnly)
+                Toggle(L10n.text("showGuideLiveVideo"), isOn: $showGuideLiveVideo)
+            }
             HStack {
                 Picker(L10n.text("serverList"), selection: Binding(get: { selectedServer ?? "new" }, set: selectServer)) {
                     ForEach(fleet.nodes) { node in Text(node.profile.label).tag(node.id) }

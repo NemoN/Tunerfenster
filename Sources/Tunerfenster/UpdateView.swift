@@ -61,6 +61,7 @@ struct UpdateBanner: View {
 }
 
 struct UpdateView: View {
+    @AppStorage(ClockFormat.preferenceKey) private var clockFormat = ClockFormat.twentyFourHour
     @ObservedObject private var language = LanguageStore.shared
     @ObservedObject var updater: UpdateChecker
     @State private var openingFailed = false
@@ -133,7 +134,7 @@ struct UpdateView: View {
             UpdatePreference(updater: updater)
             HStack(alignment: .center, spacing: 12) {
                 if let date = updater.lastChecked {
-                    Text(L10n.text("updateLastChecked", date.formatted(.dateTime.day().month().hour().minute().locale(language.language.locale))))
+                    Text(L10n.text("updateLastChecked", date.formatted(.dateTime.day().month().hour().minute().locale(clockFormat.locale(language.language.locale)))))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)

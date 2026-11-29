@@ -159,7 +159,14 @@ final class API: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         default: throw AppError.message("httpError", [String(response.statusCode), path])
         }
         do { return try JSONDecoder().decode(T.self, from: data) }
-        catch { throw AppError.message("responseUnreadable", [path]) }
+        catch {
+            // Some EPG broadcasts contain malformed UTF-8 in programme text.
+            // Keep the remaining events and replace invalid bytes in that text.
+            if path == "epg/events/grid", String(data: data, encoding: .utf8) == nil,
+               let repaired = String(decoding: data, as: UTF8.self).data(using: .utf8),
+               let result = try? JSONDecoder().decode(T.self, from: repaired) { return result }
+            throw AppError.message("responseUnreadable", [path])
+        }
     }
 
     func post<T: Decodable>(_ path: String, form: [URLQueryItem]) async throws -> T {

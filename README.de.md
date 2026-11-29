@@ -88,6 +88,19 @@ zeigt auch vorhandene Aufnahmen. Während der Aufnahme pulsiert der rote
 Button. **Aufnahme stoppen** beendet sie und behält die bisherige Datei.
 Die bisherige Aufnahmedauer steht neben dem Stoppbutton als Stunden:Minuten:Sekunden.
 
+### Programmführer und Aufnahmeplanung
+
+Der Kalender öffnet den Programmführer. Wähle einen Tag, Sender oder eine
+Sendergruppe, suche nach Sendungstiteln oder wähle **Läuft jetzt**. Wähle eine
+Sendung, um ihre Informationen zu sehen und eine Aufnahme zu planen. Die
+Aufnahmeplanung zeigt geplante und fehlgeschlagene Aufnahmen sowie automatische
+Aufnahmeregeln. Du kannst zukünftige Aufnahmen bearbeiten oder absagen und
+Regeln für Titel und Sender erstellen oder ändern.
+
+Im TV-Modus und bei der Wiedergabe von Aufnahmen kannst du über das
+Untertitelsymbol eine Tonspur oder Untertitel auswählen. Die Auswahl wird für
+den Sender oder die Aufnahme gespeichert.
+
 ### Aufnahmen
 
 Die Liste zeigt abgeschlossene und laufende Aufnahmen von TVHeadend. Du kannst
@@ -103,6 +116,13 @@ Comskip-Werbemarkierungen erscheinen als orange Abschnitte in der Zeitleiste,
 auch im Vollbild. In den Einstellungen kannst du das automatische Überspringen
 einschalten. Jeder Block wird pro Wiedergabe einmal übersprungen. Wenn du
 zurückspulst, kannst du ihn ansehen. Die Aufnahmedatei bleibt unverändert.
+
+Abgeschlossene Aufnahmen kannst du über **Aufnahme herunterladen** im
+Kontextmenü speichern. Lokale Kopien erscheinen in der Aufnahmeliste, auch wenn
+der Server nicht erreichbar ist. Über das Kontextmenü kannst du sie lokal
+abspielen oder löschen. Die Dateien liegen unter `Filme/Tunerfenster`; beim
+Löschen wird die lokale Kopie in den Papierkorb gelegt.
+
 
 TVHeadend liest Comskip-Dateien (`.txt`) und EDL-Dateien (`.edl`) neben der Aufnahme.
 Tunerfenster lädt diese Markierungen über HTSP mit deinen vorhandenen Zugangsdaten.

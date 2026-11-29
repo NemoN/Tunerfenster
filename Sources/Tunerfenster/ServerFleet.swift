@@ -51,6 +51,11 @@ final class ServerFleet: ObservableObject {
         let tuner: Tuner
         var id: String { server.id + "\n" + tuner.id }
     }
+    struct GuideStream {
+        let serverID: String
+        let monitor: Monitor
+        let channel: Channel
+    }
 
     @Published private(set) var nodes: [Node]
     @Published private(set) var activeID: String
@@ -61,10 +66,67 @@ final class ServerFleet: ObservableObject {
     private var started = false
     private var globalPaused = false
     private var lastAudibleServerID: String?
+    private var guideReturnServerID: String?
     var active: Monitor { nodes.first { $0.id == activeID }?.monitor ?? nodes[0].monitor }
     var activeNode: Node { nodes.first { $0.id == activeID } ?? nodes[0] }
     var hasMultipleServers: Bool { nodes.count > 1 }
     var tiles: [Tile] { nodes.flatMap { node in node.monitor.tuners.map { Tile(server: node, tuner: $0) } } }
+    var guideTile: Tile? {
+        guard active.viewingMode == .epg else { return nil }
+        return nodes.lazy.compactMap { node in
+            guard let id = node.monitor.guidePreviewID,
+                  let tuner = node.monitor.tuners.first(where: { $0.id == id }),
+                  node.monitor.preview(for: tuner) != nil else { return nil }
+            return Tile(server: node, tuner: tuner)
+        }.first
+    }
+
+    var guideChannelID: String? {
+        guard let tile = guideTile, tile.server.id == activeID else { return nil }
+        return tile.server.monitor.channel(for: tile.tuner)?.uuid
+    }
+
+    var guideStream: GuideStream? {
+        guard let tile = guideTile, let channel = tile.server.monitor.channel(for: tile.tuner) else { return nil }
+        return GuideStream(serverID: tile.server.id, monitor: tile.server.monitor, channel: channel)
+    }
+
+    func stopGuideStream() {
+        guard let tile = guideTile else { return }
+        if tile.server.monitor.audioID == tile.tuner.id { tile.server.monitor.toggleAudio(tile.tuner.id) }
+        tile.server.monitor.setGuidePreview(nil)
+    }
+
+    func openGuideStreamInTV() {
+        guard let tile = guideTile else { return }
+        let guideServerID = activeID
+        activate(tile.server.id)
+        guard activeID == tile.server.id else { return }
+        setMode(.tv, tvTunerID: tile.tuner.id)
+        guideReturnServerID = guideServerID
+    }
+
+    func leaveZoom() {
+        guard active.viewingMode == .tv, let guideReturnServerID else {
+            setMode(.mosaic)
+            return
+        }
+        setMode(.epg)
+        activate(guideReturnServerID)
+    }
+
+    func playGuideChannel(_ channel: Channel) {
+        guard active.viewingMode == .epg, active.connected, !active.paused else { return }
+        let previous = guideTile
+        if previous?.server.id == activeID, guideChannelID == channel.uuid { return }
+        let preferredID = previous?.server.id == activeID ? previous?.tuner.id : nil
+        guard let (tuner, choice) = ChannelPlayback.target(channel: channel, tuners: active.tuners,
+                                                           choices: active.choices, preferredID: preferredID) else { return }
+        let audible = previous.map { $0.server.monitor.audioID == $0.tuner.id } ?? true
+        for node in nodes { node.monitor.setGuidePreview(node.id == activeID ? tuner.id : nil) }
+        active.choose(choice, for: tuner)
+        if audible && active.audioID != tuner.id { active.toggleAudio(tuner.id) }
+    }
 
     init(store: ServerProfileStore = ServerProfileStore()) {
         self.store = store
@@ -133,9 +195,27 @@ final class ServerFleet: ObservableObject {
         observers[node.id] = subscriptions
     }
 
-    func setMode(_ mode: ViewingMode) {
-        active.setViewingMode(mode)
+    func setMode(_ mode: ViewingMode, tvTunerID: String? = nil) {
+        if mode != .tv || active.viewingMode != .tv { guideReturnServerID = nil }
+        if mode == .epg && active.viewingMode != .epg {
+            let audible = nodes.lazy.compactMap { node -> Tile? in
+                guard let id = node.monitor.audioID,
+                      let tuner = node.monitor.tuners.first(where: { $0.id == id }),
+                      node.monitor.preview(for: tuner) != nil else { return nil }
+                return Tile(server: node, tuner: tuner)
+            }.first
+            let television = active.viewingMode == .tv ? active.focusedID.flatMap { id in
+                active.tuners.first(where: { $0.id == id && active.preview(for: $0) != nil })
+                    .map { Tile(server: activeNode, tuner: $0) }
+            } : nil
+            let retained = audible ?? television
+            for node in nodes { node.monitor.setGuidePreview(node.id == retained?.server.id ? retained?.tuner.id : nil) }
+        }
+        active.setViewingMode(mode, tvTunerID: tvTunerID)
         for node in nodes where node.id != activeID { node.monitor.suspendPreviews(mode != .mosaic) }
+        if mode != .epg {
+            for node in nodes { node.monitor.setGuidePreview(nil) }
+        }
     }
 
     func activate(_ id: String) {
@@ -143,7 +223,9 @@ final class ServerFleet: ObservableObject {
               target.monitor.connection.address == target.profile.address,
               target.monitor.connection.username == target.profile.username else { return }
         let old = active, mode = old.viewingMode
+        let retainedGuidePreview = mode == .epg ? old.guidePreviewID : nil
         if mode == .mosaic { old.focus(nil) } else { old.setViewingMode(.mosaic) }
+        if mode == .epg { old.setGuidePreview(retainedGuidePreview) }
         activeID = id
         target.monitor.suspendPreviews(false)
         if target.monitor.viewingMode != mode { target.monitor.setViewingMode(mode) }
@@ -224,5 +306,23 @@ final class ServerFleet: ObservableObject {
         store.save(nodes.map(\.profile))
     }
 
-    func shutdown() { nodes.forEach { $0.monitor.shutdown() }; started = false; ready = false }
+    func shutdown() {
+        nodes.forEach { $0.monitor.shutdown() }
+        guideReturnServerID = nil
+        started = false; ready = false
+    }
+}
+
+struct ChannelPlayback {
+    static func target(channel: Channel, tuners: [Tuner], choices: [StreamChoice], preferredID: String?) -> (Tuner, StreamChoice)? {
+        let available = choices.filter { $0.mapped && (channel.services ?? []).contains($0.id) }
+        let ordered = tuners.sorted {
+            if ($0.id == preferredID) != ($1.id == preferredID) { return $0.id == preferredID }
+            return ($0.input.subs ?? 0) < ($1.input.subs ?? 0)
+        }
+        for tuner in ordered {
+            if let choice = available.first(where: { $0.matches(input: tuner.input) }) { return (tuner, choice) }
+        }
+        return nil
+    }
 }

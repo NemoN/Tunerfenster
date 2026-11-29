@@ -61,15 +61,17 @@ struct SavedRecording: Decodable, Equatable, Identifiable, Sendable {
         L10n.text(!canPlay ? "recordingFileUnavailable" : isRunning ? "recordingInProgress" : hasError ? "recordingWithErrors" : "recordingCompleted")
     }
     var dateLabel: String? {
-        recordingDate.map { $0.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(L10n.language.locale)) }
+        recordingDate.map { $0.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(ClockFormat.current.locale(L10n.language.locale))) }
     }
     var compactDateLabel: String? {
         listDateLabel(locale: L10n.language.locale)
     }
-    func listDateLabel(locale: Locale, timeZone: TimeZone = .current) -> String? {
+    func listDateLabel(locale: Locale, timeZone: TimeZone = .current, format: ClockFormat = .current) -> String? {
         recordingDate.map {
-            $0.formatted(Date.FormatStyle(date: .numeric, time: .shortened, locale: locale, timeZone: timeZone)
-                .day(.twoDigits).month(.twoDigits).hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+            $0.formatted(Date.FormatStyle(date: .numeric, time: .shortened, locale: format.locale(locale), timeZone: timeZone)
+                .day(.twoDigits).month(.twoDigits)
+                .hour(format == .twelveHour ? .defaultDigits(amPM: .abbreviated) : .twoDigits(amPM: .omitted))
+                .minute(.twoDigits))
         }
     }
     private var recordingDate: Date? {
@@ -197,8 +199,10 @@ extension API: RecordingLibraryAPI {
 @MainActor
 final class RecordingLibrary: ObservableObject {
     @Published private(set) var items = [SavedRecording]()
+    @Published private(set) var localItems = [SavedRecording]()
     @Published private(set) var storageRoots = [RecordingStorage]()
     @Published private(set) var selected: SavedRecording?
+    @Published private(set) var restoredSelectionID: String?
     @Published private(set) var loading = false
     @Published private(set) var configured = false
     @Published private(set) var opening = false
@@ -221,8 +225,15 @@ final class RecordingLibrary: ObservableObject {
     private var generation = UUID()
     private var playRequest = UUID()
     private let listCache = RecordingListCache()
-    private let progressSync = RecordingProgressSync()
+    private let progressSync: RecordingProgressSync
+    private let selectionPreferences: RecordingSelectionPreferences
+    private var selectionScope: String?
+    private var pendingSelectionID: String?
     private var progressSession: RecordingProgressSession?
+    private var playbackRecovery = RecordingPlaybackRecovery()
+    private var localURLs = [String: URL]()
+    private var localScope: String?
+    private var playingLocalURL: URL?
     let commercialPreferences: CommercialPreferences
     private var commercialsTask: Task<Void, Never>?
     private var commercialsRequest = UUID()
@@ -235,12 +246,32 @@ final class RecordingLibrary: ObservableObject {
     private var fileDurationsChecked = Date.distantPast
     private var fileDurationsEndpoint: CommercialEndpoint?
 
-    init(commercialPreferences: CommercialPreferences? = nil) {
+    init(commercialPreferences: CommercialPreferences? = nil, preferences: UserDefaults = .standard) {
         self.commercialPreferences = commercialPreferences ?? .shared
+        self.selectionPreferences = RecordingSelectionPreferences(defaults: preferences)
+        self.progressSync = RecordingProgressSync(defaults: preferences)
         progressSync.onChange = { [weak self] in self?.objectWillChange.send() }
     }
 
     var progressError: AppError? { progressSync.error }
+    var displayItems: [SavedRecording] {
+        let remoteIDs = Set(items.map(\.id))
+        return items + localItems.filter { !remoteIDs.contains($0.id) }
+    }
+    func setLocalRecordings(_ recordings: [(SavedRecording, URL?)], scope: String?) {
+        let next = recordings.map(\.0)
+        var urls = [String: URL]()
+        for (item, url) in recordings { if let url { urls[item.id] = url } }
+        guard next != localItems || urls != localURLs || scope != localScope else { return }
+        localScope = scope; localURLs = urls; localItems = next
+        listCache.invalidate()
+        if let selected, !displayItems.contains(where: { $0.id == selected.id }) {
+            stopPlayback()
+        }
+    }
+    func hasLocalFile(_ recording: SavedRecording) -> Bool { localURLs[recording.id] != nil }
+    func hasServerRecording(_ recording: SavedRecording) -> Bool { items.contains { $0.id == recording.id } }
+    func isPlayingLocal(_ recording: SavedRecording) -> Bool { selected?.id == recording.id && playingLocalURL != nil }
     func progress(for recording: SavedRecording) -> RecordingProgress { progressSync.state(for: recording) }
 
     func canMarkSeen(_ recording: SavedRecording) -> Bool {
@@ -256,9 +287,12 @@ final class RecordingLibrary: ObservableObject {
         progressSync.enqueue(.init(position: 0, seen: seen, seenOverride: seen), for: recording, force: true)
     }
 
-    func configure(_ api: (any RecordingLibraryAPI)?) {
+    func configure(_ api: (any RecordingLibraryAPI)?, scope: String? = nil) {
         setActive(false)
-        progressSync.configure(api, scope: (api as? API).flatMap { SelectionStore.scope(for: $0.connection) })
+        let resolvedScope = api == nil ? nil : (scope ?? (api as? API).flatMap { SelectionStore.scope(for: $0.connection) })
+        progressSync.configure(api, scope: resolvedScope)
+        selectionScope = resolvedScope
+        pendingSelectionID = nil
         self.api = api
         configured = api != nil
         fileDurations = [:]; fileDurationsChecked = .distantPast; fileDurationsEndpoint = nil
@@ -274,11 +308,16 @@ final class RecordingLibrary: ObservableObject {
         fileDurationsTask?.cancel(); fileDurationsTask = nil; fileDurationsRequest = UUID()
         refreshing = false; loading = false; opening = false
         deletionCandidate = nil; deletingID = nil; deletionError = nil
-        if value { Task { await refresh() } }
+        if value {
+            pendingSelectionID = selectionScope.flatMap { selectionPreferences.load(scope: $0) }
+            restoredSelectionID = nil
+            Task { await refresh() }
+        }
         else {
             clearCommercials()
             selected = nil; playbackError = nil
             playbackRequested = false
+            playingLocalURL = nil
             playback.setMuted(true); playback.stop(); muted = true
         }
     }
@@ -312,7 +351,7 @@ final class RecordingLibrary: ObservableObject {
     var folderTree: RecordingFolderTree { RecordingFolderTree(items: items, storageRoots: storageRoots) }
 
     func listSnapshot(sort: RecordingSort, search: String) -> RecordingListSnapshot {
-        listCache.snapshot(items: items, storageRoots: storageRoots, sort: sort, search: search)
+        listCache.snapshot(items: displayItems, storageRoots: storageRoots, sort: sort, search: search)
     }
 
     private func updateItems(_ result: [SavedRecording], progressRevision: Int? = nil) {
@@ -334,19 +373,45 @@ final class RecordingLibrary: ObservableObject {
             listCache.invalidate()
             items = updated
         }
-        progressSync.merge(items, since: progressRevision ?? progressSync.revision)
+        progressSync.merge(displayItems, since: progressRevision ?? progressSync.revision)
+        restoreSelectionIfAvailable()
         if let selected {
             if let fresh = items.first(where: { $0.id == selected.id }) {
-                if playbackRequested && !fresh.canPlay {
+                if playbackRequested && !fresh.canPlay && playingLocalURL == nil {
                     stopPlayback()
                     playbackError = .message("recordingFileUnavailable")
                 }
                 if fresh != selected { self.selected = fresh }
+            } else if let local = localItems.first(where: { $0.id == selected.id }) {
+                if !playbackRequested { self.selected = local }
             } else {
                 stopPlayback()
                 playbackError = .message("recordingFileUnavailable")
             }
         }
+    }
+
+    private func restoreSelectionIfAvailable() {
+        guard selected == nil, let id = pendingSelectionID,
+              let item = items.first(where: { $0.id == id }) else { return }
+        pendingSelectionID = nil
+        let progress = progressSync.state(for: item)
+        guard !progress.seen || progress.position > 0 else {
+            if let selectionScope { selectionPreferences.save(nil, scope: selectionScope) }
+            return
+        }
+        selected = item
+        restoredSelectionID = item.id
+    }
+
+    private func rememberSelection(_ id: String?) {
+        pendingSelectionID = nil
+        restoredSelectionID = nil
+        if let selectionScope { selectionPreferences.save(id, scope: selectionScope) }
+    }
+
+    func didRevealRestoredSelection(_ id: String) {
+        if restoredSelectionID == id { restoredSelectionID = nil }
     }
 
     func canDelete(_ recording: SavedRecording) -> Bool {
@@ -400,6 +465,9 @@ final class RecordingLibrary: ObservableObject {
 
     private func finishDeletion(_ recording: SavedRecording, catalogue: [SavedRecording]) {
         if selected?.id == recording.id { stopPlayback(); playbackError = nil }
+        if let selectionScope, selectionPreferences.load(scope: selectionScope) == recording.id {
+            rememberSelection(nil)
+        }
         didDelete?(recording.id)
         updateItems(catalogue)
         error = nil
@@ -407,8 +475,9 @@ final class RecordingLibrary: ObservableObject {
 
     func select(_ recording: SavedRecording?) {
         guard active else { return }
-        if let recording, !items.contains(where: { $0.id == recording.id }) { return }
+        if let recording, !displayItems.contains(where: { $0.id == recording.id }) { return }
         guard selected?.id != recording?.id else { return }
+        rememberSelection(recording?.id)
         stopPlayback()
         playback.setMuted(true); muted = true
         playbackError = nil
@@ -416,8 +485,14 @@ final class RecordingLibrary: ObservableObject {
         loadCommercials()
     }
 
-    func play(_ recording: SavedRecording, fromBeginning: Bool = false) async {
-        guard active, let api, recording.canPlay, deletingID != recording.id else { return }
+    func play(_ recording: SavedRecording, fromBeginning: Bool = false, local: Bool = false, preserveSource: Bool = false,
+              recoveryPosition: Double? = nil) async {
+        let localURL = local ? localURLs[recording.id] : (preserveSource && selected?.id == recording.id ? playingLocalURL : nil)
+            ?? (!hasServerRecording(recording) || !recording.canPlay ? localURLs[recording.id] : nil)
+        guard active, (recording.canPlay || localURL != nil), deletingID != recording.id,
+              localURL != nil || (!local && api != nil) else { return }
+        if recoveryPosition == nil { playbackRecovery = RecordingPlaybackRecovery() }
+        rememberSelection(recording.id)
         checkpointProgress(force: true)
         progressSession = nil
         playRequest = UUID()
@@ -428,7 +503,19 @@ final class RecordingLibrary: ObservableObject {
         loadCommercials()
         playbackRequested = true
         playback.stop()
+        playingLocalURL = localURL
         defer { if request == playRequest, token == generation { opening = false } }
+        if let localURL {
+            guard FileManager.default.fileExists(atPath: localURL.path) else {
+                playbackError = .message("offlineMissing"); return
+            }
+            muted = false; playback.setMuted(false)
+            let progress = progressSync.state(for: recording)
+            progressSession = RecordingProgressSession(uuid: recording.id, running: false, fromBeginning: fromBeginning)
+            playback.start(url: localURL, key: "offline/\(recording.id)", resumeAt: recoveryPosition ?? (fromBeginning ? 0 : Double(progress.position)))
+            return
+        }
+        guard let api else { return }
         do {
             // Flush a previous session of this same recording before fetching
             // its resume point. A pending local checkpoint also works offline.
@@ -447,7 +534,7 @@ final class RecordingLibrary: ObservableObject {
             playback.setMuted(false)
             let progress = progressSync.state(for: selected ?? recording)
             progressSession = RecordingProgressSession(uuid: recording.id, running: recording.isRunning, fromBeginning: fromBeginning)
-            playback.start(url: url, key: "recording/\(recording.id)", resumeAt: fromBeginning ? 0 : Double(progress.position))
+            playback.start(url: url, key: "recording/\(recording.id)", resumeAt: recoveryPosition ?? (fromBeginning ? 0 : Double(progress.position)))
         } catch {
             guard request == playRequest, token == generation, !Task.isCancelled else { return }
             playbackError = .context("recordingPlaybackFailed", .wrapping(error))
@@ -459,6 +546,7 @@ final class RecordingLibrary: ObservableObject {
         checkpointProgress(force: true); progressSession = nil
         playRequest = UUID(); opening = false; selected = nil
         playbackRequested = false
+        playingLocalURL = nil
         playback.stop()
     }
 
@@ -468,8 +556,8 @@ final class RecordingLibrary: ObservableObject {
     }
 
     func togglePause() {
-        guard let selected, selected.canPlay, !opening else { return }
-        if !playbackRequested || playback.ended || playback.failed || playbackError != nil { Task { await play(selected) } }
+        guard let selected, (selected.canPlay || hasLocalFile(selected)), !opening else { return }
+        if !playbackRequested || playback.ended || playback.failed || playbackError != nil { Task { await play(selected, preserveSource: true) } }
         else { playback.togglePaused(); checkpointProgress(force: true) }
     }
 
@@ -477,6 +565,10 @@ final class RecordingLibrary: ObservableObject {
         let request = playRequest
         await playback.updateTimeline(fallbackDuration: commercialFileDuration ?? selected?.recordedDuration ?? 0)
         guard request == playRequest else { return }
+        let sample = RecordingPlaybackSample(position: playback.positionSeconds, duration: playback.durationSeconds,
+            playing: playback.isPlaying, paused: playback.isPaused, ended: playback.ended,
+            failed: playback.failed || playback.resumeFailed, restoring: playback.restoringPosition || playback.resumeFailed)
+        if await recoverPlaybackIfNeeded(sample) { return }
         if commercialPreferences.automatic, commercialsError == nil, !commercialsLoading, !timelineEditing,
            playbackRequested, !opening, playback.isPlaying, !playback.isPaused,
            !playback.ended, !playback.failed, !playback.restoringPosition, !playback.resumeFailed, playback.canSeek,
@@ -487,6 +579,24 @@ final class RecordingLibrary: ObservableObject {
         }
         checkpointProgress(force: false)
         progressSync.retry()
+    }
+
+    @discardableResult func recoverPlaybackIfNeeded(_ sample: RecordingPlaybackSample, now: Date = Date()) async -> Bool {
+        guard playbackRequested, !opening, playingLocalURL == nil, let selected,
+              let position = playbackRecovery.observe(sample, requestFailed: playbackError != nil, now: now) else { return false }
+        // An interrupted sample is not a completion signal. Keep its last
+        // known position before asking TVHeadend for a fresh ticket.
+        if let checkpoint = progressSession?.checkpoint(.init(position: playbackRecovery.lastPosition,
+            duration: 0, paused: true), force: true) {
+            progressSync.enqueue(checkpoint, for: selected, force: true)
+        }
+        await play(selected, preserveSource: true, recoveryPosition: position)
+        return true
+    }
+
+    var playbackInterrupted: Bool {
+        RecordingPlaybackSample(position: playback.positionSeconds, duration: playback.durationSeconds,
+                                ended: playback.ended).prematurelyEnded
     }
 
     private func checkpointProgress(force: Bool) {

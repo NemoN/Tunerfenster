@@ -2,6 +2,45 @@ import XCTest
 @testable import Tunerfenster
 
 final class ViewingModeTests: XCTestCase {
+    @MainActor func testEPGKeepsAudibleStreamAndRestoresMosaicAssignments() {
+        let monitor = Monitor()
+        let active = tuner("A"), other = tuner("B")
+        monitor.tuners = [active, other]
+        monitor.connected = true
+        monitor.focus(active.id)
+        monitor.setViewingMode(.epg)
+        XCTAssertNil(monitor.focusedID)
+        XCTAssertEqual(monitor.playbackTuners.map(\.id), [active.id])
+        XCTAssertEqual(monitor.audioID, active.id)
+        monitor.toggleAudio(active.id)
+        XCTAssertNil(monitor.audioID)
+        XCTAssertEqual(monitor.playbackTuners.map(\.id), [active.id], "Muting must keep the EPG video")
+        monitor.toggleAudio(active.id)
+        XCTAssertEqual(monitor.audioID, active.id)
+        XCTAssertFalse(monitor.canSelectFocusedTuner)
+        monitor.focus(active.id)
+        XCTAssertNil(monitor.focusedID)
+        monitor.setViewingMode(.mosaic)
+        XCTAssertEqual(monitor.playbackTuners.map(\.id), [active.id, other.id])
+        monitor.shutdown()
+    }
+
+    @MainActor func testEPGFromTVKeepsMutedVideoAndSilentMosaicKeepsNone() {
+        let monitor = Monitor(), active = tuner("A")
+        monitor.tuners = [active]; monitor.connected = true
+        monitor.setViewingMode(.epg)
+        XCTAssertTrue(monitor.playbackTuners.isEmpty)
+        monitor.setViewingMode(.tv)
+        XCTAssertEqual(monitor.focusedID, active.id)
+        monitor.toggleAudio(active.id)
+        XCTAssertNil(monitor.audioID)
+        monitor.setViewingMode(.epg)
+        XCTAssertEqual(monitor.playbackTuners.map(\.id), [active.id])
+        XCTAssertNil(monitor.audioID)
+        monitor.setViewingMode(.recordings)
+        XCTAssertTrue(monitor.playbackTuners.isEmpty)
+        monitor.shutdown()
+    }
     func tuner(_ name: String, active: Bool = true) -> Tuner {
         Tuner(input: Input(uuid: name, input: name),
               previews: active ? [Preview(id: name == "A" ? 1 : 2, title: name, path: "stream/service/\(name)", sourceState: "")] : [],
@@ -93,6 +132,28 @@ final class ViewingModeTests: XCTestCase {
         monitor.ensureTVSelection()
         XCTAssertNil(monitor.focusedID)
         XCTAssertTrue(monitor.playbackTuners.isEmpty)
+        monitor.shutdown()
+    }
+
+    @MainActor func testTVChannelOnAnotherTunerChangesFocusAndKeepsOneStream() {
+        let monitor = Monitor()
+        let cable = tuner("DVB-C #1"), satellite = tuner("DVB-S2 #1")
+        monitor.tuners = [cable, satellite]
+        monitor.connected = true
+        monitor.setViewingMode(.tv, tvTunerID: cable.id)
+        let cableChoice = StreamChoice(service: Service(uuid: "cable"), name: "Cable", mapped: true, multiplex: nil)
+        monitor.choose(cableChoice, for: cable)
+
+        let satelliteChoice = StreamChoice(service: Service(uuid: "satellite"), name: "Satellite", mapped: true, multiplex: nil)
+        monitor.choose(satelliteChoice, for: satellite, focusInTV: true)
+        XCTAssertEqual(monitor.focusedID, satellite.id)
+        XCTAssertEqual(monitor.playbackTuners.map(\.id), [satellite.id])
+        XCTAssertEqual(monitor.preview(for: satellite)?.path, satelliteChoice.preview.path)
+        XCTAssertEqual(monitor.savedManual[cable.id], cableChoice.id)
+        XCTAssertEqual(monitor.audioID, satellite.id)
+
+        monitor.ensureTVSelection()
+        XCTAssertEqual(monitor.focusedID, satellite.id)
         monitor.shutdown()
     }
 

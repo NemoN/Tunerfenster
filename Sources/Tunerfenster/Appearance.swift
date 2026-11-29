@@ -1,6 +1,11 @@
 import AppKit
 import SwiftUI
 
+enum ChannelDisplayPreferences {
+    static let tvDrawerLogosOnly = "tvDrawerLogosOnly"
+    static let guideLogosOnly = "hideGuideChannelNames"
+}
+
 enum AppAppearance: String, CaseIterable, Identifiable {
     case system, light, dark
 

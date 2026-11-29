@@ -108,7 +108,7 @@ struct ReceptionDetailsView: View {
                     row("signal", input.signalLabel)
                     if let snr = input.snrLabel { row("snr", snr) }
                     row("dataRate", L10n.text("bitrate", L10n.decimal((input.bps ?? 0) / 1_000_000)))
-                    row("continuityErrors", String(input.cc ?? 0))
+                    row("continuityErrors", input.cc.map(String.init) ?? "–", alert: (input.cc ?? 0) > 0)
                 }.font(.callout).monospacedDigit()
             }
             Text(L10n.text("bandCalculation", Multiplex.number(switchMHz))).font(.caption).foregroundStyle(.secondary)
@@ -139,10 +139,12 @@ struct ReceptionDetailsView: View {
         }
     }
 
-    private func row(_ key: String, _ value: String) -> some View {
+    private func row(_ key: String, _ value: String, alert: Bool = false) -> some View {
         GridRow {
             Text(L10n.text(key)).foregroundStyle(.secondary)
-            Text(value).frame(maxWidth: .infinity, alignment: .leading)
+            Text(value).foregroundStyle(alert ? Color.red : Color.primary)
+                .fontWeight(alert ? .bold : .regular)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
@@ -225,11 +227,11 @@ struct FocusedReceptionView: View {
                     HStack {
                         Text(L10n.text("bitrate", L10n.decimal((input.bps ?? 0) / 1_000_000))).fixedSize()
                         Spacer(minLength: 8)
-                        Text(L10n.text("continuityErrorCount", input.cc.map(String.init) ?? "–")).fixedSize()
+                        continuityErrors(input).fixedSize()
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         Text(L10n.text("bitrate", L10n.decimal((input.bps ?? 0) / 1_000_000)))
-                        Text(L10n.text("continuityErrorCount", input.cc.map(String.init) ?? "–"))
+                        continuityErrors(input)
                     }
                 }
             } else {
@@ -239,6 +241,17 @@ struct FocusedReceptionView: View {
         }
         .font(.caption).monospacedDigit()
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func continuityErrors(_ input: Input) -> some View {
+        let marker = "\u{FFFC}"
+        let parts = L10n.text("continuityErrorCount", marker).components(separatedBy: marker)
+        let alert = (input.cc ?? 0) > 0
+        return Text(parts.first ?? "")
+            + Text(input.cc.map(String.init) ?? "–")
+                .foregroundColor(alert ? .red : .primary)
+                .fontWeight(alert ? .bold : .regular)
+            + Text(parts.dropFirst().joined(separator: marker))
     }
 
     private var extendedDetails: some View {

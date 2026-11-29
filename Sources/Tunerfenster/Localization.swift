@@ -14,6 +14,18 @@ enum AppLanguage: String, CaseIterable, Identifiable {
     }
 }
 
+enum ClockFormat: String, CaseIterable, Identifiable {
+    case twentyFourHour, twelveHour
+    static let preferenceKey = "clockFormat"
+    var id: String { rawValue }
+    static var current: ClockFormat {
+        UserDefaults.standard.string(forKey: preferenceKey).flatMap(ClockFormat.init(rawValue:)) ?? .twentyFourHour
+    }
+    func locale(_ base: Locale) -> Locale {
+        Locale(identifier: base.identifier + (self == .twelveHour ? "-u-hc-h12" : "-u-hc-h23"))
+    }
+}
+
 enum L10n {
     static var language: AppLanguage { .initial() }
 
@@ -41,8 +53,9 @@ enum L10n {
         String(format: "%.1f", locale: language.locale, value)
     }
 
-    static func time(_ date: Date) -> String {
-        date.formatted(Date.FormatStyle(date: .omitted, time: .standard).locale(language.locale))
+    static func time(_ date: Date, seconds: Bool = true, format: ClockFormat = .current) -> String {
+        date.formatted(Date.FormatStyle(date: .omitted, time: seconds ? .standard : .shortened)
+            .locale(format.locale(language.locale)))
     }
 }
 

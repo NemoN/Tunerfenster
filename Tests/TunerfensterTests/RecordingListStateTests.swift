@@ -2,6 +2,19 @@ import XCTest
 @testable import Tunerfenster
 
 final class RecordingListStateTests: XCTestCase {
+    func testMultiServerFolderExpansionKeepsLegacyAndSeparateServerChoices() {
+        let legacy: Set<String> = ["root:news", "root:drama"]
+        XCTAssertEqual(FleetRecordingFolderPreferences.folders(for: "a", in: legacy), legacy)
+        let one = FleetRecordingFolderPreferences.replacing(["root:news"], for: "a", in: legacy)
+        let two = FleetRecordingFolderPreferences.replacing(["root:drama"], for: "a/b", in: one)
+        XCTAssertEqual(FleetRecordingFolderPreferences.folders(for: "a", in: two), ["root:news"])
+        XCTAssertEqual(FleetRecordingFolderPreferences.folders(for: "a/b", in: two), ["root:drama"])
+        let collapsed = FleetRecordingFolderPreferences.replacing([], for: "a", in: two)
+        XCTAssertTrue(FleetRecordingFolderPreferences.folders(for: "a", in: collapsed).isEmpty)
+        XCTAssertEqual(FleetRecordingFolderPreferences.folders(for: "a/b", in: collapsed), ["root:drama"])
+        XCTAssertEqual(FleetRecordingFolderPreferences.folders(for: "other", in: collapsed), legacy)
+    }
+
     func testFolderExpansionSurvivesRecreationAndSavesCollapsedFolders() throws {
         let name = "Tunerfenster.RecordingListStateTests.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
@@ -36,11 +49,16 @@ final class RecordingListStateTests: XCTestCase {
         calendar.timeZone = zone
         let date = try XCTUnwrap(calendar.date(from: DateComponents(year: 2024, month: 11, day: 3, hour: 8, minute: 5)))
         var recording = SavedRecording(uuid: "date", start: date.timeIntervalSince1970)
-        XCTAssertEqual(recording.listDateLabel(locale: Locale(identifier: "de_DE"), timeZone: zone), "03.11.2024, 08:05")
-        XCTAssertEqual(recording.listDateLabel(locale: Locale(identifier: "en_GB"), timeZone: zone), "03/11/2024, 08:05")
+        XCTAssertEqual(recording.listDateLabel(locale: Locale(identifier: "de_DE"), timeZone: zone, format: .twentyFourHour), "03.11.2024, 08:05")
+        XCTAssertEqual(recording.listDateLabel(locale: Locale(identifier: "en_GB"), timeZone: zone, format: .twentyFourHour), "03/11/2024, 08:05")
         let march = try XCTUnwrap(calendar.date(from: DateComponents(year: 2025, month: 3, day: 2, hour: 20, minute: 20)))
         recording.start = march.timeIntervalSince1970
-        XCTAssertEqual(recording.listDateLabel(locale: Locale(identifier: "de_DE"), timeZone: zone), "02.03.2025, 20:20")
+        XCTAssertEqual(recording.listDateLabel(locale: Locale(identifier: "de_DE"), timeZone: zone, format: .twentyFourHour), "02.03.2025, 20:20")
+        for locale in ["de_DE", "en_GB"] {
+            let formatted = try XCTUnwrap(recording.listDateLabel(locale: Locale(identifier: locale), timeZone: zone, format: .twelveHour))
+            XCTAssertTrue(formatted.contains("8:20"), formatted)
+            XCTAssertTrue(formatted.lowercased().contains("pm"), formatted)
+        }
     }
 
     func testDurationLabelsUseHoursMinutesAndSecondsWithoutWrappingAtADay() {

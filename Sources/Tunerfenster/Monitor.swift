@@ -12,11 +12,13 @@ final class Monitor: ObservableObject {
     @Published var lastUpdate: Date?
     @Published private(set) var pollingSeconds: Int
     @Published var audioID: String?
+    @Published private(set) var guidePreviewID: String?
     @Published private(set) var viewingMode: ViewingMode = .mosaic { didSet { invalidateTunerPresentation() } }
     @Published private(set) var focusedID: String? { didSet { invalidateTunerPresentation() } }
     @Published private(set) var programme: ProgrammeSchedule?
     @Published private(set) var programmeError: AppError?
     @Published private(set) var programmeLoading = false
+    @Published var guideRefreshID = UUID()
     @Published private(set) var channelIconRevision = 0
     @Published var selected = [String: Int]()
     @Published private(set) var manual = [String: StreamChoice]() { didSet { invalidateTunerPresentation() } }
@@ -33,6 +35,7 @@ final class Monitor: ObservableObject {
     private var cachedTunerUsage: [TunerUsage]?
     private var players = [String: Playback]()
     private var api: API?
+    var programmeAPI: API? { api }
     private var polling: Task<Void, Never>?
     private var pollingSleep: Task<Void, Never>?
     private let preferences: UserDefaults
@@ -82,31 +85,55 @@ final class Monitor: ObservableObject {
     var epgCount: Int { tuners.filter { headerTuner(for: $0).hasEPG && preview(for: $0) == nil }.count }
 
     var playbackTuners: [Tuner] {
-        if previewsSuspended { return [] }
+        if previewsSuspended || viewingMode == .epg {
+            guard let guidePreviewID else { return [] }
+            return tuners.filter { $0.id == guidePreviewID }
+        }
         switch viewingMode {
         case .mosaic: return tuners
         case .tv: return tuners.filter { $0.id == focusedID }
-        case .recordings: return []
+        case .epg, .recordings: return []
         }
     }
 
-    func setViewingMode(_ mode: ViewingMode) {
+    func setViewingMode(_ mode: ViewingMode, tvTunerID: String? = nil) {
+        if mode == .epg, viewingMode != .epg, guidePreviewID == nil {
+            let candidate = viewingMode == .tv ? focusedID : audioID
+            if let candidate, let tuner = tuners.first(where: { $0.id == candidate }), preview(for: tuner) != nil {
+                guidePreviewID = candidate
+            }
+        }
+        let retainedAudio = mode == .epg && guidePreviewID == audioID ? audioID : nil
+        if mode != .epg && viewingMode == .epg { guidePreviewID = nil }
         if mode != .mosaic { tunerAllocation = nil }
         recordings.setActive(mode == .recordings)
-        enableFocusedAudio()
+        if mode == .tv, let tvTunerID {
+            lastTVTunerID = tvTunerID
+            suppressAutomaticAudio = audioID != tvTunerID
+        } else {
+            enableFocusedAudio()
+        }
         viewingMode = mode
         if mode == .tv {
             ensureTVSelection()
         } else {
             focus(nil)
         }
+        if let retainedAudio { setAudio(retainedAudio) }
         updateFocusedAudio()
         saveViewingState()
         requestReconciliation()
     }
 
+    func setGuidePreview(_ id: String?) {
+        guard guidePreviewID != id else { return }
+        guidePreviewID = id
+        invalidateTunerPresentation()
+        requestReconciliation()
+    }
+
     var canSelectFocusedTuner: Bool {
-        guard viewingMode != .recordings, let id = focusedID, tuners.contains(where: { $0.id == id }) else { return false }
+        guard (viewingMode == .mosaic || viewingMode == .tv), let id = focusedID, tuners.contains(where: { $0.id == id }) else { return false }
         // A saved channel remains manual while the channel catalogue is unavailable.
         return savedManual[id] == nil && manual[id] == nil
     }
@@ -223,11 +250,12 @@ final class Monitor: ObservableObject {
         pollingSleep?.cancel()
     }
 
-    func choose(_ choice: StreamChoice?, for tuner: Tuner) {
+    func choose(_ choice: StreamChoice?, for tuner: Tuner, focusInTV: Bool = false) {
         tunerAllocation = nil
         manual[tuner.id] = choice
         savedManual[tuner.id] = choice?.id
         saveSelections()
+        if focusInTV, focusedID != tuner.id { focus(tuner.id) }
         if focusedID == tuner.id { enableFocusedAudio() }
         updateFocusedAudio()
         updateProgramme()
@@ -277,7 +305,7 @@ final class Monitor: ObservableObject {
     }
 
     func focus(_ id: String?) {
-        guard viewingMode != .recordings || id == nil else { return }
+        guard (viewingMode != .recordings && viewingMode != .epg) || id == nil else { return }
         enableFocusedAudio()
         if let id { lastTVTunerID = id }
         setFocusedID(id)
@@ -305,6 +333,22 @@ final class Monitor: ObservableObject {
     var programmeChannel: Channel? {
         guard let id = focusedID, let tuner = tuners.first(where: { $0.id == id }), let preview = preview(for: tuner) else { return nil }
         return ProgrammeSchedule.channel(for: preview, channels: channels)
+    }
+
+    func channel(for tuner: Tuner) -> Channel? {
+        preview(for: tuner).flatMap { ProgrammeSchedule.channel(for: $0, channels: channels) }
+    }
+
+    func tvChannelRows(group: String) -> [TVChannelRow] {
+        TVChannelRow.rows(channels: channels, choices: choices, group: group, tuners: tuners)
+    }
+
+    func playTVChannel(_ channel: Channel) {
+        guard viewingMode == .tv, connected, !paused,
+              let current = channels.first(where: { $0.uuid == channel.uuid && $0.enabled != false }),
+              let (tuner, choice) = ChannelPlayback.target(channel: current, tuners: tuners,
+                                                         choices: choices, preferredID: focusedID) else { return }
+        choose(choice, for: tuner, focusInTV: true)
     }
 
     func recordingChannel(for recording: SavedRecording) -> Channel? {

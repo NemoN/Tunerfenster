@@ -25,18 +25,18 @@ struct RecordingTransportView: View {
         let estimated = hasDuration ? playback.timelineEstimated : duration > 0
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
-                Button { Task { await library.play(item, fromBeginning: true) } } label: {
+                Button { Task { await library.play(item, fromBeginning: true, preserveSource: true) } } label: {
                     Image(systemName: "backward.end.fill").frame(width: 28, height: 28)
                 }.help(L10n.text("recordingPlayFromBeginning"))
                     .accessibilityLabel(L10n.text("recordingPlayFromBeginning"))
-                    .disabled(library.opening || !item.canPlay)
+                    .disabled(library.opening || (!item.canPlay && !library.hasLocalFile(item)))
                 Button { library.togglePause() } label: {
                     Image(systemName: needsStart ? "play.fill" : replay ? "arrow.counterclockwise" : playback.isPaused ? "play.fill" : "pause.fill")
                         .frame(width: 28, height: 28)
                 }.help(L10n.text(needsStart ? "recordingStartPlayback" : replay ? "replayRecording" : "recordingTogglePause"))
                     .accessibilityLabel(L10n.text(needsStart ? "recordingStartPlayback" : replay ? "replayRecording" : playback.isPaused ? "resumeRecording" : "pauseRecording"))
                     .accessibilityIdentifier("recordingPlaybackToggle")
-                    .disabled(library.opening || !item.canPlay)
+                    .disabled(library.opening || (!item.canPlay && !library.hasLocalFile(item)))
                 Text(Self.time(position)).monospacedDigit().font(.caption)
                 RecordingTimeline(value: Binding(get: { position }, set: { library.seekPlayback(to: $0) }),
                                   maximum: max(duration, position, 1), enabled: !needsStart && playback.canSeek,
@@ -46,6 +46,7 @@ struct RecordingTransportView: View {
                     .frame(height: 24)
                 Text((estimated ? "≈ " : "") + Self.time(duration)).monospacedDigit().font(.caption)
                     .help(L10n.text(estimated ? "estimatedRecordingDuration" : "recordingDuration"))
+                PlaybackTrackMenu(playback: playback)
                 Button { library.toggleMute() } label: {
                     Image(systemName: library.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                         .frame(width: 28, height: 28)

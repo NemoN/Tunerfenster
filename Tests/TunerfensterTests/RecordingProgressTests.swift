@@ -58,6 +58,46 @@ final class RecordingProgressTests: XCTestCase {
         XCTAssertEqual(running.checkpoint(.init(position: 999, duration: 1000, playing: true), force: true), .init(position: 999, seen: false))
     }
 
+    func testPrematureEndRetainsResumePositionRatherThanMarkingWatched() {
+        var session = RecordingProgressSession(uuid: "one", running: false)
+        let interrupted = RecordingPlaybackSample(position: 2160, duration: 5519, ended: true)
+        XCTAssertTrue(interrupted.prematurelyEnded)
+        XCTAssertEqual(session.checkpoint(interrupted, force: true), .init(position: 2160, seen: false))
+        XCTAssertFalse(RecordingPlaybackSample(position: 5500, duration: 5519, ended: true).prematurelyEnded)
+        XCTAssertFalse(RecordingPlaybackSample(position: 0, duration: 0, ended: true).prematurelyEnded)
+    }
+
+    func testRecoveryRetriesErrorsAndPrematureEndButNotTheTrueEnd() {
+        let now = Date(timeIntervalSince1970: 1000)
+        var recovery = RecordingPlaybackRecovery()
+        XCTAssertNil(recovery.observe(.init(position: 0, duration: 5519, failed: true), now: now))
+        XCTAssertNil(recovery.observe(.init(position: 2461, duration: 5519, playing: true), now: now))
+        XCTAssertEqual(recovery.observe(.init(position: 0, duration: 5519, failed: true), now: now), 2459)
+        XCTAssertNil(recovery.observe(.init(position: 0, duration: 0, failed: true, restoring: true), now: now.addingTimeInterval(2)))
+        XCTAssertEqual(recovery.observe(.init(position: 0, duration: 0, failed: true, restoring: true), now: now.addingTimeInterval(3)), 2459)
+        XCTAssertEqual(recovery.observe(.init(position: 0, duration: 0), requestFailed: true, now: now.addingTimeInterval(11)), 2459)
+        XCTAssertNil(recovery.observe(.init(position: 0, duration: 0, failed: true), now: now.addingTimeInterval(100)))
+        var ended = RecordingPlaybackRecovery()
+        _ = ended.observe(.init(position: 2160, duration: 5519, playing: true), now: now)
+        XCTAssertEqual(ended.observe(.init(position: 2160, duration: 5519, ended: true), now: now), 2158)
+        var finished = RecordingPlaybackRecovery()
+        _ = finished.observe(.init(position: 5500, duration: 5519, playing: true), now: now)
+        XCTAssertNil(finished.observe(.init(position: 5500, duration: 5519, ended: true), now: now))
+    }
+
+    func testStablePlaybackRearmsRecoveryAndFrozenPlaybackDoesNot() {
+        let now = Date(timeIntervalSince1970: 1000)
+        var recovery = RecordingPlaybackRecovery()
+        _ = recovery.observe(.init(position: 100, duration: 1000, playing: true), now: now)
+        XCTAssertEqual(recovery.observe(.init(position: 100, duration: 1000, failed: true), now: now), 98)
+        _ = recovery.observe(.init(position: 100, duration: 1000, playing: true), now: now.addingTimeInterval(5))
+        _ = recovery.observe(.init(position: 100, duration: 1000, playing: true), now: now.addingTimeInterval(40))
+        XCTAssertEqual(recovery.attempts, 1)
+        _ = recovery.observe(.init(position: 115, duration: 1000, playing: true), now: now.addingTimeInterval(41))
+        XCTAssertEqual(recovery.attempts, 0)
+        XCTAssertEqual(recovery.observe(.init(position: 115, duration: 1000, failed: true), now: now.addingTimeInterval(42)), 113)
+    }
+
     func testPendingProgressPersistsByServerAccountAndCompletionDoesNotClearExistingCount() throws {
         let suite = "Tunerfenster.ProgressTests.\(UUID())", id = String(repeating: "a", count: 32)
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

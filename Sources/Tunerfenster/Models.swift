@@ -85,12 +85,18 @@ struct Service: Decodable, Sendable {
     var path: String { [network ?? "", multiplex ?? "", svcname ?? ""].joined(separator: "/") }
 }
 
-struct Channel: Decodable, Sendable {
+struct Channel: Decodable, Equatable, Sendable {
     let uuid: String
     let name: String
     var enabled: Bool? = nil
     var services: [String]? = nil
     var icon_public_url: String? = nil
+    var number: Double? = nil
+    var tags: [String]? = nil
+
+    var hasLogoReference: Bool {
+        icon_public_url?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+    }
 }
 
 struct GridResponse<T: Decodable>: Decodable {

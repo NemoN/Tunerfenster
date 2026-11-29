@@ -1,0 +1,519 @@
+import SwiftUI
+
+struct RecordingServerSource: Sendable {
+    let id: String
+    let name: String
+    let api: API?
+    var localScope: String? = nil
+}
+
+@MainActor
+final class FleetRecordingCatalogue: ObservableObject {
+    static let localGroupID = "__local_recordings__"
+    final class Group: Identifiable {
+        let id: String
+        let name: String
+        var items: [SavedRecording]
+        var roots: [RecordingStorage]
+        var remoteIDs: Set<String>
+        let error: String?
+        private let cache = RecordingListCache()
+
+        init(id: String, name: String, items: [SavedRecording], roots: [RecordingStorage], error: String?, remoteIDs: Set<String>? = nil) {
+            self.id = id; self.name = name; self.items = items; self.roots = roots; self.error = error
+            self.remoteIDs = remoteIDs ?? Set(items.map(\.id))
+        }
+        func snapshot(sort: RecordingSort, search: String) -> RecordingListSnapshot {
+            cache.snapshot(items: items, storageRoots: roots, sort: sort, search: search)
+        }
+        func replace(items: [SavedRecording], roots: [RecordingStorage], remoteIDs: Set<String>) {
+            guard items != self.items || roots != self.roots || remoteIDs != self.remoteIDs else { return }
+            self.items = items; self.roots = roots; self.remoteIDs = remoteIDs; cache.invalidate()
+        }
+    }
+    private struct Result: Sendable {
+        let id: String, name: String
+        let items: [SavedRecording]
+        let roots: [RecordingStorage]
+        let error: String?
+    }
+    @Published private(set) var groups = [Group]()
+    @Published private(set) var loading = false
+    private var generation = UUID()
+    private var localRevisions = [String: Int]()
+    private var cachedColumns: (language: AppLanguage, format: ClockFormat, timeZone: String, value: RecordingMetadataColumns)?
+
+    func refresh(_ sources: [RecordingServerSource], background: Bool = false,
+                 localRecordings: [String: [SavedRecording]] = [:], unmatched: [SavedRecording] = []) async {
+        let token = UUID(); generation = token
+        let revisions = localRevisions
+        if !background || groups.isEmpty { loading = true }
+        let offline = L10n.text("managementDisconnected")
+        let results = await withTaskGroup(of: Result.self, returning: [Result].self) { group in
+            for source in sources {
+                group.addTask {
+                    guard let api = source.api else { return Result(id: source.id, name: source.name, items: [], roots: [], error: offline) }
+                    do {
+                        async let roots = try? api.recordingStorageRoots()
+                        let records = try await api.savedRecordings().filter(\.isExisting)
+                        var unique = [String: SavedRecording]()
+                        for item in records where unique[item.id] == nil { unique[item.id] = item }
+                        let sorted = unique.values.sorted {
+                            ($0.start ?? 0) == ($1.start ?? 0) ? $0.id < $1.id : ($0.start ?? 0) > ($1.start ?? 0)
+                        }
+                        return Result(id: source.id, name: source.name, items: sorted, roots: await roots ?? [], error: nil)
+                    } catch {
+                        return Result(id: source.id, name: source.name, items: [], roots: [], error: AppError.wrapping(error).localizedDescription)
+                    }
+                }
+            }
+            var results = [Result]()
+            for await result in group { results.append(result) }
+            return results
+        }
+        guard generation == token, !Task.isCancelled else { return }
+        let byID = Dictionary(uniqueKeysWithValues: results.map { ($0.id, $0) })
+        var next = sources.compactMap { source -> Group? in
+            if localRevisions[source.id] != revisions[source.id], let existing = groups.first(where: { $0.id == source.id }) {
+                return existing
+            }
+            guard let result = byID[source.id] else { return nil }
+            let previous = Dictionary(uniqueKeysWithValues: (groups.first { $0.id == source.id }?.items ?? []).map { ($0.id, $0) })
+            let items = result.items.map { value in
+                var item = value
+                if item.fileDuration == nil { item.fileDuration = previous[item.id]?.fileDuration }
+                return item
+            }
+            let existingIDs = Set(items.map(\.id))
+            let combined = items + (localRecordings[result.id] ?? []).filter { !existingIDs.contains($0.id) }
+            return Group(id: result.id, name: result.name, items: combined, roots: result.roots, error: result.error, remoteIDs: existingIDs)
+        }
+        if !unmatched.isEmpty {
+            next.append(Group(id: Self.localGroupID, name: L10n.text("offlineTitle"), items: unmatched, roots: [], error: nil, remoteIDs: []))
+        }
+        let unchanged = next.count == groups.count && zip(next, groups).allSatisfy { pair in
+            pair.0.id == pair.1.id && pair.0.name == pair.1.name && pair.0.items == pair.1.items && pair.0.roots == pair.1.roots && pair.0.error == pair.1.error && pair.0.remoteIDs == pair.1.remoteIDs
+        }
+        if !unchanged { cachedColumns = nil; groups = next }
+        if loading { loading = false }
+    }
+
+    func replaceActive(id: String, items: [SavedRecording], roots: [RecordingStorage], remoteIDs: Set<String>? = nil) {
+        guard let group = groups.first(where: { $0.id == id }), group.error == nil,
+              group.items != items || group.roots != roots || (remoteIDs != nil && group.remoteIDs != remoteIDs) else { return }
+        localRevisions[id, default: 0] += 1
+        cachedColumns = nil
+        objectWillChange.send()
+        group.replace(items: items, roots: roots, remoteIDs: remoteIDs ?? Set(items.map(\.id)))
+    }
+
+    func columns(sort: RecordingSort, search: String) -> RecordingMetadataColumns {
+        let language = L10n.language, format = ClockFormat.current, timeZone = TimeZone.current.identifier
+        if let cachedColumns, cachedColumns.language == language, cachedColumns.format == format, cachedColumns.timeZone == timeZone {
+            return cachedColumns.value
+        }
+        let rows = groups.flatMap { Array($0.snapshot(sort: sort, search: search).rows.values) }
+        let value = RecordingMetadataColumns(rows: rows)
+        cachedColumns = (language, format, timeZone, value)
+        return value
+    }
+}
+
+struct FleetRecordingsView: View {
+    @ObservedObject private var language = LanguageStore.shared
+    @ObservedObject var fleet: ServerFleet
+    @ObservedObject var library: RecordingLibrary
+    let sources: [RecordingServerSource]
+    let refreshID: UUID
+    @StateObject private var catalogue = FleetRecordingCatalogue()
+    @ObservedObject private var offline = OfflineRecordings.shared
+    @AppStorage(RecordingSort.preferenceKey) private var sort = RecordingSort.dateNewest
+    @State private var search = ""
+    @State private var selection: RecordingServerItemID?
+    @State private var revealID: RecordingServerItemID?
+    @State private var pending: Pending?
+    @State private var actionError: AppError?
+    @State private var localDeletionCandidate: OfflineRecording?
+    @State private var expanded = RecordingListPreferences().expandedFolders
+
+    private enum Action {
+        case select, play, playLocal, playFromBeginning, seen(Bool), delete, download
+        var isLocalAction: Bool { if case .playLocal = self { return true }; return false }
+        var isPlaybackOrSelection: Bool {
+            switch self { case .select, .play, .playFromBeginning: return true; default: return false }
+        }
+    }
+    private struct Pending { let id: RecordingServerItemID; let action: Action; let token = UUID() }
+    private var sourceIdentity: String {
+        sources.map { "\($0.id)|\($0.name)|\($0.localScope ?? "")|\($0.api?.connection.address ?? "")|\($0.api?.connection.username ?? "")|\($0.api?.connection.auth ?? "")" }.joined(separator: ";")
+            + "|" + offline.items.map(\.id).sorted().joined(separator: "|") + "|" + offline.availableIDs.sorted().joined(separator: "|")
+    }
+    private var localRecords: [String: [SavedRecording]] {
+        Dictionary(uniqueKeysWithValues: sources.map { source in
+            (source.id, offline.localRecordings(scope: source.localScope).map(\.0))
+        })
+    }
+    private var unmatchedRecords: [(SavedRecording, URL?)] {
+        offline.unmatchedRecordings(knownScopes: Set(sources.compactMap(\.localScope)))
+    }
+
+    var body: some View {
+        RecordingSplitView(name: "TunerfensterRecordingsV1", isVertical: true, minimumFirst: 280, minimumSecond: 320) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text(L10n.text("recordingsMode")).font(.headline)
+                    Spacer(minLength: 0)
+                    if catalogue.loading { ProgressView().controlSize(.small) }
+                    sortButton(.name, symbol: "textformat.abc", label: "sortRecordingsByName")
+                    sortButton(.date, symbol: "calendar", label: "sortRecordingsByDate")
+                    sortButton(.duration, symbol: "clock", label: "sortRecordingsByDuration")
+                    Text(String(catalogue.groups.reduce(0) { $0 + $1.items.count })).foregroundStyle(.secondary).monospacedDigit()
+                }.padding(.horizontal, 12).padding(.top, 12)
+                TextField(L10n.text("searchRecordings"), text: $search).textFieldStyle(.roundedBorder).padding(.horizontal, 12)
+                if offline.downloadingID != nil {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(L10n.text("offlineDownloading", offline.downloadingName ?? ""))
+                            .font(.caption).lineLimit(1)
+                        Spacer()
+                        Button(L10n.text("cancel")) { offline.cancel() }
+                    }.padding(.horizontal, 12)
+                }
+                if let error = offline.error {
+                    HStack {
+                        Text(error.localizedDescription).foregroundStyle(ThemeColors.warning)
+                        Spacer()
+                        Button { offline.clearError() } label: { Image(systemName: "xmark") }
+                            .accessibilityLabel(L10n.text("close"))
+                    }.font(.caption).padding(.horizontal, 12)
+                }
+                if let error = library.deletionError {
+                    HStack {
+                        Label(error.localizedDescription, systemImage: "exclamationmark.triangle").foregroundStyle(ThemeColors.warning)
+                        Spacer()
+                        Button { library.dismissDeletionError() } label: { Image(systemName: "xmark") }
+                            .buttonStyle(.plain).accessibilityLabel(L10n.text("dismissRecordingDeleteError"))
+                    }.font(.caption).padding(.horizontal, 12)
+                }
+                if let error = library.progressError {
+                    HStack {
+                        Label(error.localizedDescription, systemImage: "exclamationmark.triangle").foregroundStyle(ThemeColors.warning)
+                        Spacer()
+                        Button(L10n.text("retryRecordings")) { Task { await library.retryProgressSync() } }
+                    }.font(.caption).padding(.horizontal, 12)
+                }
+                if let error = actionError {
+                    HStack {
+                        Label(error.localizedDescription, systemImage: "exclamationmark.triangle").foregroundStyle(ThemeColors.warning)
+                        Spacer()
+                        Button { actionError = nil } label: { Image(systemName: "xmark") }
+                            .buttonStyle(.plain).accessibilityLabel(L10n.text("close"))
+                    }.font(.caption).padding(.horizontal, 12)
+                }
+                ForEach(catalogue.groups.filter { $0.error != nil }) { group in
+                    Label("\(group.name): \(group.error ?? "")", systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(ThemeColors.warning).padding(.horizontal, 12)
+                }
+                if catalogue.loading && catalogue.groups.isEmpty {
+                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if !catalogue.groups.isEmpty && catalogue.groups.allSatisfy({ $0.error != nil && $0.items.isEmpty }) {
+                    Text(L10n.text("managementAllUnavailable"))
+                        .foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if catalogue.groups.allSatisfy({ $0.snapshot(sort: sort, search: search).filtered.isEmpty }) {
+                    VStack(spacing: 10) {
+                        Image(systemName: "rectangle.stack").font(.title2)
+                        Text(L10n.text(search.isEmpty ? "noRecordings" : "noMatchingRecordings")).font(.callout)
+                    }.foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    GeometryReader { geometry in
+                    let columns = catalogue.columns(sort: sort, search: search)
+                    let visibility = columns.visibility(inListWidth: max(0, geometry.size.width - 96))
+                    ScrollViewReader { proxy in
+                    List(selection: Binding(get: { selection }, set: { id in
+                        guard let id, let item = find(id) else { return }
+                        request(id, item: item, action: .select)
+                    })) {
+                        ForEach(catalogue.groups) { group in
+                            let snapshot = group.snapshot(sort: sort, search: search)
+                            let localScope = sources.first { $0.id == group.id }?.localScope
+                            if !snapshot.filtered.isEmpty {
+                                Section(group.name) {
+                                    if !snapshot.term.isEmpty {
+                                        ForEach(snapshot.filtered) { item in row(item, group: group, snapshot: snapshot, columns: columns, visibility: visibility, inFolder: false, localScope: localScope) }
+                                    } else {
+                                        ForEach(snapshot.rootEntries) { entry in
+                                            switch entry {
+                                            case .folder(let folder):
+                                                RecordingFolderGroup(folder: folder, snapshot: snapshot, expanded: folders(for: group.id)) { item in
+                                                    row(item, group: group, snapshot: snapshot, columns: columns, visibility: visibility, inFolder: true, localScope: localScope)
+                                                }
+                                            case .recording(let item): row(item, group: group, snapshot: snapshot, columns: columns, visibility: visibility, inFolder: false, localScope: localScope)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .listStyle(.inset).scrollContentBackground(.hidden)
+                    .contextMenu(forSelectionType: RecordingServerItemID.self) { _ in } primaryAction: { ids in
+                        guard ids.count == 1, let id = ids.first, let item = find(id),
+                              item.canPlay || offline.isAvailable(recordingID: item.id, scope: sources.first { $0.id == id.serverID }?.localScope) else { return }
+                        request(id, item: item, action: .play)
+                    }
+                    .onDeleteCommand {
+                        if let id = selection, let item = find(id) {
+                            if let group = catalogue.groups.first(where: { $0.id == id.serverID }), !group.remoteIDs.contains(item.id) {
+                                localDeletionCandidate = offline.item(recordingID: item.id, scope: sources.first { $0.id == id.serverID }?.localScope)
+                            } else if item.canDelete { request(id, item: item, action: .delete) }
+                        }
+                    }
+                    .onChange(of: revealID, initial: true) { _, id in
+                        guard let id else { return }
+                        DispatchQueue.main.async {
+                            proxy.scrollTo(id, anchor: .center)
+                            if id.serverID == fleet.activeID { library.didRevealRestoredSelection(id.itemID) }
+                            revealID = nil
+                        }
+                    }
+                    }
+                    }
+                }
+            }.frame(minWidth: 280, idealWidth: 620, maxWidth: .infinity, maxHeight: .infinity).recordingPanel()
+        } second: {
+            RecordingPlayerView(library: library, playback: library.playback, monitor: fleet.active)
+                .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .task(id: sourceIdentity + "|" + refreshID.uuidString + "|" + language.language.rawValue) {
+            await catalogue.refresh(sources, localRecordings: localRecords, unmatched: unmatchedRecords.map(\.0))
+            resolvePending()
+            restoreSelection()
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                await catalogue.refresh(sources, background: true, localRecordings: localRecords, unmatched: unmatchedRecords.map(\.0))
+            }
+        }
+        .onChange(of: library.items) { _, _ in syncActive() }
+        .onChange(of: library.loading) { _, _ in syncActive() }
+        .onChange(of: library.configured) { _, _ in syncActive() }
+        .onChange(of: library.selected) { _, _ in restoreSelection() }
+        .onChange(of: fleet.activeID) { _, id in
+            if pending?.id.serverID != id { pending = nil; selection = nil }
+            resolvePending()
+            restoreSelection()
+        }
+        .onChange(of: expanded) { _, value in RecordingListPreferences().expandedFolders = value }
+        .onDisappear { pending = nil }
+        .alert(L10n.text("offlineDeleteTitle"), isPresented: Binding(
+            get: { localDeletionCandidate != nil }, set: { if !$0 { localDeletionCandidate = nil } }
+        ), presenting: localDeletionCandidate) { item in
+            Button(L10n.text("deleteRecordingConfirm"), role: .destructive) { deleteLocal(item) }
+            Button(L10n.text("cancel"), role: .cancel) { localDeletionCandidate = nil }
+        } message: { Text(L10n.text("offlineDeleteMessage", $0.title)) }
+        .alert(L10n.text("deleteRecordingTitle"), isPresented: Binding(
+            get: { library.deletionCandidate != nil }, set: { if !$0 { library.cancelDeletion() } }
+        ), presenting: library.deletionCandidate) { item in
+            Button(L10n.text("deleteRecordingConfirm"), role: .destructive) { library.confirmDeletion() }
+                .disabled(!library.canDelete(item))
+            Button(L10n.text("cancel"), role: .cancel) { library.cancelDeletion() }
+        } message: { Text(L10n.text("deleteRecordingMessage", $0.name)) }
+    }
+
+    private func folders(for serverID: String) -> Binding<Set<String>> {
+        return Binding(get: { FleetRecordingFolderPreferences.folders(for: serverID, in: expanded) }, set: { folders in
+            expanded = FleetRecordingFolderPreferences.replacing(folders, for: serverID, in: expanded)
+        })
+    }
+    private func find(_ id: RecordingServerItemID) -> SavedRecording? {
+        catalogue.groups.first { $0.id == id.serverID }?.items.first { $0.id == id.itemID }
+    }
+    private func request(_ id: RecordingServerItemID, item: SavedRecording, action: Action) {
+        if id.serverID == FleetRecordingCatalogue.localGroupID {
+            selection = id
+            let target = fleet.active.recordings
+            let scope = sources.first { $0.id == fleet.activeID }?.localScope
+            target.setLocalRecordings(offline.localRecordings(scope: scope) + unmatchedRecords, scope: scope)
+            switch action {
+            case .select: target.select(item)
+            case .play, .playLocal: Task { await target.play(item, local: true) }
+            case .playFromBeginning: Task { await target.play(item, fromBeginning: true, local: true) }
+            case .delete: localDeletionCandidate = offline.item(recordingID: item.id, scope: nil)
+            default: break
+            }
+            return
+        }
+        switch action {
+        case .select, .play, .playLocal, .playFromBeginning: selection = id
+        case .seen, .delete, .download:
+            if fleet.activeID != id.serverID { selection = nil }
+        }
+        actionError = nil
+        let request = Pending(id: id, action: action)
+        pending = request
+        fleet.activate(id.serverID)
+        guard fleet.activeID == id.serverID else { pending = nil; actionError = .message("managementDisconnected"); return }
+        resolvePending()
+        if pending?.token == request.token {
+            let target = fleet.active.recordings
+            Task {
+                await target.refresh()
+                if pending?.token == request.token { resolvePending(final: !target.loading) }
+            }
+        }
+    }
+    private func syncActive() {
+        guard library === fleet.active.recordings else { return }
+        if !library.loading && library.configured {
+            catalogue.replaceActive(id: fleet.activeID, items: library.displayItems.filter { !$0.id.hasPrefix("local-only:") }, roots: library.storageRoots,
+                                    remoteIDs: Set(library.items.map(\.id)))
+        }
+        resolvePending(final: !library.loading)
+        restoreSelection()
+    }
+    private func restoreSelection() {
+        guard library === fleet.active.recordings, selection == nil, pending == nil,
+              let selected = library.selected else { return }
+        let id = RecordingServerItemID(serverID: selected.id.hasPrefix("local-only:") ? FleetRecordingCatalogue.localGroupID : fleet.activeID, itemID: selected.id)
+        guard find(id) != nil else { return }
+        selection = id
+        if let group = catalogue.groups.first(where: { $0.id == id.serverID }) {
+            let snapshot = group.snapshot(sort: sort, search: search)
+            let folders = FleetRecordingFolderPreferences.folders(for: id.serverID, in: expanded)
+                .union(snapshot.tree.ancestors[id.itemID] ?? [])
+            expanded = FleetRecordingFolderPreferences.replacing(folders, for: id.serverID, in: expanded)
+            if snapshot.filtered.contains(where: { $0.id == id.itemID }) { revealID = id }
+        }
+    }
+    private func resolvePending(final: Bool = false) {
+        guard let pending, fleet.activeID == pending.id.serverID else { return }
+        let target = fleet.active.recordings
+        let scope = sources.first { $0.id == pending.id.serverID }?.localScope
+        target.setLocalRecordings(offline.localRecordings(scope: scope) + unmatchedRecords, scope: scope)
+        if let item = target.displayItems.first(where: { $0.id == pending.id.itemID }),
+           (target.hasLocalFile(item) || !item.canPlay),
+           pending.action.isLocalAction || (!target.hasServerRecording(item) && pending.action.isPlaybackOrSelection) {
+            self.pending = nil
+            switch pending.action {
+            case .select: target.select(item)
+            case .play, .playLocal: Task { await target.play(item, local: true) }
+            case .playFromBeginning: Task { await target.play(item, fromBeginning: true, local: true) }
+            default: break
+            }
+            return
+        }
+        guard target.configured else {
+            if final { actionError = .message("managementDisconnected"); self.pending = nil }
+            return
+        }
+        guard !target.loading else { return }
+        guard let item = target.items.first(where: { $0.id == pending.id.itemID }) else {
+            if final { actionError = target.error ?? .message("recordingFileUnavailable"); self.pending = nil }
+            return
+        }
+        self.pending = nil
+        defer { restoreSelection() }
+        switch pending.action {
+        case .select: target.select(item)
+        case .play:
+            guard item.canPlay else { actionError = .message("recordingFileUnavailable"); return }
+            Task { await target.play(item) }
+        case .playLocal:
+            guard target.hasLocalFile(item) else { actionError = .message("offlineMissing"); return }
+            Task { await target.play(item, local: true) }
+        case .playFromBeginning:
+            guard item.canPlay else { actionError = .message("recordingFileUnavailable"); return }
+            Task { await target.play(item, fromBeginning: true) }
+        case .seen(let seen):
+            guard target.canMarkSeen(item) else { actionError = .message("recordingProgressUnavailable"); return }
+            target.markSeen(seen, for: item)
+        case .delete:
+            guard target.canDelete(item) else { actionError = .message("recordingDeleteChanged"); return }
+            target.requestDeletion(item)
+        case .download:
+            guard let api = fleet.active.programmeAPI, offline.canDownload(item, api: api) else {
+                actionError = .message("offlineDownloadFailed"); return
+            }
+            offline.start(item, api: api)
+        }
+    }
+    private func deleteLocal(_ item: OfflineRecording) {
+        if let selected = library.selected, library.isPlayingLocal(selected),
+           offline.item(recordingID: selected.id, scope: sources.first { $0.id == fleet.activeID }?.localScope)?.id == item.id {
+            library.stopPlayback()
+        }
+        do { try offline.remove(item) }
+        catch { offline.setError(.context("offlineDeleteFailed", .wrapping(error))) }
+        localDeletionCandidate = nil
+    }
+    private func sortButton(_ field: RecordingSort.Field, symbol: String, label: String) -> some View {
+        Button { sort = sort.selecting(field) } label: {
+            HStack(spacing: 3) {
+                Image(systemName: symbol)
+                Image(systemName: sort.ascending ? "arrow.up" : "arrow.down").font(.caption2).opacity(sort.field == field ? 1 : 0)
+            }.frame(width: 32, height: 24)
+        }.buttonStyle(.borderless).foregroundStyle(sort.field == field ? Color.accentColor : .secondary)
+            .help(L10n.text(sort.selecting(field).labelKey)).accessibilityLabel(L10n.text(label))
+    }
+    private func row(_ item: SavedRecording, group: FleetRecordingCatalogue.Group, snapshot: RecordingListSnapshot,
+                     columns: RecordingMetadataColumns, visibility: RecordingMetadataColumns.Visibility, inFolder: Bool, localScope: String?) -> some View {
+        let id = RecordingServerItemID(serverID: group.id, itemID: item.id)
+        let info = snapshot.rows[item.id]!
+        let progress = fleet.activeID == group.id && library === fleet.active.recordings ? library.progress(for: item) : item.progress
+        let local = offline.isAvailable(recordingID: item.id, scope: localScope)
+        let localOnly = !group.remoteIDs.contains(item.id) && offline.item(recordingID: item.id, scope: localScope) != nil
+        let progressUnknown = localOnly && item.playcount == nil && item.watched == nil && item.playposition == nil &&
+            !progress.seen && progress.position == 0
+        let progressLabel = progressUnknown ? L10n.text("recordingProgressUnknown") : progress.label
+        return HStack(spacing: 6) {
+            Image(systemName: progressUnknown ? "questionmark.circle" : progress.symbol).foregroundStyle(.secondary).frame(width: 14).help(progressLabel)
+            HStack(spacing: 5) {
+                Text(inFolder ? info.folderTitle : info.fullName).font(.system(size: 13, weight: .medium))
+                if local { LocalRecordingBadge() }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            if item.isRunning { Image(systemName: "circle.fill").font(.system(size: 8)).foregroundStyle(ThemeColors.recording) }
+            if item.hasError || !item.canPlay { Image(systemName: "exclamationmark.triangle").foregroundStyle(ThemeColors.warning) }
+            if visibility == .all {
+                Text(item.channelname ?? "").foregroundStyle(.secondary).frame(width: columns.channel, alignment: .center)
+                Text(info.date ?? "").foregroundStyle(.secondary).monospacedDigit().frame(width: columns.date, alignment: .leading)
+            }
+            if visibility != .titleOnly {
+                HStack(spacing: 3) {
+                    Image(systemName: "clock").font(.caption2).frame(width: 12).accessibilityHidden(true)
+                    Text(info.duration ?? "—").monospacedDigit()
+                }.foregroundStyle(.secondary).frame(width: columns.duration, alignment: .trailing)
+                    .help(L10n.text(info.duration == nil ? "recordingDurationUnavailable" : "scheduledRecordingDuration"))
+            }
+            Text(group.name).foregroundStyle(.secondary).lineLimit(1).frame(width: 90, alignment: .trailing)
+            Button {
+                if localOnly { localDeletionCandidate = offline.item(recordingID: item.id, scope: localScope) }
+                else { request(id, item: item, action: .delete) }
+            } label: { Image(systemName: "trash").frame(width: 24, height: 24) }
+                .buttonStyle(.borderless).disabled(!item.canDelete && !localOnly).help(localOnly ? L10n.text("offlineDelete") : info.deleteHelp)
+        }
+        .font(.caption).lineLimit(1).frame(height: 24).tag(id).id(id)
+        .help(info.description + " · " + group.name + " · " + progressLabel + (local ? " · " + L10n.text("offlineAvailable") : ""))
+        .contextMenu {
+            if let localItem = offline.item(recordingID: item.id, scope: localScope) {
+                Button { request(id, item: item, action: .playLocal) } label: {
+                    Label(L10n.text("offlinePlay"), systemImage: "play.circle")
+                }.disabled(!local)
+                Button {
+                    if let url = offline.fileURL(for: localItem) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                } label: { Label(L10n.text("offlineShowInFinder"), systemImage: "folder") }.disabled(!local)
+                Button(role: .destructive) { localDeletionCandidate = localItem } label: {
+                    Label(L10n.text("offlineDelete"), systemImage: "trash")
+                }
+                Divider()
+            }
+            Button { request(id, item: item, action: .download) } label: { Label(L10n.text("offlineDownload"), systemImage: "arrow.down.circle") }
+                .disabled(sources.first { $0.id == group.id }?.api.map { !offline.canDownload(item, api: $0) } ?? true)
+            Divider()
+            Button { request(id, item: item, action: .seen(true)) } label: { Label(L10n.text("recordingMarkSeen"), systemImage: "eye.fill") }.disabled(progress.seen || localOnly)
+            Button { request(id, item: item, action: .seen(false)) } label: { Label(L10n.text("recordingMarkUnseen"), systemImage: "circle") }.disabled((!progress.seen && progress.position == 0) || localOnly)
+            Divider()
+            Button { request(id, item: item, action: .play) } label: { Label(L10n.text("recordingStartPlayback"), systemImage: "play.fill") }.disabled(!item.canPlay && !local)
+            Button { request(id, item: item, action: .playFromBeginning) } label: { Label(L10n.text("recordingPlayFromBeginning"), systemImage: "backward.end.fill") }.disabled(!item.canPlay && !local)
+            Button(role: .destructive) { request(id, item: item, action: .delete) } label: { Label(L10n.text("deleteRecording"), systemImage: "trash") }.disabled(!item.canDelete || localOnly)
+        }
+    }
+}

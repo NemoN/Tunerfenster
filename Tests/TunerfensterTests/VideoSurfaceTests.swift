@@ -3,6 +3,29 @@ import XCTest
 @testable import Tunerfenster
 
 final class VideoSurfaceTests: XCTestCase {
+    @MainActor func testVideoFullScreenRestoresTheWindowToolbar() throws {
+        _ = NSApplication.shared
+        guard NSScreen.main != nil else { throw XCTSkip("A screen is required for the video full-screen transition") }
+        let window = NSWindow(contentRect: NSRect(x: 20, y: 20, width: 640, height: 360),
+                              styleMask: [.titled, .resizable, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let toolbar = NSToolbar(identifier: "VideoSurfaceTests.\(UUID().uuidString)")
+        window.toolbar = toolbar
+        window.makeKeyAndOrderFront(nil)
+        let controller = PlaybackWindow()
+        controller.attach(window)
+        controller.videoAvailable = true
+        defer { controller.detach(); window.close() }
+        controller.toggleFullScreen()
+        XCTAssertTrue(controller.fullScreen)
+        toolbar.isVisible = false
+        controller.toggleFullScreen()
+        XCTAssertFalse(controller.fullScreen)
+        XCTAssertNotNil(window.toolbar)
+        XCTAssertTrue(toolbar.isVisible)
+        XCTAssertTrue(window.styleMask.contains(.titled))
+    }
+
     @MainActor func testFullScreenUsesAnOpaqueBlackWindowAndRestoresWindowedAppearance() {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 360),

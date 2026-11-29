@@ -56,6 +56,42 @@ struct RecordingPlaybackSample {
     var ended = false
     var failed = false
     var restoring = false
+
+    // A player can report EOF after a dropped HTTP connection. A long gap to
+    // the expected end is evidence of an interruption, not a completed watch.
+    var prematurelyEnded: Bool {
+        ended && position.isFinite && duration.isFinite && position >= 10 && duration >= 60 && position < duration * 0.9
+    }
+}
+
+/// Retry interruptions with a fresh ticket, without looping indefinitely when
+/// the server or file is unavailable. A stable playback re-arms the retries.
+struct RecordingPlaybackRecovery {
+    private(set) var attempts = 0
+    private(set) var lastPosition: Double = 0
+    private var nextAttempt = Date.distantPast
+    private var stableSince: Date?
+    private var stablePosition: Double = 0
+
+    mutating func observe(_ sample: RecordingPlaybackSample, requestFailed: Bool = false, now: Date = Date()) -> Double? {
+        if sample.playing && !sample.restoring && !sample.failed && !sample.ended && sample.position.isFinite && sample.position >= 1 {
+            lastPosition = sample.position
+            if attempts > 0 {
+                if stableSince == nil { stableSince = now; stablePosition = sample.position }
+                if let stableSince, now.timeIntervalSince(stableSince) >= 30, sample.position >= stablePosition + 10 {
+                    attempts = 0; nextAttempt = .distantPast; self.stableSince = nil
+                }
+            }
+        }
+        let interrupted = sample.failed || sample.prematurelyEnded || (requestFailed && attempts > 0)
+        guard interrupted else { return nil }
+        stableSince = nil
+        if !sample.restoring, sample.position.isFinite, sample.position >= 10 { lastPosition = sample.position }
+        guard lastPosition >= 10, attempts < 3, now >= nextAttempt else { return nil }
+        attempts += 1
+        nextAttempt = now.addingTimeInterval([3.0, 8.0, 20.0][attempts - 1])
+        return max(1, lastPosition - 2)
+    }
 }
 
 /// Tracks one playback session. Startup zeros and failed resume attempts must
@@ -84,7 +120,7 @@ struct RecordingProgressSession {
             guard abs(sample.position - manualAnchor) >= 1 else { return nil }
             self.manualAnchor = nil
         }
-        let completed = !suppressCompletion && !running && (sample.ended || duration > 0 && sample.position >= duration * 0.9)
+        let completed = !suppressCompletion && !running && ((sample.ended && !sample.prematurelyEnded) || duration > 0 && sample.position >= duration * 0.9)
         guard sample.position >= 1 || completed || fromBeginning else { return nil }
         let next = RecordingCheckpoint(position: completed ? 0 : Int(sample.position), seen: completed)
         guard next != lastCheckpoint, force || now.timeIntervalSince(lastSave) >= 10 else { return nil }

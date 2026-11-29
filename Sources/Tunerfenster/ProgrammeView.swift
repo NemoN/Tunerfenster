@@ -1,5 +1,13 @@
 import SwiftUI
 
+struct FocusedVideoBounds: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
+}
+
 struct FocusedTunerView: View {
     @ObservedObject private var language = LanguageStore.shared
     @ObservedObject var monitor: Monitor
@@ -16,40 +24,29 @@ struct FocusedTunerView: View {
             let layout = sideBySide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
             layout {
                 tile.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .anchorPreference(key: FocusedVideoBounds.self, value: .bounds) { $0 }
                 detailsHandle(sideBySide: sideBySide)
                 if detailsVisible {
                     if sideBySide {
-                        Group {
-                            if monitor.viewingMode == .tv {
-                                tvDetails(compact: false, width: 320, height: geometry.size.height)
-                            } else {
-                                VStack(spacing: 10) {
-                                    ProgrammeView(monitor: monitor, tuner: tuner).frame(maxHeight: .infinity)
-                                    FocusedReceptionView(monitor: monitor, tuner: tuner)
-                                }
-                            }
-                        }.frame(width: 320, height: geometry.size.height)
-                    } else if monitor.viewingMode == .tv {
+                        details(compact: false, width: 320, height: geometry.size.height)
+                            .frame(width: 320, height: geometry.size.height)
+                    } else {
                         // Give height back to the video as the window shrinks.
                         // The compact minimum keeps the heading and current title visible.
                         let height = min(300, max(112, geometry.size.height - 440))
-                        tvDetails(compact: true, width: geometry.size.width, height: height)
+                        details(compact: true, width: geometry.size.width, height: height)
                             .frame(height: height)
-                    } else {
-                        ScrollView {
-                            VStack(spacing: 10) {
-                                ProgrammeView(monitor: monitor, tuner: tuner, scrolls: false)
-                                FocusedReceptionView(monitor: monitor, tuner: tuner)
-                            }
-                        }.frame(height: min(300, max(130, geometry.size.height * 0.42)))
                     }
                 }
             }
         }
     }
 
-    private func tvDetails(compact: Bool, width: CGFloat, height: CGFloat) -> some View {
-        RecordingSplitView(name: compact ? "TunerfensterTVDetailsCompactV2" : "TunerfensterTVDetailsV1",
+    private func details(compact: Bool, width: CGFloat, height: CGFloat) -> some View {
+        let name = monitor.viewingMode == .tv
+            ? (compact ? "TunerfensterTVDetailsCompactV2" : "TunerfensterTVDetailsV1")
+            : (compact ? "TunerfensterMosaicDetailsCompactV1" : "TunerfensterMosaicDetailsV1")
+        return RecordingSplitView(name: name,
                            isVertical: compact, minimumFirst: compact ? 280 : 100, minimumSecond: compact ? 160 : 96,
                            initialFraction: compact ? 0.7 : 0.84, initialLength: compact ? width : height,
                            proportionalResize: compact) {
@@ -59,6 +56,7 @@ struct FocusedTunerView: View {
             FocusedReceptionView(monitor: monitor, tuner: tuner, expands: true)
                 .frame(maxHeight: .infinity)
         }
+        .id(name)
     }
 
     private func detailsHandle(sideBySide: Bool) -> some View {
@@ -87,6 +85,7 @@ struct FocusedTunerView: View {
 
 struct ProgrammeView: View {
     @ObservedObject private var language = LanguageStore.shared
+    @AppStorage(ClockFormat.preferenceKey) private var clockFormat = ClockFormat.twentyFourHour
     @ObservedObject var monitor: Monitor
     let tuner: Tuner
     var scrolls = true
@@ -185,7 +184,7 @@ struct ProgrammeView: View {
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
             if let logo, logo.key == logoKey {
-                Image(nsImage: logo.image).resizable().scaledToFit()
+                ChannelLogoArtwork(image: logo.image)
                     .frame(width: 84, height: 50, alignment: .center)
                     .frame(height: 34)
                     .offset(y: 10)
@@ -223,11 +222,11 @@ struct ProgrammeView: View {
     }
 
     private func time(_ date: Date) -> String {
-        date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(language.language.locale))
+        L10n.time(date, seconds: false, format: clockFormat)
     }
 }
 
-private struct ProgrammeRecordingControls: View {
+struct ProgrammeRecordingControls: View {
     @ObservedObject var recorder: Recorder
     let event: Programme
     let connected: Bool
@@ -342,7 +341,7 @@ private struct ProgrammeRecordingControls: View {
     }
 }
 
-private struct RecordingButtonStyle: ButtonStyle {
+struct RecordingButtonStyle: ButtonStyle {
     let color: Color
     var compact = false
     @Environment(\.isEnabled) private var enabled

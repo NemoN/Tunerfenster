@@ -56,7 +56,135 @@ private actor LibraryStub: RecordingLibraryAPI {
 }
 
 final class RecordingLibraryTests: XCTestCase {
+    @MainActor func testFailedStreamRequestsFreshTicketAndKeepsPosition() async throws {
+        let suite = "Tunerfenster.Recovery.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var recording = item(id); recording.playcount = 0; recording.playposition = 2000
+        let stub = LibraryStub([recording]), library = RecordingLibrary(preferences: defaults)
+        library.configure(stub, scope: "recovery-test"); library.setActive(true); await library.refresh()
+        await library.play(recording)
+        let now = Date(timeIntervalSince1970: 1000)
+        let playing = RecordingPlaybackSample(position: 2461, duration: 5519, playing: true)
+        let interrupted = RecordingPlaybackSample(position: 0, duration: 5519, failed: true)
+        let before = await library.recoverPlaybackIfNeeded(playing, now: now)
+        XCTAssertFalse(before)
+        let restarted = await library.recoverPlaybackIfNeeded(interrupted, now: now)
+        XCTAssertTrue(restarted)
+        let tickets = await stub.tickets
+        let progress = try await stub.recordingProgress(uuid: id)
+        XCTAssertEqual(tickets, 2)
+        XCTAssertEqual(progress.position, 2461)
+        XCTAssertFalse(progress.seen)
+        library.configure(nil)
+    }
+    @MainActor func testLocalPlaybackUsesNoServerTicketAndCanSwitchBackToServer() async throws {
+        let recording = item("1234567890abcdef1234567890abcdef")
+        let stub = LibraryStub([recording])
+        let library = RecordingLibrary()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data([1]).write(to: file)
+        library.configure(stub, scope: "server")
+        library.setActive(true)
+        await library.refresh()
+        library.setLocalRecordings([(recording, file)], scope: "server")
+        XCTAssertEqual(library.displayItems.count, 1)
+        await library.play(recording, local: true)
+        XCTAssertTrue(library.isPlayingLocal(recording))
+        let localTickets = await stub.tickets
+        XCTAssertEqual(localTickets, 0)
+        await library.play(recording)
+        XCTAssertFalse(library.isPlayingLocal(recording))
+        let serverTickets = await stub.tickets
+        XCTAssertEqual(serverTickets, 1)
+        library.setActive(false)
+    }
     let id = String(repeating: "a", count: 32)
+
+    @MainActor func testRestoresLastPartialSelectionWithoutStartingPlaybackPerServer() async throws {
+        let suite = "Tunerfenster.RecordingSelection.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var partial = item(id); partial.playposition = 123; partial.playcount = 0
+        let other = item(String(repeating: "b", count: 32))
+        let stub = LibraryStub([partial, other])
+        let first = RecordingLibrary(preferences: defaults)
+        first.configure(stub, scope: "server-a"); first.setActive(true); await first.refresh()
+        first.select(partial)
+        first.setActive(false)
+        first.configure(stub, scope: "server-b"); first.setActive(true); await first.refresh()
+        XCTAssertNil(first.selected)
+        first.select(other)
+        first.configure(nil)
+
+        let restored = RecordingLibrary(preferences: defaults)
+        restored.configure(stub, scope: "server-a"); restored.setActive(true); await restored.refresh()
+        XCTAssertEqual(restored.selected?.id, partial.id)
+        XCTAssertFalse(restored.playbackRequested)
+        XCTAssertEqual(restored.progress(for: partial).position, 123)
+        let tickets = await stub.tickets
+        XCTAssertEqual(tickets, 0)
+        restored.configure(nil)
+        restored.configure(stub, scope: "server-b"); restored.setActive(true); await restored.refresh()
+        XCTAssertEqual(restored.selected?.id, other.id)
+        restored.configure(nil)
+    }
+
+    @MainActor func testFinishedSelectionIsNotRestoredButPartialReplayIs() async throws {
+        let suite = "Tunerfenster.RecordingSelection.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var watched = item(id); watched.playcount = 1; watched.playposition = 0
+        let stub = LibraryStub([watched])
+        let preferences = RecordingSelectionPreferences(defaults: defaults)
+        preferences.save(id, scope: "server-a")
+        let library = RecordingLibrary(preferences: defaults)
+        library.configure(stub, scope: "server-a"); library.setActive(true); await library.refresh()
+        XCTAssertNil(library.selected)
+        XCTAssertNil(preferences.load(scope: "server-a"))
+        library.configure(nil)
+
+        watched.playposition = 42
+        await stub.setValues([watched])
+        preferences.save(id, scope: "server-a")
+        library.configure(stub, scope: "server-a"); library.setActive(true); await library.refresh()
+        XCTAssertEqual(library.selected?.id, id)
+        XCTAssertFalse(library.playbackRequested)
+        library.configure(nil)
+    }
+
+    @MainActor func testMissingSavedSelectionDoesNotOverrideLaterManualChoice() async throws {
+        let suite = "Tunerfenster.RecordingSelection.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let missing = item(id), other = item(String(repeating: "b", count: 32))
+        RecordingSelectionPreferences(defaults: defaults).save(missing.id, scope: "server-a")
+        let stub = LibraryStub([other]), library = RecordingLibrary(preferences: defaults)
+        library.configure(stub, scope: "server-a"); library.setActive(true); await library.refresh()
+        XCTAssertNil(library.selected)
+        library.select(other)
+        await stub.setValues([missing, other])
+        await library.refresh(background: true)
+        XCTAssertEqual(library.selected?.id, other.id)
+        library.configure(nil)
+    }
+
+    @MainActor func testPendingCompletionPreventsRestoringStaleServerProgress() async throws {
+        let suite = "Tunerfenster.RecordingSelection.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var recording = item(id); recording.playcount = 0; recording.playposition = 120
+        let stub = LibraryStub([recording])
+        await stub.setRefuseProgress(true)
+        RecordingSelectionPreferences(defaults: defaults).save(id, scope: "server-a")
+        RecordingProgressOutbox(defaults: defaults).save([id: .init(position: 0, seen: true)], scope: "server-a")
+        let library = RecordingLibrary(preferences: defaults)
+        library.configure(stub, scope: "server-a"); library.setActive(true); await library.refresh()
+        XCTAssertNil(library.selected)
+        XCTAssertNil(RecordingSelectionPreferences(defaults: defaults).load(scope: "server-a"))
+        library.configure(nil)
+    }
 
     @MainActor func testSelectingRecordingsOnlyShowsMetadataWithoutTicketsOrProgressWrites() async throws {
         var first = item(id)

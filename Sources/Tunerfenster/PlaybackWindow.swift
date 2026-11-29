@@ -4,8 +4,21 @@ import AppKit
 /// Observes the SwiftUI-owned window without replacing its delegate.
 @MainActor
 final class PlaybackWindow: ObservableObject {
+    struct ChannelDrawerContext: Equatable {
+        let monitor: Monitor
+        let serverID: String
+        let logosOnly: Bool
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.monitor === rhs.monitor && lhs.serverID == rhs.serverID && lhs.logosOnly == rhs.logosOnly
+        }
+    }
+
     @Published private(set) var fullScreen = false
     let controls = PlaybackControlsVisibility()
+    let channelDrawer: TVChannelDrawer
+    private var channelDrawerContext: ChannelDrawerContext?
+    private var waitingForVisibleWindow = false
     private weak var window: NSWindow?
     private var notifications = [NSObjectProtocol]()
     private var keyMonitor: Any?
@@ -15,13 +28,16 @@ final class PlaybackWindow: ObservableObject {
     private var openPanels = 0
     private var trackingMenus = 0
     private var windowAppearance: (color: NSColor, opaque: Bool, transparentTitle: Bool, title: NSWindow.TitleVisibility)?
-    private var videoFullScreen: (frame: NSRect, style: NSWindow.StyleMask, shadow: Bool, presentation: NSApplication.PresentationOptions)?
+    private var videoFullScreen: (frame: NSRect, style: NSWindow.StyleMask, shadow: Bool,
+                                  presentation: NSApplication.PresentationOptions, toolbar: NSToolbar?)?
     var focused = false
     var videoAvailable = false
     var blocked = false
     var leaveZoom: () -> Void = {}
     var switchChannel: (Int) -> Void = { _ in }
     var toggleMute: () -> Void = {}
+
+    init(defaults: UserDefaults = .standard) { channelDrawer = TVChannelDrawer(defaults: defaults) }
 
     func panelOpened() { openPanels += 1 }
     func panelClosed() { openPanels = max(0, openPanels - 1) }
@@ -36,11 +52,21 @@ final class PlaybackWindow: ObservableObject {
         fullScreen = window.styleMask.contains(.fullScreen)
         controls.setActive(fullScreen)
         let center = NotificationCenter.default
-        notifications.append(center.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.restoreVideoFullScreen() }
+        for name in [NSApplication.willTerminateNotification, NSWindow.willCloseNotification] {
+            notifications.append(center.addObserver(forName: name, object: name == NSWindow.willCloseNotification ? window : nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.channelDrawer.close(restoreFocus: false)
+                    self?.restoreVideoFullScreen()
+                }
+            })
+        }
+        notifications.append(center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                if self?.waitingForVisibleWindow == true { self?.restoreChannelDrawer() }
+            }
         })
-        notifications.append(center.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.restoreVideoFullScreen() }
+        notifications.append(center.addObserver(forName: NSWindow.didDeminiaturizeNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.restoreChannelDrawer() }
         })
         notifications.append(center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.trackingMenus += 1 }
@@ -53,7 +79,10 @@ final class PlaybackWindow: ObservableObject {
                 MainActor.assumeIsolated {
                     self?.transitioning = true
                     let entering = notification.name == NSWindow.willEnterFullScreenNotification
-                    if entering { self?.prepareFullScreenAppearance() }
+                    if entering {
+                        self?.channelDrawer.close()
+                        self?.prepareFullScreenAppearance()
+                    }
                     // Settle the toolbar and video hierarchy before AppKit animates
                     // the window, avoiding a second replacement after the transition.
                     self?.fullScreen = entering
@@ -67,7 +96,10 @@ final class PlaybackWindow: ObservableObject {
                     self?.transitioning = false
                     self?.fullScreen = window?.styleMask.contains(.fullScreen) == true
                     self?.controls.setActive(self?.fullScreen == true)
-                    if self?.fullScreen == false { self?.restoreWindowAppearance() }
+                    if self?.fullScreen == false {
+                        self?.restoreWindowAppearance()
+                        self?.restoreChannelDrawer()
+                    }
                 }
             })
         }
@@ -84,9 +116,12 @@ final class PlaybackWindow: ObservableObject {
                 return self.handlePointer(event)
             }
         }
+        restoreChannelDrawer()
     }
 
     func detach() {
+        waitingForVisibleWindow = false
+        channelDrawer.close(restoreFocus: false)
         restoreVideoFullScreen()
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
@@ -124,12 +159,14 @@ final class PlaybackWindow: ObservableObject {
               !blocked, openPanels == 0, trackingMenus == 0 else { return }
         if videoFullScreen != nil {
             restoreVideoFullScreen()
+            restoreChannelDrawer()
             return
         }
+        channelDrawer.close()
         // Keep the video in the same window during channel changes. Moving the
         // embedded drawable into a native fullscreen Space can leave a stale edge.
         if videoAvailable, !window.styleMask.contains(.fullScreen), let screen = window.screen {
-            videoFullScreen = (window.frame, window.styleMask, window.hasShadow, NSApp.presentationOptions)
+            videoFullScreen = (window.frame, window.styleMask, window.hasShadow, NSApp.presentationOptions, window.toolbar)
             prepareFullScreenAppearance()
             fullScreen = true
             controls.setActive(true)
@@ -143,6 +180,30 @@ final class PlaybackWindow: ObservableObject {
         window.toggleFullScreen(nil)
     }
 
+    func setChannelDrawerContext(_ context: ChannelDrawerContext?) {
+        guard channelDrawerContext != context else { return }
+        channelDrawerContext = context
+        channelDrawer.close(restoreFocus: context != nil)
+        restoreChannelDrawer()
+    }
+
+    func openChannelDrawer(on side: TVChannelDrawerPlacement.Side, takeFocus: Bool = true) -> Bool {
+        guard let window, let context = channelDrawerContext, !fullScreen, !transitioning else { return false }
+        return channelDrawer.open(attachedTo: window, on: side, monitor: context.monitor, serverID: context.serverID,
+                                  logosOnly: context.logosOnly, takeFocus: takeFocus)
+    }
+
+    private func restoreChannelDrawer() {
+        waitingForVisibleWindow = false
+        guard let window, channelDrawerContext != nil, let side = channelDrawer.savedSide,
+              !channelDrawer.isOpen, !fullScreen, !transitioning, !window.isMiniaturized else { return }
+        guard window.isVisible else {
+            waitingForVisibleWindow = true
+            return
+        }
+        _ = openChannelDrawer(on: side, takeFocus: false)
+    }
+
     private func restoreVideoFullScreen() {
         guard let window, let previous = videoFullScreen else { return }
         videoFullScreen = nil
@@ -150,9 +211,11 @@ final class PlaybackWindow: ObservableObject {
         controls.setActive(false)
         NSApp.presentationOptions = previous.presentation
         window.styleMask = previous.style
+        if window.toolbar == nil { window.toolbar = previous.toolbar }
         window.hasShadow = previous.shadow
         window.setFrame(previous.frame, display: true)
         restoreWindowAppearance()
+        window.toolbar?.isVisible = true
     }
 
     private func handlePointer(_ event: NSEvent) -> NSEvent? {
@@ -164,6 +227,12 @@ final class PlaybackWindow: ObservableObject {
     }
 
     private func handle(_ event: NSEvent) -> NSEvent? {
+        if channelDrawer.isOpen, event.keyCode == 53,
+           event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+           !blocked, trackingMenus == 0, event.window === window || channelDrawer.owns(event.window) {
+            channelDrawer.dismiss()
+            return nil
+        }
         guard let window, event.window === window, NSApp.keyWindow === window,
               window.attachedSheet == nil, !blocked, openPanels == 0, trackingMenus == 0 else { return event }
         if fullScreen {
@@ -222,7 +291,10 @@ struct PlaybackWindowBridge: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             // Window notifications can publish SwiftUI state, so attach after this update.
-            DispatchQueue.main.async { [weak self] in self?.controller?.attach(self?.window) }
+            DispatchQueue.main.async { [weak self] in
+                self?.window?.titleVisibility = .hidden
+                self?.controller?.attach(self?.window)
+            }
         }
     }
 

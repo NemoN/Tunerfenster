@@ -82,6 +82,7 @@ final class RecordingListCache {
         let sort: RecordingSort
         let term: String
         let language: AppLanguage
+        let clockFormat: ClockFormat
         let timeZone: String
     }
     private var cached: (key: Key, value: RecordingListSnapshot)?
@@ -90,7 +91,7 @@ final class RecordingListCache {
 
     func snapshot(items: [SavedRecording], storageRoots: [RecordingStorage], sort: RecordingSort, search: String) -> RecordingListSnapshot {
         let key = Key(sort: sort, term: search.trimmingCharacters(in: .whitespacesAndNewlines),
-                      language: L10n.language, timeZone: TimeZone.current.identifier)
+                      language: L10n.language, clockFormat: .current, timeZone: TimeZone.current.identifier)
         if let cached, cached.key == key { return cached.value }
         let result = RecordingListSnapshot(items: items, storageRoots: storageRoots, sort: sort, term: key.term)
         cached = (key, result)

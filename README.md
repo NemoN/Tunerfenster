@@ -86,6 +86,17 @@ The guide also shows existing recordings. The red button pulses while
 recording; **Stop recording** ends it and keeps the file recorded so far.
 The elapsed recording time appears next to the stop button as hours:minutes:seconds.
 
+### Programme guide and recording schedule
+
+The calendar button opens the programme guide. Choose a day, channel or channel
+group, search programme titles, or select **On now**. Select a programme to see
+its details and schedule a recording. The schedule button lists planned and
+failed recordings and automatic recording rules. You can edit or cancel future
+recordings and create or edit rules for a title and channel.
+
+In TV and recording playback, use the captions button to choose an audio or
+subtitle track. The selection is remembered for that channel or recording.
+
 ### Recordings
 
 The list shows completed and ongoing recordings from TVHeadend. Search by
@@ -100,6 +111,12 @@ Comskip commercial markers appear as orange sections on the timeline, in the
 window and in full screen. You can turn on automatic skipping in Settings.
 Each break is skipped once per playback; seeking back lets you watch it.
 The recording file is unchanged.
+
+To download a completed recording, use **Download recording** in its context
+menu. Local copies appear in the recording list, including when the server is
+offline. Use the context menu to play or delete a local copy. Files are stored
+in `Movies/Tunerfenster`; deleting a local copy moves it to the Trash.
+
 
 TVHeadend reads Comskip `.txt` and EDL `.edl` files beside the recording. Tunerfenster
 fetches these markers through HTSP using your existing credentials. HTSP normally

@@ -17,8 +17,11 @@ enum PlaybackCheck {
         guard api.play(player) == 0 else { throw AppError.message("vlcStartFailed") }
         let deadline = Date().addingTimeInterval(15)
         repeat {
-            if let stats = api.statistics(for: player) {
+            if let stats = api.statistics(for: player, media: media) {
                 if stats.decodedVideo > 0, stats.decodedAudio > 0, stats.readBytes > 0, stats.demuxBytes > 0 {
+                    let audioTracks = api.tracks(for: player, subtitles: false)
+                    _ = api.tracks(for: player, subtitles: true)
+                    guard audioTracks.contains(where: { $0.id >= 0 }) else { throw AppError.message("playbackFailed") }
                     print("Playback passed: \(stats.decodedVideo) video frames, \(stats.decodedAudio) audio frames, \(stats.width)×\(stats.height), \(stats.readBytes) input bytes.")
                     return
                 }

@@ -92,6 +92,7 @@ private struct FleetTunerUsageView: View {
 }
 
 struct TunerUsageView: View {
+    @AppStorage(ClockFormat.preferenceKey) private var clockFormat = ClockFormat.twentyFourHour
     @ObservedObject private var language = LanguageStore.shared
     @ObservedObject var monitor: Monitor
     let close: () -> Void
@@ -148,7 +149,7 @@ struct TunerUsageView: View {
                 }.frame(height: 360)
             }
             if let update = monitor.lastUpdate {
-                Text(L10n.text("usageUpdated", L10n.time(update))).font(.caption).foregroundStyle(.secondary)
+                Text(L10n.text("usageUpdated", L10n.time(update, format: clockFormat))).font(.caption).foregroundStyle(.secondary)
             }
         }.padding(18).frame(width: 500).playbackPanel()
     }
