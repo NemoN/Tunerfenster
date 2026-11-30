@@ -25,6 +25,11 @@ struct SavedRecording: Decodable, Equatable, Identifiable, Sendable {
     var description: RecordingText? = nil
     var disp_summary: String? = nil
     var summary: RecordingText? = nil
+    var image: String? = nil
+    var image_still: String? = nil
+    var image_backdrop: String? = nil
+    var image_poster: String? = nil
+    var imageReferences: [String] { ProgrammeImages.references(image_still, image, image_backdrop, image_poster) }
     var channelname: String? = nil
     var channel: String? = nil
     var start: Double? = nil
@@ -32,6 +37,8 @@ struct SavedRecording: Decodable, Equatable, Identifiable, Sendable {
     var duration: Double? = nil
     var fileDuration: Double? = nil
     var filesize: Int64? = nil
+    var autorec: String?
+    var autorec_caption: String?
     var sched_status: String? = nil
     var status: String? = nil
     var url: String? = nil
@@ -52,6 +59,10 @@ struct SavedRecording: Decodable, Equatable, Identifiable, Sendable {
     }
     var detail: String? { text(disp_description) ?? description?.localized ?? text(disp_summary) ?? summary?.localized }
     var subtitleText: String? { text(disp_subtitle) ?? subtitle?.localized }
+    func autoTimerID(on serverID: String) -> RecordingServerItemID? {
+        guard let autorec, RecordingProgressOutbox.validUUID(autorec) else { return nil }
+        return RecordingServerItemID(serverID: serverID, itemID: autorec)
+    }
     var isRunning: Bool { ["recording", "recordingError"].contains(sched_status ?? "") }
     var canDelete: Bool {
         uuid.count == 32 && uuid.allSatisfy(\.isHexDigit) && (sched_status ?? "").hasPrefix("completed")
@@ -195,6 +206,25 @@ extension API: RecordingLibraryAPI {
         let result = try await ticketURL(for: preview)
         guard result.path == (try streamURL(for: preview)).path, result.fragment == nil else { throw AppError.message("invalidTicket") }
         return result
+    }
+}
+
+@MainActor
+enum RecordingPolling {
+    static func run(playbackInterval: Duration = .seconds(1), catalogueInterval: Duration = .seconds(30),
+                    updatePlayback: () async -> Void, refreshCatalogue: () async -> Void) async {
+        async let playback: Void = poll(every: playbackInterval, update: updatePlayback)
+        // Activating the library already starts its first catalogue request.
+        do { try await Task.sleep(for: catalogueInterval) } catch { return }
+        await poll(every: catalogueInterval, update: refreshCatalogue)
+        await playback
+    }
+
+    private static func poll(every interval: Duration, update: () async -> Void) async {
+        while !Task.isCancelled {
+            await update()
+            do { try await Task.sleep(for: interval) } catch { return }
+        }
     }
 }
 

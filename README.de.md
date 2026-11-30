@@ -90,8 +90,9 @@ Die bisherige Aufnahmedauer steht neben dem Stoppbutton als Stunden:Minuten:Seku
 
 **EPG** öffnet den Programmführer. Filtere nach Sender, Gruppe, Favoriten
 oder Sendungstitel. **Jetzt** springt zur laufenden Sendung, **20:15** zum
-Abendprogramm des gewählten Tages. Wähle eine
-Sendung, um ihre Informationen zu sehen und eine Aufnahme zu planen. Die
+Abendprogramm des gewählten Tages. Wähle eine Sendung, um ihre Informationen
+zu sehen und eine Aufnahme zu planen. Wenn TVHeadend ein Sendungsbild mitliefert,
+siehst du es im EPG, beim Fernsehen und in den Aufnahmeinfos. Die
 Aufnahmeplanung zeigt geplante und fehlgeschlagene Aufnahmen sowie automatische
 Aufnahmeregeln. Du kannst zukünftige Aufnahmen bearbeiten oder absagen und
 Regeln für Titel und Sender erstellen oder ändern.

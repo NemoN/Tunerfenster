@@ -37,6 +37,28 @@ extension Subscription {
         return .other
     }
 
+    func usageChannel(on input: Input, services: [Service], channels: [Channel]) -> Channel? {
+        guard usageKind != .epg, service?.hasSuffix("/Raw PID Subscription") != true else { return nil }
+        let name = channel?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let available = channels.filter { $0.enabled != false }
+        let prefix = input.input + "/"
+        if let service, service.hasPrefix(prefix) {
+            let path = service.dropFirst(prefix.count)
+            let serviceIDs = Set(services.filter { $0.path == path }.map(\.uuid))
+            if !serviceIDs.isEmpty {
+                let mapped = available.filter { !serviceIDs.isDisjoint(with: $0.services ?? []) }
+                if let name, !name.isEmpty {
+                    let matches = mapped.filter { $0.name == name }
+                    return matches.count == 1 ? matches[0] : nil
+                }
+                return mapped.count == 1 ? mapped[0] : nil
+            }
+        }
+        guard let name, !name.isEmpty else { return nil }
+        let matches = available.filter { $0.name == name }
+        return matches.count == 1 ? matches[0] : nil
+    }
+
     func usageName(for input: Input) -> String {
         if let channel, !channel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return channel }
         if usageKind == .epg, let stream = input.stream, !stream.isEmpty { return stream }
@@ -64,6 +86,16 @@ struct TunerUsage: Identifiable {
     var unassignedCount: Int { max(0, (tuner.input.subs ?? 0) - subscriptions.count) }
     var isRecording: Bool { subscriptions.contains { $0.usageKind == .recording } }
 
+    var bitrate: Double? {
+        guard let value = tuner.input.bps, value.isFinite, value >= 0 else { return nil }
+        return value
+    }
+
+    var continuityErrors: Int? {
+        guard let value = tuner.input.cc, value >= 0 else { return nil }
+        return value
+    }
+
     static func recordingInputIDs(tuners: [Tuner], subscriptions: [Subscription]) -> Set<String> {
         Set(overview(tuners: tuners, subscriptions: subscriptions).filter(\.isRecording).map(\.id))
     }
@@ -80,5 +112,22 @@ struct TunerUsage: Identifiable {
         return tuners.filter { ($0.input.subs ?? 0) > 0 }.map { tuner in
             TunerUsage(tuner: tuner, subscriptions: (grouped[tuner.id] ?? []).sorted { $0.id < $1.id })
         }
+    }
+}
+
+struct TunerUsageTotals {
+    let bitsPerSecond: Double?
+    let continuityErrors: Decimal?
+    let partialRate: Bool
+    let partialErrors: Bool
+
+    init(rows: [TunerUsage]) {
+        let rates = rows.compactMap(\.bitrate)
+        let errors = rows.compactMap(\.continuityErrors)
+        let rate = rates.reduce(0, +)
+        bitsPerSecond = rate.isFinite && (rows.isEmpty || !rates.isEmpty) ? rate : nil
+        continuityErrors = rows.isEmpty || !errors.isEmpty ? errors.reduce(.zero) { $0 + Decimal($1) } : nil
+        partialRate = !rates.isEmpty && rates.count < rows.count
+        partialErrors = !errors.isEmpty && errors.count < rows.count
     }
 }

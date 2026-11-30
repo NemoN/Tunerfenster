@@ -36,7 +36,8 @@ struct RecordingsView: View {
     private var sources: [RecordingServerSource] {
         fleet.nodes.filter { !fleet.hasMultipleServers || serverFilter.includes($0.id) }.map { node in
             RecordingServerSource(id: node.id, name: node.profile.label, api: node.monitor.connected ? node.monitor.programmeAPI : nil,
-                                  localScope: SelectionStore.scope(for: Connection(address: node.profile.address, username: node.profile.username, password: "")))
+                                  localScope: SelectionStore.scope(for: Connection(address: node.profile.address, username: node.profile.username, password: "")),
+                                  timeZone: node.profile.timerTimeZone)
         }
     }
 
@@ -66,8 +67,7 @@ struct RecordingsView: View {
             if let management = section.managementSection {
                 RecordingManagementView(sources: sources, preferredServerID: fleet.activeID,
                                         showServerNames: fleet.hasMultipleServers,
-                                        section: management, refreshID: managementRefreshID)
-                    .padding(.horizontal, 16)
+                                        section: management, refreshID: managementRefreshID, openSection: { section = $0 })
             } else if fleet.hasMultipleServers && serverFilter == .all {
                 FleetRecordingsView(fleet: fleet, library: library, sources: sources, refreshID: managementRefreshID, totalCount: $totalCount)
             } else {
@@ -474,7 +474,7 @@ struct RecordingPlayerView: View {
             if let item = library.selected {
                 GeometryReader { geometry in
                     let expansion = layoutProgress(geometry.size.width, from: 410, to: 540)
-                    if item.subtitleText != nil || item.detail != nil {
+                    if item.subtitleText != nil || item.detail != nil || (monitor.connected && !item.imageReferences.isEmpty) {
                         // Keep room for two rows of controls and the scrollable programme details.
                         let minimumPlayer = max(165, min(250 - 85 * expansion, geometry.size.height - 71))
                         RecordingSplitView(name: "TunerfensterRecordingPlayerWorkspace", isVertical: false,
@@ -574,10 +574,8 @@ struct RecordingPlayerView: View {
                 if let subtitle = item.subtitleText {
                     Text(subtitle).font(.system(size: 15, weight: .bold)).textSelection(.enabled)
                 }
-                if let detail = item.detail {
-                    Text(detail).font(.system(size: 14)).lineSpacing(2).textSelection(.enabled)
-                        .frame(maxWidth: 760, alignment: .leading)
-                }
+                ProgrammeArtwork(api: monitor.connected ? monitor.programmeAPI : nil,
+                                 references: item.imageReferences, detail: item.detail)
             }.frame(maxWidth: .infinity, alignment: .leading).padding(18)
                 .background(AutomaticScrollIndicators())
         }

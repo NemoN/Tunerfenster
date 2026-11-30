@@ -12,6 +12,8 @@ struct TVWorkspace: View {
     @AppStorage("tvInlineChannelsVisible") private var listVisible = true
     @AppStorage("focusedDetailsVisible") private var detailsVisible = true
     @AppStorage(ChannelDisplayPreferences.tvDrawerLogosOnly) private var logosOnly = false
+    @AppStorage(TVChannelDrawer.preferredSideKey) private var listSide = TVChannelDrawerPlacement.Side.left
+    @State private var fallbackSide: TVChannelDrawerPlacement.Side?
     @State private var search = ""
     @State private var group = ""
     @State private var tags = [GuideTag]()
@@ -51,16 +53,30 @@ struct TVWorkspace: View {
                         .disabled(!monitor.canSwitchFocusedChannel).accessibilityLabel(L10n.text("previousChannel"))
                     Button { monitor.switchFocusedChannel(direction: 1) } label: { Image(systemName: "chevron.down") }
                         .disabled(!monitor.canSwitchFocusedChannel).accessibilityLabel(L10n.text("nextChannel"))
-                    Button {
-                        if externalChannels {
-                            if window.channelDrawer.isOpen { window.channelDrawer.dismiss() }
-                            else if !window.openChannelDrawer(on: window.channelDrawer.savedSide ?? .left) { choosingChannel = true }
-                        } else { listVisible.toggle() }
-                    } label: {
-                        if compactControls { Image(systemName: "list.bullet") }
-                        else { Label(L10n.text("channelList"), systemImage: "list.bullet") }
-                    }
-                    .accessibilityLabel(L10n.text("channelList")).help(L10n.text("channelList"))
+                    HStack(spacing: 0) {
+                        Button { toggleList() } label: {
+                            if compactControls { Image(systemName: "list.bullet") }
+                            else { Label(L10n.text("channelList"), systemImage: "list.bullet") }
+                        }
+                        .buttonStyle(.plain).padding(.leading, 10).padding(.trailing, 7)
+                        .accessibilityLabel(L10n.text("channelList")).help(L10n.text("channelList"))
+                        Divider().frame(height: 17)
+                        Menu {
+                            ForEach([TVChannelDrawerPlacement.Side.left, .right], id: \.self) { side in
+                                Button { showList(on: side) } label: {
+                                    let title = L10n.text(side == .left ? "tvChannelGroupLeft" : "tvChannelGroupRight")
+                                    if side == listSide { Label(title, systemImage: "checkmark") }
+                                    else { Text(title) }
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "chevron.down").font(.caption)
+                                .frame(width: 27, height: 31).contentShape(Rectangle())
+                        }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain)
+                            .accessibilityLabel(L10n.text("channelListSide")).help(L10n.text("channelListSide"))
+                    }.font(.system(size: 14, weight: .medium)).frame(height: 33)
+                        .background(Color(nsColor: WorkspacePalette.control), in: RoundedRectangle(cornerRadius: 7))
+                        .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Color(nsColor: WorkspacePalette.controlBorder)).allowsHitTesting(false) }
                     .popover(isPresented: $choosingChannel) {
                         ChannelSelectionView(monitor: monitor, tuner: tuner) { choosingChannel = false }
                     }
@@ -72,10 +88,7 @@ struct TVWorkspace: View {
                 }.controlSize(.large).buttonStyle(WorkspaceButtonStyle())
                 Divider()
                 HStack(spacing: gap) {
-                    if !externalChannels && listVisible {
-                        channelList(width: listWidth).frame(width: listWidth)
-                            .recordingPanel()
-                    }
+                    listPane(on: .left, width: listWidth)
                     VStack(spacing: 0) {
                         TVPlayer(monitor: monitor, tuner: tuner, playback: monitor.player(for: tuner.id),
                                  chooseChannel: { choosingChannel = true }, togglePause: togglePause)
@@ -86,23 +99,24 @@ struct TVWorkspace: View {
                             }.lineLimit(1).padding(.horizontal, 16).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }.recordingPanel()
-                        .overlay(alignment: .leading) {
+                        .overlay(alignment: listSide == .left ? .leading : .trailing) {
                             if !externalChannels && listVisible {
                                 Button { listVisible = false } label: {
-                                    Image(systemName: "chevron.left").font(.system(size: 9, weight: .semibold))
+                                    Image(systemName: listSide == .left ? "chevron.left" : "chevron.right").font(.system(size: 9, weight: .semibold))
                                         .frame(width: 14, height: 27)
                                         .background(Color(nsColor: .controlBackgroundColor), in: Capsule())
                                         .overlay { Capsule().strokeBorder(.primary.opacity(0.16)) }
-                                }.buttonStyle(.plain).offset(x: -12).accessibilityLabel(L10n.text("hideChannelList"))
+                                }.buttonStyle(.plain).offset(x: listSide == .left ? -12 : 12).accessibilityLabel(L10n.text("hideChannelList"))
                             }
                         }
                         .anchorPreference(key: FocusedVideoBounds.self, value: .bounds) { $0 }
+                    listPane(on: .right, width: listWidth)
                     if inlineDetails {
                         inspector.frame(width: min(330, width * 0.245)).transition(.opacity)
                     }
                 }
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: inlineDetails)
-                .padding(.bottom, 18 * layoutProgress(geometry.size.height, from: 525, to: 585))
+
             }
             .onChange(of: width, initial: true) { oldWidth, newWidth in
                 if oldWidth == newWidth || newWidth < 918 || newWidth > 942 {
@@ -120,6 +134,10 @@ struct TVWorkspace: View {
                 groupError = false
             } catch { if !Task.isCancelled { groupError = true } }
         }
+        .onChange(of: externalChannels) { _, _ in fallbackSide = nil }
+        .onReceive(window.channelDrawer.$side) { side in
+            if side != nil { fallbackSide = nil }
+        }
         .onChange(of: monitor.channelIconRevision) { _, _ in failedLogos.removeAll() }
         .task(id: "\(group)|\(monitor.channelIconRevision)|\(monitor.tuners.map(\.id))|\(externalChannels)") {
             guard !externalChannels else { return }
@@ -136,6 +154,31 @@ struct TVWorkspace: View {
                 }
                 do { try await Task.sleep(for: .seconds(60)) } catch { return }
             }
+        }
+    }
+
+    private func toggleList() {
+        if !externalChannels { listVisible.toggle() }
+        else if window.channelDrawer.isOpen { window.channelDrawer.dismiss() }
+        else if fallbackSide != nil { fallbackSide = nil }
+        else { showList(on: listSide) }
+    }
+
+    private func showList(on side: TVChannelDrawerPlacement.Side) {
+        listSide = side
+        if externalChannels {
+            if window.channelDrawer.side == side { return }
+            window.channelDrawer.dismiss()
+            fallbackSide = window.openChannelDrawer(on: side) ? nil : side
+        } else { listVisible = true }
+    }
+
+    @ViewBuilder private func listPane(on side: TVChannelDrawerPlacement.Side, width: CGFloat) -> some View {
+        if !externalChannels && listVisible && listSide == side {
+            channelList(width: width).frame(width: width).recordingPanel()
+        } else if externalChannels && fallbackSide == side {
+            TVChannelGroupView(monitor: monitor, serverID: serverID, logosOnly: logosOnly) { fallbackSide = nil }
+                .frame(width: width).recordingPanel()
         }
     }
 
@@ -229,6 +272,7 @@ struct WorkspaceChannelLogo: View {
     @ObservedObject var monitor: Monitor
     let channel: Channel
     var nameFallback = false
+    var fallbackSymbol: String?
     var unavailable: () -> Void = {}
     @State private var logo: (key: String, image: NSImage)?
     private var key: String {
@@ -239,6 +283,7 @@ struct WorkspaceChannelLogo: View {
         ZStack {
             if let logo, logo.key == key { ChannelLogoArtwork(image: logo.image) }
             else if nameFallback { Text(channel.name).font(.headline).lineLimit(2) }
+            else if let fallbackSymbol { Image(systemName: fallbackSymbol).foregroundStyle(.secondary) }
         }
         .accessibilityLabel(L10n.text("channelLogo", channel.name))
         .task(id: key) {

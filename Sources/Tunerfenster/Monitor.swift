@@ -339,6 +339,10 @@ final class Monitor: ObservableObject {
         preview(for: tuner).flatMap { ProgrammeSchedule.channel(for: $0, channels: channels) }
     }
 
+    func channel(for subscription: Subscription, on input: Input) -> Channel? {
+        subscription.usageChannel(on: input, services: services, channels: channels)
+    }
+
     func tvChannelRows(group: String) -> [TVChannelRow] {
         TVChannelRow.rows(channels: channels, choices: choices, group: group, tuners: tuners)
     }

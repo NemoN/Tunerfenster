@@ -116,6 +116,52 @@ final class GuideLiveLayoutTests: XCTestCase {
 }
 
 final class ProgrammeGuideTests: XCTestCase {
+    func testProgrammeAndRecordingImageFieldsDecodeInDisplayOrder() throws {
+        let decoder = JSONDecoder()
+        let event = try decoder.decode(Programme.self, from: Data(#"{"eventId":1,"channelUuid":"a","start":1,"stop":2,"image":" cover ","imagePoster":"cover","imageStill":"still","imageBackdrop":" "}"#.utf8))
+        let recording = try decoder.decode(SavedRecording.self, from: Data(#"{"uuid":"a","image":"cover","image_poster":"cover","image_still":"still"}"#.utf8))
+        XCTAssertEqual(event.imageReferences, ["still", "cover"])
+        XCTAssertEqual(recording.imageReferences, event.imageReferences)
+        XCTAssertTrue(Programme(eventId: 2, channelUuid: "a", start: 2, stop: 3).imageReferences.isEmpty)
+        XCTAssertTrue(SavedRecording(uuid: "a").imageReferences.isEmpty)
+    }
+
+    func testExternalProgrammeImagesUsePublicWebAddresses() {
+        let api = API(connection: Connection(address: "http://tvh.invalid/tvh", username: "", password: ""))
+        defer { api.close() }
+        let provider = "https://provider.invalid/episode.jpg?size=640"
+        XCTAssertNil(api.serverImageURL(for: provider))
+        XCTAssertEqual(ProgrammeImages.providerURL(for: provider)?.absoluteString, provider)
+        for invalid in ["file:///tmp/image", "picon://icon.png", "https://user:pass@provider.invalid/image", "imagecache/2"] {
+            XCTAssertNil(ProgrammeImages.providerURL(for: invalid))
+        }
+    }
+
+    func testImageCacheFallsBackAfterInvalidImageAndReusesThumbnail() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ManagementURLProtocol.self]
+        let api = API(connection: Connection(address: "http://tvh.invalid/tvh", username: "", password: ""), configuration: config)
+        defer { api.close(); ManagementURLProtocol.response = nil }
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1600, pixelsHigh: 900,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        ManagementURLProtocol.response = { request in
+            switch request.url?.path {
+            case "/tvh/imagecache/1": return Data("unavailable".utf8)
+            case "/tvh/imagecache/2": return png
+            default: XCTFail("Unexpected image request"); return Data()
+            }
+        }
+        let loaded = await api.programmeImage(for: ["imagecache/1", "imagecache/2"])
+        let image = try XCTUnwrap(loaded)
+        XCTAssertEqual(image.width, 960)
+        XCTAssertEqual(image.height, 540)
+        ManagementURLProtocol.response = { _ in XCTFail("Image was already cached"); return Data() }
+        let cached = await api.programmeImage(for: ["imagecache/2"])
+        XCTAssertTrue(cached === image)
+    }
+
     @MainActor func testNativeTimelineHitTestingAndPlayback() throws {
         let now = Date()
         let channel = Channel(uuid: "one", name: "One", number: 1234)
@@ -417,6 +463,9 @@ final class ProgrammeGuideTests: XCTestCase {
         await model.load(api: api, query: first, language: .german, identity: "one")
         XCTAssertEqual(requests, 3)
         XCTAssertEqual(model.events.filter { $0.id == 77 }.count, 1)
+        XCTAssertEqual(model.eventCount(for: first), 2)
+        XCTAssertEqual(model.eventCount(for: GuideQuery(day: tomorrow)), 1)
+        XCTAssertEqual(model.eventCount(for: GuideQuery(day: day, channel: "other")), 0)
         XCTAssertEqual(model.loadedQuery, first)
         await model.load(api: api, query: GuideQuery(day: tomorrow), language: .german, identity: "one")
         XCTAssertEqual(requests, 4, "Only the next missing neighbour is fetched")
@@ -504,6 +553,59 @@ final class ProgrammeGuideTests: XCTestCase {
         XCTAssertEqual(GuideRecordingIndex.status(for: event, index: GuideRecordingIndex(entries: [uuidOnly])), .recording)
         let completed = RecordingEntry(uuid: "old", channel: "channel", broadcast: 42, sched_status: "completed")
         XCTAssertNil(GuideRecordingIndex.status(for: event, index: GuideRecordingIndex(entries: [completed])))
+    }
+
+    func testTimerAirtimeFallbackRequiresExactTimesAndNoBroadcastID() {
+        let event = Programme(eventId: 42, channelUuid: "a", start: 100, stop: 200)
+        let timer = RecordingEntry(uuid: "timer", channel: "a", broadcast: nil, sched_status: "scheduled",
+                                   start: 100, stop: 200)
+        let index = GuideRecordingIndex(entries: [timer])
+        XCTAssertEqual(index.status(for: event), .scheduled)
+        XCTAssertNil(index.status(for: Programme(eventId: 43, channelUuid: "a", start: 110, stop: 200)))
+        XCTAssertNil(index.status(for: Programme(eventId: 44, channelUuid: "a", start: 100, stop: 210)))
+        let linked = RecordingEntry(uuid: "linked", channel: "a", broadcast: 45, sched_status: "scheduled",
+                                    start: 100, stop: 200)
+        XCTAssertNil(GuideRecordingIndex(entries: [linked]).status(for: event))
+    }
+
+    @MainActor func testReopenedGuideMarksTimerWithoutBroadcastOrEPGRecordingID() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ManagementURLProtocol.self]
+        let api = API(connection: Connection(address: "http://tvh.invalid", username: "", password: ""), configuration: config)
+        defer { api.close(); ManagementURLProtocol.response = nil }
+        ManagementURLProtocol.response = { request in
+            switch request.url?.path {
+            case "/api/epg/events/grid":
+                return Data(#"""
+                    {"entries":[
+                        {"eventId":42,"channelUuid":"a","start":36000,"stop":39600},
+                        {"eventId":43,"channelUuid":"a","start":39600,"stop":43200},
+                        {"eventId":44,"channelUuid":"b","start":36000,"stop":39600}
+                    ],"totalCount":3}
+                    """#.utf8)
+            case "/api/dvr/entry/grid_upcoming":
+                return Data(#"""
+                    {"entries":[
+                        {"uuid":"timer","channel":"a","broadcast":0,"start":36000,"stop":39600,
+                         "start_real":35880,"stop_real":39720,"sched_status":"scheduled"}
+                    ],"total":1}
+                    """#.utf8)
+            default: XCTFail("Unexpected request"); return Data()
+            }
+        }
+        let planned = try await api.plannedRecordings()
+        XCTAssertEqual(planned.map(\.id), ["timer"])
+        let guide = ProgrammeGuideModel()
+        let query = GuideQuery(day: Date(timeIntervalSince1970: 36000))
+        await guide.load(api: api, query: query, language: .german)
+        await guide.refreshRecordingIndex(api: api)
+        let index = try XCTUnwrap(guide.recordingIndex)
+        let marked = guide.events.filter { index.status(for: $0) == .scheduled }
+        XCTAssertEqual(marked.map(\.id), [42])
+
+        ManagementURLProtocol.response = { _ in Data(#"{"entries":[],"total":0}"#.utf8) }
+        await guide.refreshRecordingIndex(api: api)
+        XCTAssertTrue(guide.events.allSatisfy { guide.recordingIndex?.status(for: $0) == nil })
     }
 
     func testSelectionKeepsServerIdentityEvenWhenEventAndChannelIDsCollide() throws {
@@ -821,10 +923,11 @@ final class ProgrammeGuideTests: XCTestCase {
         let day = Date(timeIntervalSince1970: 1_728_000)
         let query = GuideQuery(day: day, channel: "channel")
         let start = calendar.startOfDay(for: day).timeIntervalSince1970
-        XCTAssertFalse(query.includes(Programme(eventId: 1, channelUuid: "channel", start: start - 60, stop: start), calendar: calendar))
-        XCTAssertFalse(query.includes(Programme(eventId: 2, channelUuid: "channel", start: start + 86400, stop: start + 86500), calendar: calendar))
-        XCTAssertTrue(query.includes(Programme(eventId: 3, channelUuid: "channel", start: start - 60, stop: start + 60), calendar: calendar))
-        XCTAssertFalse(query.includes(Programme(eventId: 4, channelUuid: "other", start: start, stop: start + 60), calendar: calendar))
+        let includes = query.eventFilter(calendar: calendar)
+        XCTAssertFalse(includes(Programme(eventId: 1, channelUuid: "channel", start: start - 60, stop: start)))
+        XCTAssertFalse(includes(Programme(eventId: 2, channelUuid: "channel", start: start + 86400, stop: start + 86500)))
+        XCTAssertTrue(includes(Programme(eventId: 3, channelUuid: "channel", start: start - 60, stop: start + 60)))
+        XCTAssertFalse(includes(Programme(eventId: 4, channelUuid: "other", start: start, stop: start + 60)))
     }
 
     func testNowQueryDoesNotRestrictToSelectedDay() {
@@ -851,6 +954,101 @@ private final class ManagementURLProtocol: URLProtocol {
 }
 
 final class RecordingManagementAPITests: XCTestCase {
+    func testAutoTimerPreviewOnlyReadsScopedEPGAndKeepsUniqueEventsInTheHorizon() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ManagementURLProtocol.self]
+        let api = API(connection: .init(address: "http://preview.invalid", username: "", password: ""), configuration: config)
+        defer { api.close(); ManagementURLProtocol.response = nil }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let start = Int(now.timeIntervalSince1970)
+        let rule = AutoRecordingRuleEdits(title: "1+2", channel: "one", tag: "regional").previewRule(basedOn: nil)
+        var offsets = [String]()
+        ManagementURLProtocol.response = { request in
+            let url = try XCTUnwrap(request.url)
+            XCTAssertEqual(url.host, "preview.invalid")
+            XCTAssertEqual(url.path, "/api/epg/events/grid")
+            XCTAssertEqual(request.httpMethod, "GET")
+            XCTAssertTrue(url.absoluteString.contains("%2B"))
+            let items = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+            let parameters = Dictionary(uniqueKeysWithValues: items.map { ($0.name, $0.value ?? "") })
+            XCTAssertEqual(parameters["title"], #"1\+2"#)
+            XCTAssertEqual(parameters["channel"], "one")
+            XCTAssertEqual(parameters["channelTag"], "regional")
+            XCTAssertEqual(parameters["lang"], "deu")
+            XCTAssertEqual(parameters["dir"], "ASC")
+            func row(_ id: Int, _ relative: Int) -> [String: Any] {
+                ["eventId": id, "channelUuid": "one", "start": start + relative, "stop": start + relative + 1800]
+            }
+            let offset = try XCTUnwrap(parameters["start"])
+            offsets.append(offset)
+            let page = offset == "0" ? [row(4, 7200), row(2, -60), row(1, -1800)] :
+                [row(4, 7200), row(3, 3600), row(5, 14 * 86_400)]
+            return try JSONSerialization.data(withJSONObject: ["entries": page, "totalCount": 6])
+        }
+        let result = try await AutoTimerPreviewSearch(rule: rule, language: .german).load(from: api, now: now, timeZone: .gmt)
+        XCTAssertEqual(offsets, ["0", "3"])
+        XCTAssertEqual(result.map(\.id), [2, 3, 4])
+    }
+
+    @MainActor func testFleetSharesTheActiveLibraryAndRequestsOnlyOtherServersAfterSwitch() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ManagementURLProtocol.self]
+        let first = API(connection: .init(address: "http://one.invalid", username: "", password: ""), configuration: config)
+        let second = API(connection: .init(address: "http://two.invalid", username: "", password: ""), configuration: config)
+        let suite = "FleetRequests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let preferences = CommercialPreferences(defaults: defaults)
+        preferences.host = "/" // This fixture only serves the HTTP catalogue.
+        let library = RecordingLibrary(commercialPreferences: preferences, preferences: defaults)
+        defer {
+            library.configure(nil)
+            defaults.removePersistentDomain(forName: suite)
+            first.close(); second.close(); ManagementURLProtocol.response = nil
+        }
+        let lock = NSLock()
+        var hits = [String: Int]()
+        ManagementURLProtocol.response = { request in
+            let url = try XCTUnwrap(request.url), host = try XCTUnwrap(url.host)
+            lock.withLock { hits[host + url.path, default: 0] += 1 }
+            switch url.path {
+            case "/api/dvr/entry/grid":
+                return Data("{\"entries\":[{\"uuid\":\"item\",\"disp_title\":\"\(host)\",\"sched_status\":\"completed\",\"filesize\":1}],\"total\":1}".utf8)
+            case "/api/dvr/config/grid":
+                return Data("{\"entries\":[{\"uuid\":\"root\",\"storage\":\"/\(host)\"}],\"total\":1}".utf8)
+            default: XCTFail("Unexpected request: \(url.path)"); return Data()
+            }
+        }
+        let sources = [RecordingServerSource(id: "one", name: "One", api: first),
+                       RecordingServerSource(id: "two", name: "Two", api: second)]
+        let catalogue = FleetRecordingCatalogue()
+        for source in sources {
+            lock.withLock { hits.removeAll() }
+            let loaded = expectation(description: "Active library loaded")
+            library.configure(source.api)
+            let observer = library.$items.dropFirst().sink { items in
+                if !items.isEmpty { loaded.fulfill() }
+            }
+            library.setActive(true)
+            await fulfillment(of: [loaded], timeout: 3)
+            observer.cancel()
+            await catalogue.refresh(sources, active: (source.id, library))
+            XCTAssertEqual(catalogue.groups.map { $0.items.first?.name }, ["one.invalid", "two.invalid"])
+            XCTAssertEqual(catalogue.groups.map { $0.roots.first?.storage }, ["/one.invalid", "/two.invalid"])
+            let counts = lock.withLock { hits }
+            for host in ["one.invalid", "two.invalid"] {
+                XCTAssertEqual(counts[host + "/api/dvr/entry/grid"], 1)
+                XCTAssertEqual(counts[host + "/api/dvr/config/grid"], 1)
+            }
+        }
+        let local = SavedRecording(uuid: "local", disp_title: "Local copy", filesize: 1, sched_status: "completed")
+        let disconnected = RecordingServerSource(id: "two", name: "Two", api: nil)
+        await catalogue.refresh([disconnected], active: ("two", library), localRecordings: ["two": [local]])
+        let offline = try XCTUnwrap(catalogue.groups.first)
+        XCTAssertEqual(offline.items, [local])
+        XCTAssertTrue(offline.remoteIDs.isEmpty)
+        XCTAssertNotNil(offline.error)
+    }
+
     @MainActor func testMultipleServersKeepEntriesAndActionsOnTheirOwnServer() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [ManagementURLProtocol.self]
@@ -868,13 +1066,18 @@ final class RecordingManagementAPITests: XCTestCase {
             }
             switch request.url?.path {
             case "/api/dvr/entry/grid_upcoming":
-                return Data("{\"entries\":[{\"uuid\":\"\(uuid)\",\"disp_title\":\"\(host)\",\"start\":\(future),\"sched_status\":\"scheduled\"}],\"total\":1}".utf8)
+                return try JSONSerialization.data(withJSONObject: ["entries": [
+                    ["uuid": uuid, "disp_title": host, "start": future, "sched_status": "scheduled", "autorec": uuid],
+                    ["uuid": String(repeating: "b", count: 32), "disp_title": host, "start": future + 1, "sched_status": "scheduled"]
+                ], "total": 2])
             case "/api/dvr/entry/grid":
                 return Data("{\"entries\":[{\"uuid\":\"\(uuid)\",\"disp_title\":\"\(host)\",\"start\":1,\"sched_status\":\"completed\",\"filesize\":10}],\"total\":1}".utf8)
             case "/api/dvr/entry/grid_failed":
                 return Data("{\"entries\":[{\"uuid\":\"\(uuid)\",\"disp_title\":\"\(host)\",\"status\":\"No free tuner\",\"sched_status\":\"missed\"}],\"total\":1}".utf8)
             case "/api/dvr/autorec/grid":
                 return Data("{\"entries\":[{\"uuid\":\"\(uuid)\",\"title\":\"\(host)\",\"channel\":\"channel\",\"enabled\":true}],\"total\":1}".utf8)
+            case "/api/channeltag/list":
+                return Data(#"{"entries":[{"key":"fav","val":"Favourites"}]}"#.utf8)
             case "/api/channel/grid":
                 return Data("{\"entries\":[{\"uuid\":\"channel\",\"name\":\"\(host) channel\"}],\"total\":1}".utf8)
             case "/api/dvr/config/grid": return Data("{\"entries\":[],\"total\":0}".utf8)
@@ -899,7 +1102,12 @@ final class RecordingManagementAPITests: XCTestCase {
         await model.refresh(sources: sources, section: .rules)
         XCTAssertEqual(model.loadedSection, .rules)
         XCTAssertEqual(model.groups[0].rules.first?.title, "first.invalid")
-        XCTAssertEqual(model.groups[1].channels.first?.name, "second.invalid channel")
+        XCTAssertEqual(model.groups[1].channelOptions?.channels.first?.name, "second.invalid channel")
+        for (group, host) in zip(model.groups, ["first.invalid", "second.invalid"]) {
+            let rule = try XCTUnwrap(group.rules.first)
+            XCTAssertEqual(group.recordings(for: rule).map(\.name), [host])
+            XCTAssertNil(group.plannedError)
+        }
         var updates = 0
         let observer = model.objectWillChange.sink { _ in updates += 1 }
         await model.refresh(sources: sources, section: .rules, background: true)
@@ -915,6 +1123,16 @@ final class RecordingManagementAPITests: XCTestCase {
         await model.refresh(sources: sources, section: .rules)
         XCTAssertEqual(model.groups[1].rules.first?.title, "second.invalid")
         XCTAssertNotNil(model.groups[1].error)
+        ManagementURLProtocol.response = { request in
+            if request.url?.host == "second.invalid" && request.url?.path == "/api/dvr/entry/grid_upcoming" {
+                throw URLError(.notConnectedToInternet)
+            }
+            return try normalResponse(request)
+        }
+        await model.refresh(sources: sources, section: .rules)
+        XCTAssertNotNil(model.groups[1].plannedError)
+        XCTAssertNil(model.groups[1].error)
+        XCTAssertEqual(model.groups[1].rules.first?.title, "second.invalid")
         ManagementURLProtocol.response = normalResponse
         let catalogue = FleetRecordingCatalogue()
         await catalogue.refresh(sources)
@@ -924,7 +1142,7 @@ final class RecordingManagementAPITests: XCTestCase {
         XCTAssertNotNil(catalogue.groups[2].error)
         var updated = catalogue.groups[0].items
         updated[0].fileDuration = 123
-        catalogue.replaceActive(id: "one", items: updated, roots: [])
+        catalogue.replaceActive(.init(id: "one", name: "One", remote: updated, roots: [], error: nil))
         var catalogueUpdates = 0
         let catalogueObserver = catalogue.objectWillChange.sink { _ in catalogueUpdates += 1 }
         await catalogue.refresh(sources, background: true)
@@ -952,6 +1170,164 @@ final class RecordingManagementAPITests: XCTestCase {
         XCTAssertEqual(events.count, 1)
         XCTAssertEqual(events[0].title, "Bad � text")
     }
+    @MainActor func testGuideCancelsOnlyAnUnambiguousFutureTimerAndClearsTheEvent() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ManagementURLProtocol.self]
+        let api = API(connection: .init(address: "http://test.invalid", username: "", password: ""), configuration: config)
+        defer { api.close(); ManagementURLProtocol.response = nil }
+        let start = Date().timeIntervalSince1970.rounded() + 3600
+        var event = Programme(eventId: 12, channelUuid: "one", start: start, stop: start + 1800, dvrState: "scheduled")
+        let id = String(repeating: "a", count: 32)
+        let timer: [String: Any] = ["uuid": id, "channel": "one", "broadcast": 0, "start": start,
+                                    "stop": start + 1800, "sched_status": "scheduled"]
+        var timers = [timer]
+        var cancellations = 0
+        ManagementURLProtocol.response = { request in
+            if request.url?.path == "/api/dvr/entry/cancel" {
+                XCTAssertEqual(request.httpMethod, "POST")
+                cancellations += 1
+                return Data("{}".utf8)
+            }
+            XCTAssertEqual(request.url?.path, "/api/dvr/entry/grid_upcoming")
+            return try JSONSerialization.data(withJSONObject: ["entries": timers, "total": timers.count])
+        }
+        let model = ProgrammeGuideModel()
+        model.events = [event]
+        timers.append(timer.merging(["uuid": String(repeating: "b", count: 32)]) { _, new in new })
+        let ambiguous = await model.cancelSchedule(event, api: api)
+        XCTAssertNil(ambiguous)
+        timers.removeLast()
+        event.dvrUuid = String(repeating: "f", count: 32)
+        let replaced = await model.cancelSchedule(event, api: api)
+        XCTAssertNil(replaced)
+        XCTAssertEqual(cancellations, 0)
+        event.dvrUuid = nil
+        timers.append(timer.merging(["channel": "two"]) { _, new in new })
+        let cancelled = await model.cancelSchedule(event, api: api)
+        XCTAssertNotNil(cancelled)
+        XCTAssertNil(model.events.first?.dvrState)
+        XCTAssertNil(model.actionError)
+        XCTAssertEqual(cancellations, 1)
+    }
+
+    private static func formItems(_ request: URLRequest) throws -> [URLQueryItem] {
+        let data: Data
+        if let body = request.httpBody { data = body }
+        else {
+            let stream = try XCTUnwrap(request.httpBodyStream)
+            stream.open(); defer { stream.close() }
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            data = Data(buffer.prefix(max(0, count)))
+        }
+        var form = URLComponents()
+        form.percentEncodedQuery = String(decoding: data, as: UTF8.self)
+        return try XCTUnwrap(form.queryItems)
+    }
+
+    func testCreateAutoTimerUsesLiteralProgrammeTitleChannelAndRecordingProfile() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ManagementURLProtocol.self]
+        let api = API(connection: .init(address: "http://programme.invalid", username: "", password: ""), configuration: config)
+        defer { api.close(); ManagementURLProtocol.response = nil }
+        var writes = 0
+        ManagementURLProtocol.response = { request in
+            switch request.url?.path {
+            case "/api/dvr/entry/grid_upcoming": return Data(#"{"entries":[]}"#.utf8)
+            case "/api/dvr/config/grid": return Data(#"{"entries":[{"uuid":"profile","name":"Archive"}]}"#.utf8)
+            case "/api/dvr/autorec/create":
+                XCTAssertEqual(request.httpMethod, "POST")
+                let items = try Self.formItems(request)
+                let conf = try XCTUnwrap(items.first { $0.name == "conf" }?.value)
+                let node = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(conf.utf8)) as? [String: Any])
+                XCTAssertEqual(node["title"] as? String, #"Meer \(1\+2\)"#)
+                XCTAssertEqual(node["channel"] as? String, "sender-zwei")
+                XCTAssertEqual(node["config_uuid"] as? String, "profile")
+                XCTAssertEqual(node["weekdays"] as? [Int], [1, 3, 7])
+                XCTAssertEqual(node["start"] as? String, "23:05")
+                XCTAssertEqual(node["start_window"] as? String, "01:15")
+                writes += 1
+                return Data("{}".utf8)
+            default: XCTFail("Unexpected request"); return Data()
+            }
+        }
+        try await api.createAutoRecordingRule(.init(title: "Meer (1+2)", channel: "sender-zwei", tag: "",
+                                                    weekdays: [7, 1, 3], timeWindow: .between(start: 1385, end: 75)))
+        XCTAssertEqual(writes, 1)
+    }
+
+    func testAutoTimerWritesOnlyEditedFieldsAndDeletesOneRule() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ManagementURLProtocol.self]
+        let api = API(connection: .init(address: "http://rules.invalid", username: "", password: ""), configuration: config)
+        defer { api.close(); ManagementURLProtocol.response = nil }
+        let id = String(repeating: "a", count: 32), otherID = String(repeating: "b", count: 32)
+        var rules: [[String: Any]] = [
+            ["uuid": id, "title": "News.*", "channel": "one", "tag": "local", "enabled": true,
+             "weekdays": [6, 7], "start": "18:05", "start_window": "20:05"],
+            ["uuid": otherID, "title": "Sport"]
+        ]
+        var writes = [String]()
+        ManagementURLProtocol.response = { request in
+            let path = try XCTUnwrap(request.url?.path)
+            if request.httpMethod == "GET" {
+                XCTAssertEqual(path, "/api/dvr/autorec/grid")
+                return try JSONSerialization.data(withJSONObject: ["entries": rules, "total": rules.count])
+            }
+            let items = try Self.formItems(request)
+            XCTAssertEqual(items.count, 1)
+            writes.append(path)
+            switch path {
+            case "/api/idnode/save":
+                XCTAssertEqual(items.first?.name, "node")
+                let node = try XCTUnwrap(JSONSerialization.jsonObject(with: Data((items.first?.value ?? "").utf8)) as? [String: Any])
+                XCTAssertEqual(node["uuid"] as? String, id)
+                if writes.count == 1 {
+                    XCTAssertEqual(Set(node.keys), ["uuid", "tag", "enabled"])
+                    XCTAssertEqual(node["tag"] as? String, "")
+                    XCTAssertEqual(node["enabled"] as? Bool, false)
+                } else {
+                    XCTAssertEqual(Set(node.keys), ["uuid", "weekdays", "start", "start_window"])
+                    XCTAssertEqual(node["weekdays"] as? [Int], Array(1...7))
+                    XCTAssertEqual(node["start"] as? String, "Any")
+                    XCTAssertEqual(node["start_window"] as? String, "Any")
+                }
+                rules[0].merge(node) { _, new in new }
+            case "/api/idnode/delete":
+                XCTAssertEqual(items, [.init(name: "uuid", value: id)])
+                rules.removeAll { $0["uuid"] as? String == id }
+            default: XCTFail("Unexpected POST to " + path)
+            }
+            return Data("{}".utf8)
+        }
+        try await api.saveAutoRecordingRule(id: id, edits: .init(tag: "", enabled: false))
+        try await api.saveAutoRecordingRule(id: id, edits: .init(weekdays: [7, 6], timeWindow: .between(start: 1085, end: 1205)))
+        try await api.saveAutoRecordingRule(id: id, edits: .init(weekdays: Set(1...7), timeWindow: .anyTime))
+        try await api.deleteAutoRecordingRule(id: id)
+        for missingID in [id, "invalid"] {
+            do { try await api.deleteAutoRecordingRule(id: missingID); XCTFail("Expected a missing rule") }
+            catch { XCTAssertEqual(error.localizedDescription, AppError.message("ruleChanged").localizedDescription) }
+        }
+        XCTAssertEqual(writes, ["/api/idnode/save", "/api/idnode/save", "/api/idnode/delete"])
+        XCTAssertEqual(rules.compactMap { $0["uuid"] as? String }, [otherID])
+    }
+
+    func testAutoTimerReportsUnconfirmedServerChanges() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ManagementURLProtocol.self]
+        let api = API(connection: .init(address: "http://rules.invalid", username: "", password: ""), configuration: config)
+        defer { api.close(); ManagementURLProtocol.response = nil }
+        let id = String(repeating: "a", count: 32)
+        ManagementURLProtocol.response = { request in
+            if request.httpMethod == "POST" { return Data("{}".utf8) }
+            return try JSONSerialization.data(withJSONObject: ["entries": [["uuid": id, "title": "News"]]])
+        }
+        do { try await api.saveAutoRecordingRule(id: id, edits: .init(title: "Sport")); XCTFail("Expected an unconfirmed save") }
+        catch { XCTAssertEqual(error.localizedDescription, AppError.message("ruleSaveUnconfirmed").localizedDescription) }
+        do { try await api.deleteAutoRecordingRule(id: id); XCTFail("Expected an unconfirmed deletion") }
+        catch { XCTAssertEqual(error.localizedDescription, AppError.message("ruleDeleteUnconfirmed").localizedDescription) }
+    }
+
     func testNeverCancelsARecordingThatHasAlreadyStarted() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [ManagementURLProtocol.self]

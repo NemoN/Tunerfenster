@@ -51,7 +51,7 @@ struct TunerfensterApp: App {
     @ObservedObject private var language = LanguageStore.shared
     @AppStorage(AppAppearance.preferenceKey) private var appearance = AppAppearance.system
     @Environment(\.openWindow) private var openWindow
-    @State private var settingsVisible = false
+    @State private var settingsPage: SettingsPage?
     private var monitor: Monitor { fleet.active }
 
     init() {
@@ -90,7 +90,7 @@ struct TunerfensterApp: App {
 
     var body: some Scene {
         Window("Tunerfenster \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")", id: "main") {
-            MonitorView(monitor: monitor, recordings: monitor.recordings, fleet: fleet, updater: updater, settingsVisible: $settingsVisible)
+            MonitorView(monitor: monitor, recordings: monitor.recordings, fleet: fleet, updater: updater, settingsPage: $settingsPage)
                 .environment(\.locale, language.language.locale)
                 .preferredColorScheme(appearance.colorScheme)
                 .frame(minWidth: 700, minHeight: 460)
@@ -104,7 +104,9 @@ struct TunerfensterApp: App {
                 }
                 .onChange(of: appearance) { _, value in value.apply() }
                 .task { await updater.runAutomaticChecks() }
-                .sheet(isPresented: $settingsVisible) { ConnectionView(fleet: fleet, updater: updater) }
+                .sheet(item: $settingsPage) { page in
+                    ConnectionView(fleet: fleet, updater: updater, page: page)
+                }
         }
         .windowStyle(.hiddenTitleBar)
         .windowToolbarStyle(.unified(showsTitle: false))
@@ -113,7 +115,7 @@ struct TunerfensterApp: App {
         .commands {
             CommandGroup(replacing: .newItem) {}
             CommandGroup(replacing: .appSettings) {
-                Button(L10n.text("settingsMenu")) { settingsVisible = true }.keyboardShortcut(",")
+                Button(L10n.text("settingsMenu")) { settingsPage = fleet.active.connected ? .general : .server }.keyboardShortcut(",")
             }
             CommandGroup(after: .appInfo) {
                 Button(L10n.text("checkForUpdates")) {
@@ -176,7 +178,8 @@ private struct MonitorView: View {
     @ObservedObject var recordings: RecordingLibrary
     @ObservedObject var fleet: ServerFleet
     @ObservedObject var updater: UpdateChecker
-    @Binding var settingsVisible: Bool
+    @Binding var settingsPage: SettingsPage?
+    private var settingsVisible: Bool { settingsPage != nil }
     @AppStorage("onlyBusy") private var onlyBusy = false
     @AppStorage("preferredColumns") private var columns = 0
     @AppStorage("showGuideLiveVideo") private var showGuideLiveVideo = true
@@ -307,13 +310,8 @@ private struct MonitorView: View {
         }
         .task(id: fleet.activeID + "/" + monitor.viewingMode.rawValue) {
             guard monitor.viewingMode == .recordings else { return }
-            var ticks = 0
-            while !Task.isCancelled {
-                await recordings.updatePlayback()
-                if ticks % 30 == 0 { await recordings.refresh(background: true) }
-                ticks += 1
-                do { try await Task.sleep(for: .seconds(1)) } catch { return }
-            }
+            await RecordingPolling.run(updatePlayback: { await recordings.updatePlayback() },
+                                       refreshCatalogue: { await recordings.refresh(background: true) })
         }
     }
 
@@ -349,7 +347,9 @@ private struct MonitorView: View {
             Group {
                 if monitor.viewingMode == .epg {
                     ProgrammeGuideView(monitor: monitor, refreshTrigger: monitor.guideRefreshID,
-                                       guideServerID: fleet.activeID, compact: toolbarWidth < 920, liveStream: fleet.guideStream,
+                                       guideServerID: fleet.activeID, timeZoneForServer: { id in
+                                           fleet.nodes.first { $0.id == id }?.profile.timerTimeZone ?? .autoupdatingCurrent
+                                       }, compact: toolbarWidth < 920, liveStream: fleet.guideStream,
                                        hasLiveStream: fleet.guideTile != nil,
                                        playChannel: { fleet.playGuideChannel($0) },
                                        liveTile: (showGuideLiveVideo ? fleet.guideTile : nil).map { tile in
@@ -443,7 +443,7 @@ private struct MonitorView: View {
             }
             .padding(.horizontal, contentInset)
             .padding(.top, mode == .recordings ? 6 : mode == .mosaic ? 8 : 10)
-            .padding(.bottom, mode == .recordings ? 0 : mode == .tv ? 12 : 14)
+            .padding(.bottom, mode == .recordings ? 0 : mode == .tv ? 6 : 14)
             .overlayPreferenceValue(FocusedVideoBounds.self) { anchor in
                 if monitor.viewingMode == .tv, externalChannels, let anchor {
                     GeometryReader { geometry in
@@ -536,27 +536,40 @@ private struct MonitorView: View {
                 Text(fleet.activeNode.profile.label).lineLimit(1).frame(maxWidth: 96 + 94 * toolbarExpansion)
             }.fixedSize().help(L10n.text("selectServerHelp"))
             Divider().frame(height: 18)
-            Button { settingsVisible = true } label: { Image(systemName: "gearshape") }
+            Button { settingsPage = fleet.active.connected ? .general : .server } label: { Image(systemName: "gearshape") }
                 .help(L10n.text("settings")).accessibilityLabel(L10n.text("settings"))
-            Menu {
-                Button(L10n.text("fullScreen"), action: playbackWindow.toggleFullScreen)
-                Button(L10n.text("refresh"), action: refreshWorkspace)
-                Button(L10n.text("managementTitle")) { recordingSection = .planned; fleet.setMode(.recordings) }
+            WorkspaceActionsMenu {
+                let menu = NSMenu()
+                menu.addAction(L10n.text("fullScreen"), perform: playbackWindow.toggleFullScreen)
+                menu.addAction(L10n.text("refresh"), perform: refreshWorkspace)
+                menu.addAction(L10n.text("managementTitle")) { recordingSection = .planned; fleet.setMode(.recordings) }
                 if monitor.canSelectFocusedTuner {
-                    Picker(L10n.text("tvTuner"), selection: Binding(get: { focusedID ?? "" }, set: monitor.selectFocusedTuner)) {
-                        ForEach(monitor.tuners) { Text(monitor.headerTuner(for: $0).input.shortName).tag($0.id) }
+                    let tuners = menu.addSubmenu(L10n.text("tvTuner"))
+                    for tuner in monitor.tuners {
+                        tuners.addAction(monitor.headerTuner(for: tuner).input.shortName, selected: focusedID == tuner.id) {
+                            monitor.selectFocusedTuner(tuner.id)
+                        }
                     }
                 }
-                Divider()
-                Picker(L10n.text("appearance"), selection: $appearance) {
-                    ForEach(AppAppearance.allCases) { Text($0.title).tag($0) }
+                menu.addItem(.separator())
+                let appearances = menu.addSubmenu(L10n.text("appearance"))
+                for value in AppAppearance.allCases {
+                    appearances.addAction(value.title, selected: appearance == value) { appearance = value }
                 }
-                Picker(L10n.text("language"), selection: $language.language) {
-                    ForEach(AppLanguage.allCases) { Text($0.name).tag($0) }
+                let languages = menu.addSubmenu(L10n.text("language"))
+                for value in AppLanguage.allCases {
+                    languages.addAction(value.name, selected: language.language == value) { language.language = value }
                 }
-                PollingIntervalMenu(monitor: monitor) { settingsVisible = true }
-            } label: { Image(systemName: "ellipsis") }
-                .menuIndicator(.hidden).accessibilityLabel(L10n.text("moreActions"))
+                let intervals = menu.addSubmenu(L10n.text("intervalMenu"))
+                for seconds in Set(PollingInterval.presets + [monitor.pollingSeconds]).sorted() {
+                    intervals.addAction(L10n.text("seconds", String(seconds)), selected: seconds == monitor.pollingSeconds) {
+                        monitor.setPollingSeconds(seconds)
+                    }
+                }
+                intervals.addItem(.separator())
+                intervals.addAction(L10n.text("customInterval")) { settingsPage = .reception }
+                return menu
+            }.frame(width: 24, height: 28)
         }.buttonStyle(.borderless)
     }
 
@@ -677,7 +690,7 @@ private struct MonitorView: View {
             Image(systemName: symbol).foregroundStyle(color)
             Text(text).font(.callout).textSelection(.enabled)
             Spacer(minLength: 8)
-            Button(L10n.text("settings")) { settingsVisible = true }
+            Button(L10n.text("settings")) { settingsPage = .server }
         }.padding(12).background(color.opacity(0.09)).padding(.horizontal, 14).padding(.bottom, 10)
     }
 
@@ -687,7 +700,7 @@ private struct MonitorView: View {
             else { Image(systemName: symbol).font(.system(size: 36)).foregroundStyle(.secondary) }
             Text(title).font(.title2.weight(.medium))
             Text(detail).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 430)
-            if monitor.tuners.isEmpty && !loading { Button(L10n.text("openSettings")) { settingsVisible = true } }
+            if monitor.tuners.isEmpty && !loading { Button(L10n.text("openSettings")) { settingsPage = .server } }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
@@ -991,146 +1004,6 @@ private struct TunerTile: View {
         if headerTuner.unresolvedTV || !headerTuner.previews.isEmpty { return L10n.text("channelUnmapped") }
         if headerTuner.hasOwnPreview { return L10n.text("ownPreviewActive") }
         return headerTuner.hasEPG ? (headerTuner.input.stream?.components(separatedBy: " in ").first ?? L10n.text("loadingEPG")) : L10n.text("tunerIdle")
-    }
-}
-
-private struct ConnectionView: View {
-    @ObservedObject private var language = LanguageStore.shared
-    @AppStorage(AppAppearance.preferenceKey) private var appearance = AppAppearance.system
-    @AppStorage(ClockFormat.preferenceKey) private var clockFormat = ClockFormat.twentyFourHour
-    @AppStorage("showGuideLiveVideo") private var showGuideLiveVideo = true
-    @AppStorage(ChannelDisplayPreferences.tvDrawerLogosOnly) private var tvDrawerLogosOnly = false
-    @AppStorage(ChannelDisplayPreferences.guideLogosOnly) private var guideLogosOnly = false
-    @ObservedObject var fleet: ServerFleet
-    @ObservedObject var updater: UpdateChecker
-    @Environment(\.dismiss) private var dismiss
-    @State private var draft: Connection
-    @State private var serverName: String
-    @State private var selectedServer: String?
-    @State private var loadingCredentials = false
-    @State private var confirmRemoval = false
-    @State private var error: AppError?
-    @AppStorage("lnbSwitchMHz") private var switchMHz = 11700.0
-    @AppStorage("tvExternalChannelList") private var externalChannels = false
-    private var monitor: Monitor { fleet.active }
-
-    init(fleet: ServerFleet, updater: UpdateChecker) {
-        self.fleet = fleet
-        self.updater = updater
-        _draft = State(initialValue: fleet.active.connection)
-        _serverName = State(initialValue: fleet.activeNode.profile.name)
-        _selectedServer = State(initialValue: fleet.activeID)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Text(L10n.text("settings")).font(.title2.weight(.semibold))
-            Picker(L10n.text("language"), selection: $language.language) {
-                ForEach(AppLanguage.allCases) { option in LanguageOption(language: option).tag(option) }
-            }
-            .help(L10n.text("languageNote"))
-            Picker(L10n.text("appearance"), selection: $appearance) {
-                ForEach(AppAppearance.allCases) { option in Text(option.title).tag(option) }
-            }
-            .help(L10n.text("appearanceNote"))
-            Picker(L10n.text("clockFormat"), selection: $clockFormat) {
-                Text(L10n.text("clockFormat24")).tag(ClockFormat.twentyFourHour)
-                Text(L10n.text("clockFormat12")).tag(ClockFormat.twelveHour)
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                Toggle(L10n.text("externalChannels"), isOn: $externalChannels)
-                Toggle(L10n.text("tvDrawerLogosOnly"), isOn: $tvDrawerLogosOnly)
-                Toggle(L10n.text("guideLogosOnly"), isOn: $guideLogosOnly)
-                Toggle(L10n.text("showGuideLiveVideo"), isOn: $showGuideLiveVideo)
-            }
-            HStack {
-                Picker(L10n.text("serverList"), selection: Binding(get: { selectedServer ?? "new" }, set: selectServer)) {
-                    ForEach(fleet.nodes) { node in Text(node.profile.label).tag(node.id) }
-                    if selectedServer == nil { Text(L10n.text("newServer")).tag("new") }
-                }
-                Button { addServer() } label: { Image(systemName: "plus") }
-                    .help(L10n.text("addServer")).accessibilityLabel(L10n.text("addServer"))
-                Button { confirmRemoval = true } label: { Image(systemName: "minus") }
-                    .disabled(selectedServer == nil || fleet.nodes.count < 2)
-                    .help(L10n.text("removeServer")).accessibilityLabel(L10n.text("removeServer"))
-            }.disabled(!fleet.ready)
-            Form {
-                TextField(L10n.text("serverName"), text: $serverName)
-                TextField(L10n.text("serverAddress"), text: $draft.address, prompt: Text("http://tvheadend.local:9981"))
-                TextField(L10n.text("username"), text: $draft.username)
-                SecureField(L10n.text("password"), text: $draft.password)
-                Picker(L10n.text("authentication"), selection: $draft.auth) {
-                    Text("Digest").tag("digest")
-                    Text("Basic").tag("basic")
-                    Text(L10n.text("noAuthentication")).tag("none")
-                }
-            }.textFieldStyle(.roundedBorder).disabled(!fleet.ready)
-            Text(L10n.text("credentialsNote"))
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            HStack {
-                Text(L10n.text("bandSwitchMHz"))
-                TextField("11700", value: $switchMHz, format: .number.grouping(.never).precision(.fractionLength(0...3)))
-                    .textFieldStyle(.roundedBorder).frame(width: 100)
-                    .onChange(of: switchMHz) { _, value in
-                        if !value.isFinite || value < 1000 || value > 100000 { switchMHz = 11700 }
-                    }
-            }
-            Text(L10n.text("bandSwitchNote")).font(.caption).foregroundStyle(.secondary)
-            Divider()
-            PollingSettingsView(monitor: monitor)
-            Divider()
-            CommercialSettingsView()
-            Divider()
-            UpdateSettingsView(updater: updater)
-            if let error { Text(error.localizedDescription).font(.callout).foregroundStyle(ThemeColors.warning) }
-            HStack {
-                Spacer()
-                Button(L10n.text("cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(L10n.text("connect")) {
-                    do { try fleet.save(id: selectedServer, name: serverName, connection: draft); dismiss() }
-                    catch { self.error = .wrapping(error) }
-                }.keyboardShortcut(.defaultAction).disabled(draft.baseURL == nil || loadingCredentials || !fleet.ready)
-            }
-        }.padding(26).frame(width: 470)
-            .onChange(of: fleet.ready) { _, ready in
-                if ready && selectedServer == "initial" { selectServer(fleet.activeID) }
-            }
-            .alert(L10n.text("removeServerTitle"), isPresented: $confirmRemoval) {
-                Button(L10n.text("removeServer"), role: .destructive) {
-                    if let selectedServer { fleet.remove(selectedServer) }
-                    selectServer(fleet.activeID)
-                }
-                Button(L10n.text("cancel"), role: .cancel) {}
-            } message: { Text(L10n.text("removeServerMessage")) }
-    }
-
-    private func addServer() {
-        selectedServer = nil
-        serverName = ""
-        draft = Connection(address: "", username: "", password: "")
-        loadingCredentials = false
-        error = nil
-    }
-
-    private func selectServer(_ id: String) {
-        guard let node = fleet.nodes.first(where: { $0.id == id }) else { return }
-        selectedServer = id
-        serverName = node.profile.name
-        error = nil
-        if node.monitor.connection.address == node.profile.address && node.monitor.connection.username == node.profile.username {
-            draft = node.monitor.connection
-            loadingCredentials = false
-        } else {
-            let profile = node.profile
-            draft = Connection(address: profile.address, username: profile.username, password: "", auth: profile.auth)
-            loadingCredentials = true
-            Task {
-                let connection = await Task.detached(priority: .userInitiated) { profile.connection() }.value
-                guard selectedServer == id else { return }
-                draft = connection
-                loadingCredentials = false
-            }
-        }
     }
 }
 

@@ -1,18 +1,16 @@
 import Foundation
 
 /// Text and ordering belong to a catalogue revision, not to each scroll/layout pass.
-final class RecordingListSnapshot {
+final class RecordingListCatalogue {
     let channelNames: [String]
     let tree: RecordingFolderTree
     let columns: RecordingMetadataColumns
     let rows: [String: RecordingListRow]
     let rootEntries: [RecordingListEntry]
     let folderEntries: [String: [RecordingListEntry]]
-    let filtered: [SavedRecording]
-    let term: String
+    let ordered: [SavedRecording]
 
-    init(items: [SavedRecording], storageRoots: [RecordingStorage], sort: RecordingSort, term: String) {
-        self.term = term
+    init(items: [SavedRecording], storageRoots: [RecordingStorage], sort: RecordingSort) {
         channelNames = Set(items.compactMap(\.channelname).filter { !$0.isEmpty }).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         let tree = RecordingFolderTree(items: items, storageRoots: storageRoots).flatteningSingleRecordingFolders()
         self.tree = tree
@@ -39,7 +37,30 @@ final class RecordingListSnapshot {
         }
         prepare(tree.folders, within: [])
         folderEntries = children
-        filtered = sort.sorted(term.isEmpty ? items : items.filter { rows[$0.id]?.matches(term) == true }, names: names)
+        ordered = sort.sorted(items, names: names)
+    }
+}
+
+final class RecordingListSnapshot {
+    let catalogue: RecordingListCatalogue
+    let filtered: [SavedRecording]
+    let term: String
+
+    var channelNames: [String] { catalogue.channelNames }
+    var tree: RecordingFolderTree { catalogue.tree }
+    var columns: RecordingMetadataColumns { catalogue.columns }
+    var rows: [String: RecordingListRow] { catalogue.rows }
+    var rootEntries: [RecordingListEntry] { catalogue.rootEntries }
+    var folderEntries: [String: [RecordingListEntry]] { catalogue.folderEntries }
+
+    init(catalogue: RecordingListCatalogue, term: String) {
+        self.catalogue = catalogue
+        self.term = term
+        filtered = term.isEmpty ? catalogue.ordered : catalogue.ordered.filter { catalogue.rows[$0.id]?.matches(term) == true }
+    }
+
+    convenience init(items: [SavedRecording], storageRoots: [RecordingStorage], sort: RecordingSort, term: String) {
+        self.init(catalogue: RecordingListCatalogue(items: items, storageRoots: storageRoots, sort: sort), term: term)
     }
 }
 
@@ -82,7 +103,6 @@ struct RecordingListRow {
 final class RecordingListCache {
     private struct Key: Equatable {
         let sort: RecordingSort
-        let term: String
         let language: AppLanguage
         let clockFormat: ClockFormat
         let timeZone: String
@@ -91,11 +111,17 @@ final class RecordingListCache {
 
     func invalidate() { cached = nil }
 
-    func snapshot(items: [SavedRecording], storageRoots: [RecordingStorage], sort: RecordingSort, search: String) -> RecordingListSnapshot {
-        let key = Key(sort: sort, term: search.trimmingCharacters(in: .whitespacesAndNewlines),
-                      language: L10n.language, clockFormat: .current, timeZone: TimeZone.current.identifier)
-        if let cached, cached.key == key { return cached.value }
-        let result = RecordingListSnapshot(items: items, storageRoots: storageRoots, sort: sort, term: key.term)
+    func snapshot(items: @autoclosure () -> [SavedRecording], storageRoots: [RecordingStorage], sort: RecordingSort, search: String) -> RecordingListSnapshot {
+        let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = Key(sort: sort, language: L10n.language, clockFormat: .current, timeZone: TimeZone.current.identifier)
+        let catalogue: RecordingListCatalogue
+        if let cached, cached.key == key {
+            if cached.value.term == term { return cached.value }
+            catalogue = cached.value.catalogue
+        } else {
+            catalogue = RecordingListCatalogue(items: items(), storageRoots: storageRoots, sort: sort)
+        }
+        let result = RecordingListSnapshot(catalogue: catalogue, term: term)
         cached = (key, result)
         return result
     }

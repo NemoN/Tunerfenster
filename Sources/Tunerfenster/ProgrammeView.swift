@@ -146,6 +146,7 @@ struct ProgrammeView: View {
                                     if monitor.viewingMode == .tv && !compact {
                                         recordingControls(current)
                                     }
+                                    ProgrammeArtwork(api: monitor.programmeAPI, references: current.imageReferences)
                                     if let details = current.details {
                                         Text(details).font(.system(size: 14)).lineSpacing(1.5).textSelection(.enabled)
                                     }

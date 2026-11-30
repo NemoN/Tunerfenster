@@ -123,11 +123,18 @@ final class ServerFleetTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = ServerProfileStore(defaults: defaults)
         let connection = Connection(address: "http://tv.example:9981", username: "alice", password: "private-password", auth: "basic")
-        let profile = ServerProfile(id: "a", name: "Wohnzimmer", connection: connection)
+        let profile = ServerProfile(id: "a", name: "Wohnzimmer", connection: connection, timeZoneID: "America/Toronto")
         store.save([profile])
         XCTAssertEqual(store.load(), [profile])
         let data = try XCTUnwrap(defaults.data(forKey: ServerProfileStore.key))
         XCTAssertFalse(String(decoding: data, as: UTF8.self).contains(connection.password))
+    }
+
+    func testOlderServerProfilesUseTheMacTimeZoneByDefault() throws {
+        let data = Data(#"{"id":"a","name":"","address":"http://tv.example","username":"","auth":"digest"}"#.utf8)
+        let profile = try JSONDecoder().decode(ServerProfile.self, from: data)
+        XCTAssertNil(profile.timeZoneID)
+        XCTAssertEqual(profile.timerTimeZone.identifier, TimeZone.autoupdatingCurrent.identifier)
     }
 
     @MainActor func testServersKeepDuplicateTunerNamesSeparateAndSwitchModesTogether() throws {
@@ -171,7 +178,7 @@ final class ServerFleetTests: XCTestCase {
         let node = ServerFleet.Node(profile: .init(id: "a", connection: connection), monitor: monitor)
         let fleet = ServerFleet(store: .init(defaults: defaults), nodes: [node], activeID: "a", persistSelection: { _ in })
         let duplicate = Connection(address: "http://tv.example:9981", username: "alice", password: "different")
-        XCTAssertThrowsError(try fleet.save(id: nil, name: "", connection: duplicate))
+        XCTAssertThrowsError(try fleet.save(id: nil, name: "", connection: duplicate, timeZoneID: nil))
         XCTAssertEqual(fleet.nodes.count, 1)
     }
 

@@ -3,23 +3,6 @@ import AppKit
 
 private enum TrackMenuKind { case audio, subtitles }
 
-/// Keeps the anchor in the same AppKit window even when a recording uses a split-view hosting controller.
-private final class TrackMenuAnchorView: NSView {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
-
-private struct TrackMenuAnchor: NSViewRepresentable {
-    let attach: (NSView) -> Void
-    func makeNSView(context: Context) -> TrackMenuAnchorView {
-        let view = TrackMenuAnchorView()
-        DispatchQueue.main.async { attach(view) }
-        return view
-    }
-    func updateNSView(_ view: TrackMenuAnchorView, context: Context) {
-        DispatchQueue.main.async { attach(view) }
-    }
-}
-
 private struct TrackRowFrames: PreferenceKey {
     static var defaultValue: [Int32: CGRect] = [:]
     static func reduce(value: inout [Int32: CGRect], nextValue: () -> [Int32: CGRect]) {
@@ -253,7 +236,7 @@ struct PlaybackTrackMenu: View {
             }
             .buttonStyle(.plain)
             .frame(width: 28, height: controlHeight)
-            .background(TrackMenuAnchor { presenter.audioAnchor = $0 })
+            .background(WindowAnchor { presenter.audioAnchor = $0 })
             .help(L10n.text("audioTracks"))
             .accessibilityLabel(L10n.text("audioTracks"))
             .accessibilityValue(PlaybackTrackLabels.titles(playback.audioTracks, subtitles: false, language: language.language)[playback.selectedAudioTrack] ?? "")
@@ -266,7 +249,7 @@ struct PlaybackTrackMenu: View {
             }
             .buttonStyle(.plain)
             .frame(width: 28, height: controlHeight)
-            .background(TrackMenuAnchor { presenter.subtitleAnchor = $0 })
+            .background(WindowAnchor { presenter.subtitleAnchor = $0 })
             .help(L10n.text("subtitleTracks"))
             .accessibilityLabel(L10n.text("subtitleTracks"))
             .accessibilityValue(PlaybackTrackLabels.titles(playback.subtitleTracks, subtitles: true, language: language.language)[playback.selectedSubtitleTrack] ?? "")

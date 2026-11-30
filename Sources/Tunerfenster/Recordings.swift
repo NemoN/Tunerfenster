@@ -26,8 +26,11 @@ struct RecordingEntry: Decodable, Sendable {
     let channel: String?
     let broadcast: Int?
     let sched_status: String?
+    var start: TimeInterval? = nil
+    var stop: TimeInterval? = nil
     var create: TimeInterval? = nil
     var start_real: TimeInterval? = nil
+    var autorec: String?
     var isRunning: Bool { ["recording", "recordingError"].contains(sched_status ?? "") }
     var isFinished: Bool { ["completed", "completedError", "completedWarning", "completedRerecord"].contains(sched_status ?? "") }
 

@@ -7,9 +7,11 @@ struct ServerProfile: Codable, Equatable, Identifiable, Sendable {
     var address: String
     var username: String
     var auth: String
+    var timeZoneID: String?
 
-    init(id: String = UUID().uuidString, name: String = "", connection: Connection) {
+    init(id: String = UUID().uuidString, name: String = "", connection: Connection, timeZoneID: String? = nil) {
         self.id = id; self.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.timeZoneID = timeZoneID
         address = connection.address; username = connection.username; auth = connection.auth
     }
 
@@ -17,6 +19,8 @@ struct ServerProfile: Codable, Equatable, Identifiable, Sendable {
         if !name.isEmpty { return name }
         return URLComponents(string: address)?.host ?? address
     }
+
+    var timerTimeZone: TimeZone { timeZoneID.flatMap(TimeZone.init(identifier:)) ?? .autoupdatingCurrent }
 
     func connection() -> Connection {
         Connection(address: address, username: username,
@@ -266,7 +270,7 @@ final class ServerFleet: ObservableObject {
         for node in nodes { Task { await node.monitor.refresh(reloadCatalog: true) } }
     }
 
-    func save(id: String?, name: String, connection: Connection) throws {
+    func save(id: String?, name: String, connection: Connection, timeZoneID: String?) throws {
         guard ready else { throw AppError.message("serversLoading") }
         guard connection.baseURL != nil, ["digest", "basic", "none"].contains(connection.auth) else {
             throw AppError.message("invalidAddressInput")
@@ -284,10 +288,10 @@ final class ServerFleet: ObservableObject {
         if let id, let index = nodes.firstIndex(where: { $0.id == id }) {
             let node = nodes[index]
             if connection != node.monitor.connection { try node.monitor.apply(connection, asCurrent: id == activeID) }
-            nodes[index].profile = ServerProfile(id: id, name: name, connection: connection)
+            nodes[index].profile = ServerProfile(id: id, name: name, connection: connection, timeZoneID: timeZoneID)
         } else {
             try Keychain.save(password: connection.password, account: connection.address + "|" + connection.username)
-            let node = Node(profile: ServerProfile(name: name, connection: connection), monitor: Monitor())
+            let node = Node(profile: ServerProfile(name: name, connection: connection, timeZoneID: timeZoneID), monitor: Monitor())
             nodes.append(node); observe(node)
             node.monitor.suspendPreviews(active.viewingMode != .mosaic)
             if globalPaused { node.monitor.togglePause() }

@@ -6,9 +6,23 @@ struct Programme: Decodable, Identifiable, Equatable, Sendable {
     let start: TimeInterval
     let stop: TimeInterval
     var title: String? = nil
+    var channelName: String? = nil
     var subtitle: String? = nil
     var summary: String? = nil
     var description: String? = nil
+    var image: String? = nil
+    var imageStill: String? = nil
+    var imageBackdrop: String? = nil
+    var imagePoster: String? = nil
+    var imageReferences: [String] { ProgrammeImages.references(imageStill, image, imageBackdrop, imagePoster) }
+    var serieslinkUri: String?
+    var category: [String]?
+    var genre: [Int]?
+    var starRating: Int?
+    var copyright_year: Int?
+    var seasonNumber: Int?
+    var new: Int?
+    var `repeat`: Int?
     var dvrUuid: String? = nil
     var dvrState: String? = nil
     var id: Int { eventId }

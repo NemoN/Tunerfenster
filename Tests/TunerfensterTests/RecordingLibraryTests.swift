@@ -56,6 +56,31 @@ private actor LibraryStub: RecordingLibraryAPI {
 }
 
 final class RecordingLibraryTests: XCTestCase {
+    @MainActor func testPlaybackTicksDuringSlowCatalogueRefreshAndStopsOnCancellation() async {
+        let ticks = expectation(description: "Three playback updates during a pending catalogue request")
+        ticks.expectedFulfillmentCount = 3
+        var waiting = false, updates = 0, requests = 0
+        let task = Task {
+            await RecordingPolling.run(playbackInterval: .milliseconds(20), catalogueInterval: .milliseconds(30)) {
+                if waiting {
+                    updates += 1
+                    if updates <= 3 { ticks.fulfill() }
+                }
+            } refreshCatalogue: {
+                requests += 1
+                waiting = true
+                try? await Task.sleep(for: .seconds(5))
+                waiting = false
+            }
+        }
+        await fulfillment(of: [ticks], timeout: 2)
+        task.cancel()
+        await task.value
+        XCTAssertGreaterThanOrEqual(updates, 3)
+        XCTAssertEqual(requests, 1)
+        XCTAssertFalse(waiting)
+    }
+
     @MainActor func testFailedStreamRequestsFreshTicketAndKeepsPosition() async throws {
         let suite = "Tunerfenster.Recovery.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

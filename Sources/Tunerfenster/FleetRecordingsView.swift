@@ -5,30 +5,42 @@ struct RecordingServerSource: Sendable {
     let name: String
     let api: API?
     var localScope: String? = nil
+    var timeZone: TimeZone = .autoupdatingCurrent
 }
 
 @MainActor
 final class FleetRecordingCatalogue: ObservableObject {
     static let localGroupID = "__local_recordings__"
-    final class Group: Identifiable {
+    final class Group: Identifiable, Equatable {
         let id: String
         let name: String
-        var items: [SavedRecording]
-        var roots: [RecordingStorage]
-        var remoteIDs: Set<String>
+        let items: [SavedRecording]
+        let roots: [RecordingStorage]
+        let remoteIDs: Set<String>
         let error: String?
         private let cache = RecordingListCache()
 
-        init(id: String, name: String, items: [SavedRecording], roots: [RecordingStorage], error: String?, remoteIDs: Set<String>? = nil) {
-            self.id = id; self.name = name; self.items = items; self.roots = roots; self.error = error
-            self.remoteIDs = remoteIDs ?? Set(items.map(\.id))
+        init(id: String, name: String, remote: [SavedRecording], local: [SavedRecording] = [], roots: [RecordingStorage], error: String?) {
+            self.id = id; self.name = name; self.roots = roots; self.error = error
+            let ids = Set(remote.map(\.id))
+            self.remoteIDs = ids
+            self.items = remote + local.filter { !ids.contains($0.id) }
         }
+
+        @MainActor convenience init(source: RecordingServerSource, library: RecordingLibrary, local: [SavedRecording]) {
+            let online = source.api != nil && library.configured
+            self.init(id: source.id, name: source.name, remote: online ? library.items : [], local: local,
+                      roots: online ? library.storageRoots : [],
+                      error: online ? library.error?.localizedDescription : L10n.text("managementDisconnected"))
+        }
+
+        static func == (lhs: Group, rhs: Group) -> Bool {
+            lhs === rhs || (lhs.id == rhs.id && lhs.name == rhs.name && lhs.items == rhs.items &&
+                lhs.roots == rhs.roots && lhs.remoteIDs == rhs.remoteIDs && lhs.error == rhs.error)
+        }
+
         func snapshot(sort: RecordingSort, search: String) -> RecordingListSnapshot {
             cache.snapshot(items: items, storageRoots: roots, sort: sort, search: search)
-        }
-        func replace(items: [SavedRecording], roots: [RecordingStorage], remoteIDs: Set<String>) {
-            guard items != self.items || roots != self.roots || remoteIDs != self.remoteIDs else { return }
-            self.items = items; self.roots = roots; self.remoteIDs = remoteIDs; cache.invalidate()
         }
     }
     private struct Result: Sendable {
@@ -43,14 +55,14 @@ final class FleetRecordingCatalogue: ObservableObject {
     private var localRevisions = [String: Int]()
     private var cachedColumns: (language: AppLanguage, format: ClockFormat, timeZone: String, value: RecordingMetadataColumns)?
 
-    func refresh(_ sources: [RecordingServerSource], background: Bool = false,
+    func refresh(_ sources: [RecordingServerSource], active: (id: String, library: RecordingLibrary)? = nil, background: Bool = false,
                  localRecordings: [String: [SavedRecording]] = [:], unmatched: [SavedRecording] = []) async {
         let token = UUID(); generation = token
         let revisions = localRevisions
         if !background || groups.isEmpty { loading = true }
         let offline = L10n.text("managementDisconnected")
         let results = await withTaskGroup(of: Result.self, returning: [Result].self) { group in
-            for source in sources {
+            for source in sources where source.id != active?.id {
                 group.addTask {
                     guard let api = source.api else { return Result(id: source.id, name: source.name, items: [], roots: [], error: offline) }
                     do {
@@ -74,6 +86,9 @@ final class FleetRecordingCatalogue: ObservableObject {
         guard generation == token, !Task.isCancelled else { return }
         let byID = Dictionary(uniqueKeysWithValues: results.map { ($0.id, $0) })
         var next = sources.compactMap { source -> Group? in
+            if let active, active.id == source.id {
+                return Group(source: source, library: active.library, local: localRecordings[source.id] ?? [])
+            }
             if localRevisions[source.id] != revisions[source.id], let existing = groups.first(where: { $0.id == source.id }) {
                 return existing
             }
@@ -84,27 +99,29 @@ final class FleetRecordingCatalogue: ObservableObject {
                 if item.fileDuration == nil { item.fileDuration = previous[item.id]?.fileDuration }
                 return item
             }
-            let existingIDs = Set(items.map(\.id))
-            let combined = items + (localRecordings[result.id] ?? []).filter { !existingIDs.contains($0.id) }
-            return Group(id: result.id, name: result.name, items: combined, roots: result.roots, error: result.error, remoteIDs: existingIDs)
+            return Group(id: result.id, name: result.name, remote: items, local: localRecordings[result.id] ?? [],
+                         roots: result.roots, error: result.error)
         }
         if !unmatched.isEmpty {
-            next.append(Group(id: Self.localGroupID, name: L10n.text("offlineTitle"), items: unmatched, roots: [], error: nil, remoteIDs: []))
+            next.append(Group(id: Self.localGroupID, name: L10n.text("offlineTitle"), remote: [], local: unmatched, roots: [], error: nil))
         }
-        let unchanged = next.count == groups.count && zip(next, groups).allSatisfy { pair in
-            pair.0.id == pair.1.id && pair.0.name == pair.1.name && pair.0.items == pair.1.items && pair.0.roots == pair.1.roots && pair.0.error == pair.1.error && pair.0.remoteIDs == pair.1.remoteIDs
+        if groups != next {
+            // Keep the prepared search data for servers whose catalogue did not change.
+            let previous = Dictionary(uniqueKeysWithValues: groups.map { ($0.id, $0) })
+            cachedColumns = nil
+            groups = next.map { group in
+                if let old = previous[group.id], old == group { return old }
+                return group
+            }
         }
-        if !unchanged { cachedColumns = nil; groups = next }
         if loading { loading = false }
     }
 
-    func replaceActive(id: String, items: [SavedRecording], roots: [RecordingStorage], remoteIDs: Set<String>? = nil) {
-        guard let group = groups.first(where: { $0.id == id }), group.error == nil,
-              group.items != items || group.roots != roots || (remoteIDs != nil && group.remoteIDs != remoteIDs) else { return }
-        localRevisions[id, default: 0] += 1
+    func replaceActive(_ group: Group) {
+        guard let index = groups.firstIndex(where: { $0.id == group.id }), groups[index] != group else { return }
+        localRevisions[group.id, default: 0] += 1
         cachedColumns = nil
-        objectWillChange.send()
-        group.replace(items: items, roots: roots, remoteIDs: remoteIDs ?? Set(items.map(\.id)))
+        groups[index] = group
     }
 
     func columns(sort: RecordingSort, search: String) -> RecordingMetadataColumns {
@@ -167,7 +184,10 @@ struct FleetRecordingsView: View {
         VStack(spacing: 10) {
             RecordingFilterBar(filters: $filters, sort: $sort,
                                channels: Set(snapshots.flatMap(\.channelNames)).sorted { $0.localizedStandardCompare($1) == .orderedAscending },
-                               count: results.values.reduce(0) { $0 + $1.count }) { reload = UUID() }
+                               count: results.values.reduce(0) { $0 + $1.count }) {
+                reload = UUID()
+                Task { await library.refresh() }
+            }
             Divider()
             librarySplit(results: results)
         }
@@ -180,7 +200,7 @@ struct FleetRecordingsView: View {
                 HStack {
                     Text(L10n.text("myRecordings")).font(.system(size: 15, weight: .bold))
                     Spacer()
-                    if catalogue.loading { ProgressView().controlSize(.small) }
+                    if catalogue.loading || library.loading { ProgressView().controlSize(.small) }
                 }.padding(.horizontal, 22).padding(.top, 13)
                 Divider().padding(.horizontal, 20)
                 if offline.downloadingID != nil {
@@ -227,7 +247,8 @@ struct FleetRecordingsView: View {
                     Label("\(group.name): \(group.error ?? "")", systemImage: "exclamationmark.triangle")
                         .font(.caption).foregroundStyle(ThemeColors.warning).padding(.horizontal, 12)
                 }
-                if catalogue.loading && catalogue.groups.isEmpty {
+                if (catalogue.loading && catalogue.groups.isEmpty) ||
+                    (library.loading && catalogue.groups.allSatisfy({ $0.items.isEmpty })) {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if !catalogue.groups.isEmpty && catalogue.groups.allSatisfy({ $0.error != nil && $0.items.isEmpty }) {
                     Text(L10n.text("managementAllUnavailable"))
@@ -297,17 +318,24 @@ struct FleetRecordingsView: View {
             RecordingPlayerView(library: library, playback: library.playback, monitor: fleet.active)
                 .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
         }
-        .task(id: sourceIdentity + "|" + refreshID.uuidString + reload.uuidString + "|" + language.language.rawValue) {
-            await catalogue.refresh(sources, localRecordings: localRecords, unmatched: unmatchedRecords.map(\.0))
+        .task(id: fleet.activeID + "|" + sourceIdentity + "|" + refreshID.uuidString + reload.uuidString + "|" + language.language.rawValue) {
+            let active = (id: fleet.activeID, library: library)
+            await catalogue.refresh(sources, active: active, localRecordings: localRecords, unmatched: unmatchedRecords.map(\.0))
+            guard !Task.isCancelled else { return }
             resolvePending()
             restoreSelection()
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(30)) } catch { return }
-                await catalogue.refresh(sources, background: true, localRecordings: localRecords, unmatched: unmatchedRecords.map(\.0))
+                await catalogue.refresh(sources, active: active, background: true, localRecordings: localRecords, unmatched: unmatchedRecords.map(\.0))
             }
+        }
+        .onChange(of: fleet.active.connected) { _, connected in
+            if connected && library.error != nil { Task { await library.refresh() } }
         }
         .onChange(of: library.items) { _, _ in syncActive() }
         .onChange(of: library.loading) { _, _ in syncActive() }
+        .onChange(of: library.storageRoots) { _, _ in syncActive() }
+        .onChange(of: library.error?.localizedDescription) { _, _ in syncActive() }
         .onChange(of: library.configured) { _, _ in syncActive() }
         .onChange(of: library.selected) { _, _ in restoreSelection() }
         .onChange(of: fleet.activeID) { _, id in
@@ -376,9 +404,9 @@ struct FleetRecordingsView: View {
     }
     private func syncActive() {
         guard library === fleet.active.recordings else { return }
-        if !library.loading && library.configured {
-            catalogue.replaceActive(id: fleet.activeID, items: library.displayItems.filter { !$0.id.hasPrefix("local-only:") }, roots: library.storageRoots,
-                                    remoteIDs: Set(library.items.map(\.id)))
+        if !library.loading, let source = sources.first(where: { $0.id == fleet.activeID }) {
+            let local = offline.localRecordings(scope: source.localScope).map(\.0)
+            catalogue.replaceActive(.init(source: source, library: library, local: local))
         }
         resolvePending(final: !library.loading)
         restoreSelection()

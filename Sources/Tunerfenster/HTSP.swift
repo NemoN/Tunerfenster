@@ -154,27 +154,45 @@ enum HTSPCommercials {
         Data(Insecure.SHA1.hash(data: Data(password.utf8) + challenge))
     }
 
-    static func recordingID(_ recording: SavedRecording, metadata: [[String: HTSPValue]]) throws -> Int64 {
-        let exact = metadata.filter { $0["idStr"]?.string?.lowercased() == recording.id.lowercased() }
-        if exact.count == 1, let id = exact.first?["id"]?.integer, (0...Int64(UInt32.max)).contains(id) { return id }
-        // TVHeadend 4.2 exposes only its native-endian short UUID. Confirm it
-        // against the recording's dates and channel, rather than guessing.
-        guard RecordingProgressOutbox.validUUID(recording.id) else { throw AppError.message("commercialRecordingMissing") }
-        let hex = Array(recording.id.prefix(8)), bytes = stride(from: 0, to: 8, by: 2).compactMap {
-            UInt32(String(hex[$0...($0 + 1)]), radix: 16)
+    private struct RecordingIndex {
+        typealias Entry = [String: HTSPValue]
+        var byID = [Int64: [Entry]]()
+        private var byUUID = [String: [Entry]]()
+
+        init(_ metadata: [Entry]) {
+            for entry in metadata {
+                if let id = entry["id"]?.integer { byID[id, default: []].append(entry) }
+                if let uuid = entry["idStr"]?.string { byUUID[uuid.lowercased(), default: []].append(entry) }
+            }
         }
-        let big = bytes.reduce(UInt32(0)) { ($0 << 8) | $1 } & 0x7fff_ffff
-        let little = bytes.reversed().reduce(UInt32(0)) { ($0 << 8) | $1 } & 0x7fff_ffff
-        let matches = metadata.filter { item in
-            guard item["idStr"] == nil, let id = item["id"]?.integer, [Int64(big), Int64(little)].contains(id),
+
+        func id(for recording: SavedRecording) throws -> Int64 {
+            if let exact = byUUID[recording.id.lowercased()], exact.count == 1,
+               let id = exact[0]["id"]?.integer, UInt32(exactly: id) != nil { return id }
+            // TVHeadend 4.2 exposes a native-endian short UUID. Check both byte orders
+            // against the dates and channel, and reject ambiguous matches.
+            guard RecordingProgressOutbox.validUUID(recording.id),
+                  let prefix = UInt32(recording.id.prefix(8), radix: 16),
                   let start = recording.start, let stop = recording.stop,
-                  item["start"]?.integer.map({ Double($0) == start }) == true,
-                  item["stop"]?.integer.map({ Double($0) == stop }) == true,
-                  let channel = recording.channelname, !channel.isEmpty, item["channelName"]?.string == channel else { return false }
-            return true
+                  let channel = recording.channelname, !channel.isEmpty else { throw AppError.message("commercialRecordingMissing") }
+            let big = Int64(prefix & 0x7fff_ffff)
+            let little = Int64(prefix.byteSwapped & 0x7fff_ffff)
+            var match: Int64?
+            for id in big == little ? [big] : [big, little] {
+                for entry in byID[id] ?? [] where entry["idStr"] == nil &&
+                    entry["start"]?.integer.map(Double.init) == start && entry["stop"]?.integer.map(Double.init) == stop &&
+                    entry["channelName"]?.string == channel {
+                    guard match == nil else { throw AppError.message("commercialRecordingMissing") }
+                    match = id
+                }
+            }
+            guard let match else { throw AppError.message("commercialRecordingMissing") }
+            return match
         }
-        guard matches.count == 1, let id = matches.first?["id"]?.integer else { throw AppError.message("commercialRecordingMissing") }
-        return id
+    }
+
+    static func recordingID(_ recording: SavedRecording, metadata: [[String: HTSPValue]]) throws -> Int64 {
+        try RecordingIndex(metadata).id(for: recording)
     }
 
     static func breaks(_ response: [String: HTSPValue]) throws -> [CommercialBreak] {
@@ -215,11 +233,11 @@ enum HTSPCommercials {
     }
 
     static func fileDurations(recordings: [SavedRecording], metadata: [[String: HTSPValue]]) -> [String: Double] {
-        let entries = Dictionary(grouping: metadata, by: { $0["id"]?.integer })
+        let index = RecordingIndex(metadata)
         var result = [String: Double]()
         for recording in recordings {
-            guard let id = try? recordingID(recording, metadata: metadata),
-                  let matches = entries[id], matches.count == 1,
+            guard let id = try? index.id(for: recording),
+                  let matches = index.byID[id], matches.count == 1,
                   let duration = fileDuration(matches[0]) else { continue }
             result[recording.id] = duration
         }

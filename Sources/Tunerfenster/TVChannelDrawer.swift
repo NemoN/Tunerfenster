@@ -67,6 +67,7 @@ final class TVChannelDrawer: ObservableObject {
     var savedSide: TVChannelDrawerPlacement.Side? {
         defaults.string(forKey: Self.sideKey).flatMap(TVChannelDrawerPlacement.Side.init(rawValue:))
     }
+    static let preferredSideKey = "tvChannelListPreferredSide"
     private static let sideKey = "tvChannelDrawerSide"
     private let defaults: UserDefaults
     private var panel: DrawerPanel?
@@ -134,6 +135,7 @@ final class TVChannelDrawer: ObservableObject {
                 if let parent { self?.reposition(at: parent) }
             }
         })
+        defaults.set(requestedSide.rawValue, forKey: Self.preferredSideKey)
         defaults.set(requestedSide.rawValue, forKey: Self.sideKey)
         return true
     }
@@ -254,7 +256,7 @@ struct TVChannelGroupButton: View {
     }
 }
 
-private struct TVChannelGroupView: View {
+struct TVChannelGroupView: View {
     @ObservedObject var monitor: Monitor
     @ObservedObject private var language = LanguageStore.shared
     @State private var failedLogos = Set<String>()

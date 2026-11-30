@@ -104,6 +104,11 @@ final class CommercialTests: XCTestCase {
         XCTAssertEqual(try HTSPCommercials.recordingID(item, metadata: [base]), 0x78563412)
         var big = base; big["id"] = .integer(0x12345678)
         XCTAssertEqual(try HTSPCommercials.recordingID(item, metadata: [big]), 0x12345678)
+        XCTAssertThrowsError(try HTSPCommercials.recordingID(item, metadata: [big, base]))
+        let symmetric = SavedRecording(uuid: "ab1212ab000000000000000000000000", channelname: "Fixture TV", start: 100, stop: 200)
+        var sameByteOrder = base
+        sameByteOrder["id"] = .integer(0x2b1212ab)
+        XCTAssertEqual(try HTSPCommercials.recordingID(symmetric, metadata: [sameByteOrder]), 0x2b1212ab)
         var wrong = base; wrong["start"] = .integer(99)
         XCTAssertThrowsError(try HTSPCommercials.recordingID(item, metadata: [wrong]))
         wrong = base; wrong["idStr"] = .string(String(repeating: "f", count: 32))

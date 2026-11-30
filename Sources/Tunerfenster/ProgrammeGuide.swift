@@ -1,6 +1,6 @@
 import Foundation
 
-struct GuideTag: Decodable, Identifiable, Sendable {
+struct GuideTag: Decodable, Identifiable, Equatable, Sendable {
     let key: String
     let val: String
     var id: String { key }
@@ -50,12 +50,19 @@ struct GuideQuery: Equatable, Sendable {
     var title = ""
     var nowOnly = false
 
-    func includes(_ event: Programme, calendar: Calendar = .current) -> Bool {
-        guard event.stop > event.start, channel.isEmpty || event.channelUuid == channel else { return false }
-        guard !nowOnly else { return true }
+    private func dayBounds(calendar: Calendar) -> Range<TimeInterval> {
         let start = calendar.startOfDay(for: day)
         let end = calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86400)
-        return event.stop > start.timeIntervalSince1970 && event.start < end.timeIntervalSince1970
+        return start.timeIntervalSince1970..<end.timeIntervalSince1970
+    }
+
+    func eventFilter(calendar: Calendar = .current) -> (Programme) -> Bool {
+        let bounds = nowOnly ? nil : dayBounds(calendar: calendar)
+        return { event in
+            guard event.stop > event.start, channel.isEmpty || event.channelUuid == channel else { return false }
+            guard let bounds else { return true }
+            return event.stop > bounds.lowerBound && event.start < bounds.upperBound
+        }
     }
 
     func items(language: AppLanguage, offset: Int, calendar: Calendar = .current) -> [URLQueryItem] {
@@ -64,23 +71,17 @@ struct GuideQuery: Equatable, Sendable {
                      URLQueryItem(name: "start", value: String(offset)), URLQueryItem(name: "limit", value: "500")]
         if nowOnly {
             items.append(URLQueryItem(name: "mode", value: "now"))
-        } else {
-            let start = calendar.startOfDay(for: day)
-            let end = calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86400)
-            let filters: [[String: Any]] = [
-                ["field": "stop", "type": "numeric", "comparison": "gt", "value": Int(start.timeIntervalSince1970)],
-                ["field": "start", "type": "numeric", "comparison": "lt", "value": Int(end.timeIntervalSince1970)]
-            ]
-            if let data = try? JSONSerialization.data(withJSONObject: filters, options: [.sortedKeys]),
-               let json = String(data: data, encoding: .utf8) {
-                items.append(URLQueryItem(name: "filter", value: json))
-            }
-        }
+        } else { items.append(Self.timeFilter(dayBounds(calendar: calendar))) }
         if !channel.isEmpty { items.append(URLQueryItem(name: "channel", value: channel)) }
         if !tag.isEmpty { items.append(URLQueryItem(name: "channelTag", value: tag)) }
         let query = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !query.isEmpty { items.append(URLQueryItem(name: "title", value: NSRegularExpression.escapedPattern(for: query))) }
         return items
+    }
+
+    static func timeFilter(_ bounds: Range<TimeInterval>) -> URLQueryItem {
+        let filter = #"[{"field":"stop","type":"numeric","comparison":"gt","value":\#(Int(bounds.lowerBound))},{"field":"start","type":"numeric","comparison":"lt","value":\#(Int(bounds.upperBound))}]"#
+        return URLQueryItem(name: "filter", value: filter)
     }
 }
 
@@ -140,22 +141,47 @@ enum GuideRecordingStatus: Equatable {
 }
 
 struct GuideRecordingIndex: Equatable {
-    private var byEvent = [String: GuideRecordingStatus]()
+    private enum EventKey: Hashable {
+        case broadcast(channel: String, id: Int)
+        case recording(channel: String, uuid: String)
+        case airtime(channel: String, start: TimeInterval, stop: TimeInterval)
+    }
+
+    private var byEvent = [EventKey: GuideRecordingStatus]()
     private var byUUID = [String: GuideRecordingStatus]()
+    private var linkedRules = [EventKey: Set<String>]()
 
     init(entries: [RecordingEntry]) {
         for entry in entries {
             guard let status = GuideRecordingStatus(state: entry.sched_status), !entry.uuid.isEmpty else { continue }
             byUUID[entry.uuid] = status
-            if let channel = entry.channel, let broadcast = entry.broadcast, broadcast > 0 {
-                let key = "\(channel)/\(broadcast)"
-                if byEvent[key] != .recording { byEvent[key] = status }
+            guard let channel = entry.channel, !channel.isEmpty else { continue }
+            if (entry.broadcast ?? 0) == 0, let ruleID = entry.autorec, !ruleID.isEmpty {
+                linkedRules[.recording(channel: channel, uuid: entry.uuid), default: []].insert(ruleID)
             }
+            let key: EventKey
+            if let broadcast = entry.broadcast, broadcast > 0 {
+                key = .broadcast(channel: channel, id: broadcast)
+            } else if let start = entry.start, let stop = entry.stop, stop > start {
+                // A timer can lose its EPG link. Match the scheduled times, which exclude DVR padding.
+                key = .airtime(channel: channel, start: start, stop: stop)
+            } else { continue }
+            if let ruleID = entry.autorec, !ruleID.isEmpty { linkedRules[key, default: []].insert(ruleID) }
+            if byEvent[key] != .recording { byEvent[key] = status }
         }
     }
 
+    func autoTimerIDs(for event: Programme) -> Set<String> {
+        let broadcast = linkedRules[.broadcast(channel: event.channelUuid, id: event.id)] ?? []
+        let byTime = linkedRules[.airtime(channel: event.channelUuid, start: event.start, stop: event.stop)] ?? []
+        let byRecording = event.dvrUuid.flatMap { linkedRules[.recording(channel: event.channelUuid, uuid: $0)] } ?? []
+        return broadcast.union(byTime).union(byRecording)
+    }
+
     func status(for event: Programme) -> GuideRecordingStatus? {
-        byEvent["\(event.channelUuid)/\(event.id)"] ?? event.dvrUuid.flatMap { byUUID[$0] }
+        byEvent[.broadcast(channel: event.channelUuid, id: event.id)]
+            ?? event.dvrUuid.flatMap { byUUID[$0] }
+            ?? byEvent[.airtime(channel: event.channelUuid, start: event.start, stop: event.stop)]
     }
 
     static func status(for event: Programme, index: GuideRecordingIndex?) -> GuideRecordingStatus? {
@@ -325,6 +351,11 @@ final class ProgrammeGuideModel: ObservableObject {
         return age >= 0 && age < cacheLifetime ? page : nil
     }
 
+    func eventCount(for query: GuideQuery) -> Int {
+        if loadedQuery == query { return events.count }
+        return events.lazy.filter(query.eventFilter()).count
+    }
+
     func timeline(for day: Date, window: GuideTimelineWindow? = nil) -> GuideTimeline {
         if let cachedTimeline, cachedWindow == window, Calendar.current.isDate(cachedTimeline.day, inSameDayAs: day) { return cachedTimeline }
         let result = GuideTimeline(day: day, events: events, channels: channels, window: window)
@@ -351,7 +382,7 @@ final class ProgrammeGuideModel: ObservableObject {
             } else {
                 let found = try await api.guideEvents(query: query, language: language)
                 guard token == revision, !Task.isCancelled else { return }
-                selectedEvents = found.filter { query.includes($0) }
+                selectedEvents = found.filter(query.eventFilter(calendar: calendar))
                 if !query.nowOnly {
                     pages[selectedDay] = selectedEvents
                     pageDates[selectedDay] = clock()
@@ -371,7 +402,7 @@ final class ProgrammeGuideModel: ObservableObject {
                     group.addTask {
                         do {
                             let found = try await api.guideEvents(query: neighbour, language: language)
-                            return (adjacent, found.filter { neighbour.includes($0) })
+                            return (adjacent, found.filter(neighbour.eventFilter(calendar: calendar)))
                         } catch { return (adjacent, nil) }
                     }
                 }
@@ -394,10 +425,14 @@ final class ProgrammeGuideModel: ObservableObject {
         self.tags = tags
     }
 
+    private var indexRequest = UUID()
+
     func refreshRecordingIndex(api: API) async {
+        let request = UUID()
+        indexRequest = request
         do {
             let entries: [RecordingEntry] = try await api.all("dvr/entry/grid_upcoming")
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, request == indexRequest else { return }
             let index = GuideRecordingIndex(entries: entries)
             if recordingIndex != index { recordingIndex = index }
         } catch {
@@ -420,19 +455,36 @@ final class ProgrammeGuideModel: ObservableObject {
                 throw AppError.message("recordingNotConfigured")
             }
             let uuid = try await api.recordProgramme(eventID: fresh.id, profileID: profile.uuid)
-            if updateLoadedEvents, let index = events.firstIndex(where: { $0.id == event.id && $0.channelUuid == event.channelUuid }) {
-                events[index].dvrUuid = uuid
-                events[index].dvrState = "scheduled"
-                if let day = loadedQuery.map({ Calendar.current.startOfDay(for: $0.day) }),
-                   let pageIndex = pages[day]?.firstIndex(where: { $0.id == event.id && $0.channelUuid == event.channelUuid }) {
-                    pages[day]?[pageIndex].dvrUuid = uuid
-                    pages[day]?[pageIndex].dvrState = "scheduled"
-                }
-            }
             var scheduled = fresh
             scheduled.dvrUuid = uuid
             scheduled.dvrState = "scheduled"
+            if updateLoadedEvents { updateRecordingState(scheduled) }
             return scheduled
         } catch { actionError = .context("recordingFailed", .wrapping(error)); return nil }
     }
+
+    func cancelSchedule(_ event: Programme, api: API, updateLoadedEvents: Bool = true) async -> Programme? {
+        guard pending.insert(event.id).inserted else { return nil }
+        actionError = nil
+        defer { pending.remove(event.id) }
+        do {
+            try await api.cancelPlannedRecording(for: event)
+            var updated = event
+            updated.dvrState = nil
+            updated.dvrUuid = nil
+            if updateLoadedEvents { updateRecordingState(updated) }
+            return updated
+        } catch { actionError = .wrapping(error); return nil }
+    }
+
+    private func updateRecordingState(_ event: Programme) {
+        func update(_ entries: inout [Programme]) {
+            guard let i = entries.firstIndex(where: { $0.id == event.id && $0.channelUuid == event.channelUuid }) else { return }
+            entries[i].dvrUuid = event.dvrUuid
+            entries[i].dvrState = event.dvrState
+        }
+        update(&events)
+        for day in Array(pages.keys) { update(&pages[day, default: []]) }
+    }
+
 }

@@ -8,6 +8,7 @@ struct ProgrammeGuideView: View {
     @StateObject private var model = ProgrammeGuideModel()
     var refreshTrigger: UUID = UUID()
     var guideServerID: String
+    var timeZoneForServer: (String) -> TimeZone
     var compact = false
     var liveStream: ServerFleet.GuideStream? = nil
     var hasLiveStream = false
@@ -23,6 +24,12 @@ struct ProgrammeGuideView: View {
     @State private var liveProgramme: GuideSelectedProgramme?
     @State private var liveSelected = false
     @State private var followsLiveProgramme = false
+    private struct Cancellation {
+        let selection: GuideSelectedProgramme
+        let api: API
+    }
+    @State private var cancellation: Cancellation?
+    @State private var confirmingCancellation = false
     @State private var filterError: String?
     @State private var refreshID = UUID()
     @State private var navigation = GuideNavigation(target: Date(), isToday: true)
@@ -58,6 +65,12 @@ struct ProgrammeGuideView: View {
                 .padding(.top, 4)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .confirmationDialog(L10n.text("cancelPlannedConfirm"), isPresented: $confirmingCancellation, presenting: cancellation) { request in
+            Button(L10n.text("cancelPlannedAction"), role: .destructive) {
+                changeSchedule(request.selection, api: request.api, cancel: true)
+            }
+            Button(L10n.text("cancel"), role: .cancel) {}
+        } message: { request in Text(request.selection.event.title ?? L10n.text("programmeUntitled")) }
         .onChange(of: refreshTrigger) { _, _ in refreshGuide() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
             updateClock(afterWake: true)
@@ -172,6 +185,17 @@ struct ProgrammeGuideView: View {
                         } else if event.hasRecording {
                             Label(L10n.text("guideScheduled"), systemImage: "record.circle")
                         }
+                        if let sourceMonitor, sourceMonitor.connected, let api = sourceMonitor.programmeAPI {
+                            let sameServer = selection.serverID == guideServerID
+                            let options = sameServer && sourceChannel != nil ? AutoTimerChannelOptions(channels: model.channels, tags: model.tags) : nil
+                            GuideAutoTimerControls(selection: selection, api: api, channel: sourceChannel, cachedOptions: options,
+                                                   timeZone: timeZoneForServer(selection.serverID), guideIndex: sameServer ? model.recordingIndex : nil, usesGuideIndex: sameServer,
+                                                   refreshID: refreshID) {
+                                if sameServer { Task { await model.refreshRecordingIndex(api: api) } }
+                            }.id(ObjectIdentifier(api))
+                        }
+                        ProgrammeArtwork(api: sourceMonitor?.connected == true ? sourceMonitor?.programmeAPI : nil,
+                                         references: event.imageReferences)
                         if let detail = event.details { Text(detail).font(.system(size: 14)).lineSpacing(1.5).textSelection(.enabled) }
                         if let error = model.actionError { Text(error.localizedDescription).foregroundStyle(ThemeColors.warning) }
                         if selection.serverID == guideServerID,
@@ -205,26 +229,40 @@ struct ProgrammeGuideView: View {
 
     @ViewBuilder private func futureRecordingControls(_ event: Programme, selection: GuideSelectedProgramme,
                                                       sourceMonitor: Monitor?) -> some View {
-        if event.hasRecording || (selection.serverID == guideServerID &&
-                                  GuideRecordingIndex.status(for: event, index: model.recordingIndex) == .scheduled) {
-            Label(L10n.text("guideScheduled"), systemImage: "record.circle")
+        let index = selection.serverID == guideServerID ? model.recordingIndex : nil
+        let status = GuideRecordingIndex.status(for: event, index: index)
+        let scheduled = status == .scheduled || (index == nil && event.hasRecording && status == nil)
+        if status == .recording {
+            Label(L10n.text("recordingInProgress"), systemImage: "record.circle")
         } else {
+            if scheduled { Label(L10n.text("guideScheduled"), systemImage: "record.circle") }
             Button {
                 guard let api = sourceMonitor?.programmeAPI else { return }
-                Task {
-                    if let updated = await model.schedule(event, api: api, language: language.language,
-                                                          updateLoadedEvents: selection.serverID == guideServerID),
-                       liveProgramme?.serverID == selection.serverID, liveProgramme?.event.id == event.id {
-                        liveProgramme = GuideSelectedProgramme(event: updated, serverID: selection.serverID,
-                                                              channelName: selection.channelName)
-                    }
-                    if selection.serverID == guideServerID { await model.refreshRecordingIndex(api: api) }
-                }
+                if scheduled {
+                    cancellation = Cancellation(selection: selection, api: api)
+                    confirmingCancellation = true
+                } else { changeSchedule(selection, api: api, cancel: false) }
             } label: {
-                Label(L10n.text("guideRecord"), systemImage: "record.circle")
+                Label(L10n.text(scheduled ? "cancelPlannedAction" : "guideRecord"), systemImage: scheduled ? "calendar.badge.minus" : "record.circle")
             }
-            .buttonStyle(RecordingButtonStyle(color: ThemeColors.recording))
+            .buttonStyle(WorkspaceButtonStyle(prominent: !scheduled))
             .disabled(model.pending.contains(event.id) || sourceMonitor?.programmeAPI == nil || sourceMonitor?.connected != true)
+        }
+    }
+
+    private func changeSchedule(_ selection: GuideSelectedProgramme, api: API, cancel: Bool) {
+        let sameServer = selection.serverID == guideServerID
+        Task {
+            let updated: Programme?
+            if cancel {
+                updated = await model.cancelSchedule(selection.event, api: api, updateLoadedEvents: sameServer)
+            } else {
+                updated = await model.schedule(selection.event, api: api, language: language.language, updateLoadedEvents: sameServer)
+            }
+            if let updated, liveProgramme?.serverID == selection.serverID, liveProgramme?.event.id == updated.id {
+                liveProgramme = GuideSelectedProgramme(event: updated, serverID: selection.serverID, channelName: selection.channelName)
+            }
+            if sameServer { await model.refreshRecordingIndex(api: api) }
         }
     }
 
@@ -355,7 +393,7 @@ struct ProgrammeGuideView: View {
 
     private var refreshAndCount: some View {
         HStack(spacing: 8) {
-            Text(L10n.text("guideCount", String(model.events.filter { query.includes($0) }.count)))
+            Text(L10n.text("guideCount", String(model.eventCount(for: query))))
                 .font(.system(size: 12)).foregroundStyle(Color(nsColor: WorkspacePalette.secondary)).fixedSize()
             Button(action: refreshGuide) { Image(systemName: "arrow.clockwise") }
                 .help(L10n.text("refresh")).accessibilityLabel(L10n.text("refresh"))

@@ -28,29 +28,7 @@ struct PollingSettingsView: View {
             .accessibilityLabel(L10n.text("statusPollingInterval"))
             .accessibilityValue(L10n.text("seconds", String(monitor.pollingSeconds)))
             Text(L10n.text("statusPollingNote")).font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
-    }
-}
-
-struct PollingIntervalMenu: View {
-    @ObservedObject var monitor: Monitor
-    let openSettings: () -> Void
-
-    var body: some View {
-        Menu {
-            Picker(L10n.text("statusPollingInterval"), selection: Binding(get: { monitor.pollingSeconds }, set: { monitor.setPollingSeconds($0) })) {
-                ForEach(Array(Set(PollingInterval.presets + [monitor.pollingSeconds])).sorted(), id: \.self) { seconds in
-                    Text(L10n.text("seconds", String(seconds))).tag(seconds)
-                }
-            }
-            Divider()
-            Button(L10n.text("customInterval"), action: openSettings)
-        } label: {
-            Text(L10n.text("pollingEvery", String(monitor.pollingSeconds)))
-        }
-        .menuStyle(.borderlessButton).fixedSize()
-        .help(L10n.text("statusPollingInterval"))
-        .accessibilityLabel(L10n.text("statusPollingInterval"))
-        .accessibilityValue(L10n.text("seconds", String(monitor.pollingSeconds)))
     }
 }

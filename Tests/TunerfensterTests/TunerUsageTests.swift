@@ -7,6 +7,44 @@ final class TunerUsageTests: XCTestCase {
               previews: [], hasEPG: false, unresolvedTV: false)
     }
 
+    private func usageRows(bps: Double?, cc: Int?, subscriptions: Int = 1) -> [TunerUsage] {
+        let input = Input(uuid: "frontend", input: "Tuner #1", subs: subscriptions, bps: bps, cc: cc)
+        let tuner = Tuner(input: input, previews: [], hasEPG: false, unresolvedTV: false)
+        return TunerUsage.overview(tuners: [tuner], subscriptions: [])
+    }
+
+    func testTotalsCountEachOccupiedInputOnceAndKeepIdenticalNamesOnSeparateServers() {
+        let first = usageRows(bps: 1_040_000, cc: 3, subscriptions: 4)
+        let second = usageRows(bps: 1_040_000, cc: 5)
+        let idle = usageRows(bps: 8_000_000, cc: 90, subscriptions: 0)
+        let totals = TunerUsageTotals(rows: first + second + idle)
+        XCTAssertEqual(totals.bitsPerSecond, 2_080_000)
+        XCTAssertEqual(totals.continuityErrors, 8)
+        XCTAssertFalse(totals.partialRate)
+        XCTAssertFalse(totals.partialErrors)
+        XCTAssertEqual(TunerUsageTotals(rows: second).continuityErrors, 5)
+    }
+
+    func testTotalsDistinguishZeroFromMissingAndMarkEachPartialColumn() {
+        let empty = TunerUsageTotals(rows: [])
+        XCTAssertEqual(empty.bitsPerSecond, 0)
+        XCTAssertEqual(empty.continuityErrors, 0)
+        let unknown = TunerUsageTotals(rows: usageRows(bps: .nan, cc: -1))
+        XCTAssertNil(unknown.bitsPerSecond)
+        XCTAssertNil(unknown.continuityErrors)
+        let measuredZero = usageRows(bps: 0, cc: 0)
+        let missingRate = TunerUsageTotals(rows: measuredZero + usageRows(bps: nil, cc: 4))
+        XCTAssertEqual(missingRate.bitsPerSecond, 0)
+        XCTAssertEqual(missingRate.continuityErrors, 4)
+        XCTAssertTrue(missingRate.partialRate)
+        XCTAssertFalse(missingRate.partialErrors)
+        let missingErrors = TunerUsageTotals(rows: measuredZero + usageRows(bps: 12, cc: nil))
+        XCTAssertEqual(missingErrors.bitsPerSecond, 12)
+        XCTAssertEqual(missingErrors.continuityErrors, 0)
+        XCTAssertFalse(missingErrors.partialRate)
+        XCTAssertTrue(missingErrors.partialErrors)
+    }
+
     func testUsageKindsUseServerMarkersAndKeepUnrecognisedUsesSeparate() {
         XCTAssertEqual(Subscription(id: 1, channel: "News", title: "HTTP").usageKind, .tv)
         XCTAssertEqual(Subscription(id: 2, channel: "News", title: "DVR: Evening news").usageKind, .recording)
@@ -54,6 +92,31 @@ final class TunerUsageTests: XCTestCase {
         XCTAssertEqual(result[0].subscriptions.map(\.id), [1])
         XCTAssertEqual(result[0].unassignedCount, 2)
         XCTAssertTrue(TunerUsage.overview(tuners: [], subscriptions: subscriptions).isEmpty)
+    }
+
+    func testLogoUsesSubscriptionServiceEvenWithDuplicateNamesAndSlashesInTheInputName() {
+        let input = tuner("Adapter DVB-S/S2 #1", subscribers: 1).input
+        let service = Service(uuid: "sat", network: "Sat", multiplex: "Mux", svcname: "Service A")
+        let channels = [Channel(uuid: "cable", name: "News", services: ["cable"]),
+                        Channel(uuid: "sat", name: "News", services: ["sat"])]
+        var subscription = Subscription(id: 1, service: input.input + "/" + service.path, client: previewClient)
+        XCTAssertEqual(subscription.usageChannel(on: input, services: [service], channels: channels)?.uuid, "sat")
+        let aliases = channels + [Channel(uuid: "other", name: "Regional", services: ["sat"])]
+        XCTAssertNil(subscription.usageChannel(on: input, services: [service], channels: aliases))
+        subscription.channel = "Regional"
+        XCTAssertEqual(subscription.usageChannel(on: input, services: [service], channels: aliases)?.uuid, "other")
+        subscription.channel = "Unrelated"
+        XCTAssertNil(subscription.usageChannel(on: input, services: [service], channels: aliases))
+    }
+
+    func testLogoNameFallbackRequiresAnUnambiguousChannelAndSkipsRawSubscriptions() {
+        let input = tuner("Tuner", subscribers: 1).input
+        let news = Channel(uuid: "news", name: "News")
+        var subscription = Subscription(id: 1, channel: "News", service: "Tuner/Sat/Mux/News")
+        XCTAssertEqual(subscription.usageChannel(on: input, services: [], channels: [news]), news)
+        XCTAssertNil(subscription.usageChannel(on: input, services: [], channels: [news, Channel(uuid: "b", name: "News")]))
+        subscription.service = "Tuner/Sat/Mux/Raw PID Subscription"
+        XCTAssertNil(subscription.usageChannel(on: input, services: [], channels: [news]))
     }
 
     func testRecordingMarkersUseActiveDVRSubscriptionsOnTheCorrectInput() {

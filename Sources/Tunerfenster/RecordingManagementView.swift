@@ -7,21 +7,20 @@ struct RecordingManagementView: View {
     let showServerNames: Bool
     let section: RecordingManagementSection
     let refreshID: UUID
+    let openSection: (RecordingWorkspaceSection) -> Void
     @StateObject private var model = RecordingManagementModel()
     @State private var selection: RecordingServerItemID?
+    private struct LinkedItem {
+        let id: RecordingServerItemID
+        let section: RecordingWorkspaceSection
+    }
+    @State private var linkedItem: LinkedItem?
     @State private var search = ""
-    @State private var editing = false
     @State private var cancelling = false
     @State private var cancellation: Cancellation?
-    @State private var creating = false
-    @State private var start = Date()
-    @State private var stop = Date()
-    @State private var ruleTitle = ""
-    @State private var ruleChannel = ""
-    @State private var ruleEnabled = true
+    @State private var creationID: UUID?
     @State private var ruleServerID = ""
     @State private var localRefreshID = UUID()
-    @State private var formToken = UUID()
 
     private struct Row: Identifiable {
         let serverID: String
@@ -30,7 +29,7 @@ struct RecordingManagementView: View {
         let rule: AutoRecordingRule?
         let channelName: String?
         var id: RecordingServerItemID { .init(serverID: serverID, itemID: recording?.id ?? rule?.id ?? "") }
-        var name: String { recording?.name ?? (rule?.title?.isEmpty == false ? rule!.title! : L10n.text("ruleUntitled")) }
+        var name: String { recording?.name ?? rule?.displayTitle ?? L10n.text("ruleUntitled") }
     }
     private struct Cancellation {
         let id: RecordingServerItemID
@@ -48,10 +47,13 @@ struct RecordingManagementView: View {
         let items = visibleGroups.flatMap { group -> [Row] in
             if section == .rules {
                 return group.rules.map { rule in
-                    let channelName = (rule.channel ?? "").isEmpty ? L10n.text("guideAllChannels") :
-                        group.channels.first { $0.uuid == rule.channel }?.name ?? L10n.text("managementUnknownChannel")
+                    let channel = rule.channel.flatMap { id in id.isEmpty ? nil :
+                        group.channelOptions?.channels.first { $0.uuid == id }?.name ?? L10n.text("managementUnknownChannel") }
+                    let tag = rule.tag.flatMap { id in id.isEmpty ? nil :
+                        group.channelOptions?.tags.first { $0.key == id }?.val ?? L10n.text("ruleUnknownGroup") }
+                    let channelName = [tag, channel].compactMap { $0 }.joined(separator: " · ")
                     return Row(serverID: group.id, serverName: group.name, recording: nil, rule: rule,
-                        channelName: channelName)
+                        channelName: channelName.isEmpty ? L10n.text("guideAllChannels") : channelName)
                 }
             }
             return group.recordings.map { Row(serverID: group.id, serverName: group.name, recording: $0, rule: nil, channelName: $0.channelname) }
@@ -77,89 +79,44 @@ struct RecordingManagementView: View {
     }
     private var selectedRow: Row? { rows.first { $0.id == selection } }
     private var recording: SavedRecording? { selectedRow?.recording }
-    private var rule: AutoRecordingRule? { selectedRow?.rule }
-    private var targetServerID: String { creating ? ruleServerID : selectedRow?.serverID ?? "" }
-    private var targetAPI: API? { sources.first { $0.id == targetServerID }?.api }
-    private var targetChannels: [Channel] { model.groups.first { $0.id == targetServerID }?.channels ?? [] }
-    private var targetChannelsAvailable: Bool {
-        guard let group = visibleGroups.first(where: { $0.id == targetServerID }) else { return false }
-        return group.error == nil
-    }
+    private var targetAPI: API? { sources.first { $0.id == selectedRow?.serverID }?.api }
     private var activeSources: [RecordingServerSource] { sources.filter { $0.api != nil } }
 
     var body: some View {
-        RecordingSplitView(name: "TunerfensterRecordingsV1", isVertical: true, minimumFirst: 280, minimumSecond: 320) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text(section == .rules ? L10n.text("management_autoTimers") : section.title).font(.headline)
-                    Spacer(minLength: 0)
-                    if model.loading { ProgressView().controlSize(.small) }
-                    if section == .rules {
-                        Button { beginNewRule() } label: { Image(systemName: "plus") }
-                            .help(L10n.text("ruleCreate")).accessibilityLabel(L10n.text("ruleCreate"))
-                            .disabled(activeSources.isEmpty || model.loading)
-                    }
-                    Button { localRefreshID = UUID() } label: { Image(systemName: "arrow.clockwise") }
-                        .help(L10n.text("refresh")).accessibilityLabel(L10n.text("refresh"))
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                WorkspaceSearch(title: L10n.text("managementSearch"), text: $search).frame(maxWidth: 395)
+                Spacer(minLength: 4)
+                if section == .rules {
+                    Button { beginNewRule() } label: { Label(L10n.text("ruleCreate"), systemImage: "plus") }
                         .disabled(activeSources.isEmpty || model.loading)
-                    Text(String(rows.count)).foregroundStyle(.secondary).monospacedDigit()
-                }.padding(.horizontal, 12).padding(.top, 12)
-                TextField(L10n.text("managementSearch"), text: $search)
-                    .textFieldStyle(.roundedBorder).padding(.horizontal, 12)
-                if let error = model.error {
-                    Label(error.localizedDescription, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(ThemeColors.warning).font(.callout).padding(.horizontal, 12)
                 }
-                ForEach(visibleGroups.filter { $0.error != nil }) { group in
-                    Label(showServerNames ? "\(group.name): \(group.error ?? "")" : group.error ?? "", systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(ThemeColors.warning).font(.caption).padding(.horizontal, 12)
-                }
-                if activeSources.isEmpty {
-                    empty("managementDisconnected", symbol: "wifi.slash")
-                } else if (model.loading && visibleGroups.isEmpty) || model.loadedSection != section {
-                    ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if !visibleGroups.isEmpty && visibleGroups.allSatisfy({ $0.error != nil && $0.recordings.isEmpty && $0.rules.isEmpty }) {
-                    empty("managementAllUnavailable", symbol: "exclamationmark.triangle")
-                } else if filteredRows.isEmpty {
-                    empty(search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "managementEmpty_" + section.rawValue : "managementNoResults",
-                          symbol: section == .rules ? "repeat" : "calendar")
-                } else {
-                    List(selection: $selection) {
-                        ForEach(filteredRows) { row in
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack {
-                                    Text(row.name).lineLimit(1)
-                                    Spacer(minLength: 4)
-                                    if row.recording?.isRunning == true {
-                                        Image(systemName: "circle.fill").font(.system(size: 8)).foregroundStyle(ThemeColors.recording)
-                                            .help(L10n.text("recordingInProgress"))
-                                    } else if row.recording != nil {
-                                        Image(systemName: section == .planned ? "clock" : "exclamationmark.triangle")
-                                            .foregroundStyle(section == .failed ? ThemeColors.warning : .secondary)
-                                            .help(L10n.text(section == .planned ? "guideScheduled" : "management_failed"))
-                                    }
-                                    if row.rule?.enabled == false { Text(L10n.text("ruleDisabled")).foregroundStyle(.secondary) }
-                                }
-                                Text([row.channelName, row.recording?.dateLabel, showServerNames ? row.serverName : nil]
-                                    .compactMap { $0 }.joined(separator: " · "))
-                                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                            }.tag(row.id)
-                        }
-                    }.listStyle(.inset).scrollContentBackground(.hidden)
-                }
-            }
-            .frame(minWidth: 280, idealWidth: 620, maxWidth: .infinity, maxHeight: .infinity)
-            .recordingPanel()
-        } second: {
-            ScrollView { details.frame(maxWidth: .infinity, alignment: .leading).padding(18) }
-                .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .recordingPanel()
+                Button { localRefreshID = UUID() } label: { Image(systemName: "arrow.clockwise") }
+                    .help(L10n.text("refresh")).accessibilityLabel(L10n.text("refresh"))
+                    .disabled(activeSources.isEmpty || model.loading)
+            }.buttonStyle(WorkspaceButtonStyle()).padding(.horizontal, 16)
+            Divider()
+            managementSplit
         }
-        .onChange(of: section) { _, _ in resetSelection(); search = "" }
-        .onChange(of: sourceIdentity) { _, _ in resetSelection() }
-        .onChange(of: selection) { _, _ in editing = false; creating = false; formToken = UUID() }
-        .onChange(of: model.groups) { _, _ in
-            if selection != nil && selectedRow == nil { resetSelection() }
+        .onChange(of: section) { _, section in
+            resetSelection()
+            search = ""
+            if section != linkedItem?.section.managementSection { linkedItem = nil }
+        }
+        .onChange(of: sourceIdentity) { _, _ in
+            resetSelection()
+            if let linkedItem, !sources.contains(where: { $0.id == linkedItem.id.serverID }) { self.linkedItem = nil }
+        }
+        .onChange(of: selection) { _, id in
+            creationID = nil
+            if section == linkedItem?.section.managementSection, id != nil, selectedRow != nil { linkedItem = nil }
+        }
+        .onChange(of: filteredRows.map(\.id), initial: true) { _, ids in
+            if let linkedItem {
+                if section == linkedItem.section.managementSection, ids.contains(linkedItem.id) { selection = linkedItem.id }
+            } else if creationID == nil && !ids.contains(where: { $0 == selection }) {
+                selection = ids.first
+            }
         }
         .task(id: "\(section.rawValue)|\(refreshID)|\(localRefreshID)|\(sourceIdentity)|\(language.language.rawValue)") {
             await model.refresh(sources: sources, section: section)
@@ -182,7 +139,81 @@ struct RecordingManagementView: View {
         } message: { Text(cancellation?.name ?? "") }
     }
 
-    private func resetSelection() { selection = nil; editing = false; creating = false; cancelling = false; cancellation = nil; formToken = UUID() }
+    private var managementSplit: some View {
+        RecordingSplitView(name: "TunerfensterRecordingWorkspaceList", isVertical: true, minimumFirst: 255,
+                           minimumSecond: 330, initialFraction: 0.27, initialLength: 600) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text(section == .planned ? L10n.text("plannedRecordings") : section == .rules ? L10n.text("management_autoTimers") : section.title)
+                        .font(.system(size: 15, weight: .bold))
+                    Spacer()
+                    if model.loading { ProgressView().controlSize(.small) }
+                    Text(String(filteredRows.count)).foregroundStyle(.secondary).monospacedDigit()
+                }.padding(.horizontal, 22).padding(.top, 13)
+                Divider().padding(.horizontal, 20)
+                if let error = model.error {
+                    Label(error.localizedDescription, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(ThemeColors.warning).font(.callout).padding(.horizontal, 12)
+                }
+                ForEach(visibleGroups.filter { $0.error != nil }) { group in
+                    Label(showServerNames ? "\(group.name): \(group.error ?? "")" : group.error ?? "", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(ThemeColors.warning).font(.caption).padding(.horizontal, 12)
+                }
+                if activeSources.isEmpty {
+                    empty("managementDisconnected", symbol: "wifi.slash")
+                } else if (model.loading && visibleGroups.isEmpty) || model.loadedSection != section {
+                    ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if !visibleGroups.isEmpty && visibleGroups.allSatisfy({ $0.error != nil && $0.recordings.isEmpty && $0.rules.isEmpty }) {
+                    empty("managementAllUnavailable", symbol: "exclamationmark.triangle")
+                } else if filteredRows.isEmpty {
+                    empty(search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "managementEmpty_" + section.rawValue : "managementNoResults",
+                          symbol: section == .rules ? "repeat" : "calendar")
+                } else {
+                    ScrollViewReader { proxy in
+                        List(selection: $selection) {
+                            ForEach(filteredRows) { row in
+                                managementRow(row).tag(row.id).id(row.id)
+                            }
+                        }.listStyle(.plain).scrollContentBackground(.hidden)
+                        .onChange(of: selection, initial: true) { _, id in
+                            if let id { proxy.scrollTo(id) }
+                        }
+                    }
+                }
+            }
+            .frame(minWidth: 255, idealWidth: 350, maxWidth: .infinity, maxHeight: .infinity)
+            .recordingPanel()
+        } second: {
+            GeometryReader { geometry in
+                ScrollView {
+                    details(wide: geometry.size.width >= 680).frame(maxWidth: .infinity, alignment: .leading).padding(18)
+                }
+            }
+                .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .recordingPanel()
+        }
+    }
+
+    private func managementRow(_ row: Row) -> some View {
+        let selected = selection == row.id
+        return HStack(spacing: 9) {
+            Image(systemName: row.rule != nil ? "repeat" : section == .failed ? "exclamationmark.triangle" : "calendar")
+                .foregroundStyle(Color(nsColor: WorkspacePalette.secondary))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(row.name).font(.system(size: 14, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Color(nsColor: WorkspacePalette.selectionText) : .primary)
+                Text([row.channelName, row.recording?.compactDateLabel, row.rule?.enabled == false ? L10n.text("ruleDisabled") : nil,
+                      row.recording?.isRunning == true ? L10n.text("recordingInProgress") : nil, showServerNames ? row.serverName : nil]
+                    .compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(Color(nsColor: WorkspacePalette.secondary))
+            }.lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
+        .recordingSelection(selected)
+        .help([row.name, row.channelName, row.recording?.dateLabel].compactMap { $0 }.joined(separator: " · "))
+    }
+
+    private func resetSelection() { selection = nil; creationID = nil; cancelling = false; cancellation = nil }
     private func empty(_ key: String, symbol: String) -> some View {
         VStack(spacing: 10) {
             Image(systemName: symbol).font(.title2)
@@ -190,92 +221,147 @@ struct RecordingManagementView: View {
         }.foregroundStyle(.secondary).padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    @ViewBuilder private var details: some View {
-        if creating || editing && section == .rules {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(L10n.text(creating ? "ruleCreate" : "ruleEdit")).font(.headline)
-                if creating && sources.count > 1 {
+    @ViewBuilder private func details(wide: Bool) -> some View {
+        if section == .rules, let creationID {
+            VStack(alignment: .leading, spacing: 14) {
+                detailHeader(L10n.text("ruleCreate"), metadata: [])
+                Divider()
+                if sources.count > 1 {
                     Picker(L10n.text("serverList"), selection: $ruleServerID) {
                         ForEach(sources, id: \.id) { source in Text(source.name).tag(source.id).disabled(source.api == nil) }
-                    }.onChange(of: ruleServerID) { _, _ in ruleChannel = "" }
+                    }.disabled(model.loading)
                 }
-                TextField(L10n.text("ruleTitle"), text: $ruleTitle)
-                Picker(L10n.text("guideChannel"), selection: $ruleChannel) {
-                    Text(L10n.text("guideAllChannels")).tag("")
-                    ForEach(targetChannels, id: \.uuid) { Text($0.name).tag($0.uuid) }
+                ruleEditor(rule: nil, serverID: ruleServerID, wide: wide)
+            }.frame(maxWidth: wide ? 790 : 530, alignment: .leading).id(creationID)
+        } else if let item = recording, let row = selectedRow {
+            VStack(alignment: .leading, spacing: 14) {
+                detailHeader(item.programmeTitle, metadata: [item.channelname, item.dateLabel, showServerNames ? row.serverName : nil])
+                Divider()
+                Label(section == .planned ? L10n.text(item.isRunning ? "recordingInProgress" : "guideScheduled") :
+                        (item.status ?? L10n.text("management_failed")), systemImage: section == .planned ? "record.circle" : "exclamationmark.triangle")
+                    .font(.callout.weight(.medium))
+                if section == .planned, let target = item.autoTimerID(on: row.serverID) {
+                    Button {
+                        open(target, in: .rules)
+                    } label: {
+                        Label(L10n.text("openSourceAutoTimer"), systemImage: "arrow.right.circle")
+                    }
+                    .buttonStyle(WorkspaceButtonStyle())
+                    .help(item.autorec_caption.flatMap { $0.isEmpty ? nil : $0 } ?? L10n.text("openSourceAutoTimer"))
                 }
-                if !creating { Toggle(L10n.text("ruleEnabled"), isOn: $ruleEnabled) }
-                HStack {
-                    Button(L10n.text("cancel")) { creating = false; editing = false }
-                    Button(L10n.text("connect")) { saveRule() }.disabled(targetAPI == nil || !targetChannelsAvailable || ruleTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.loading)
-                }
-                Text(L10n.text(creating ? "ruleSearchHelp" : "rulePatternHelp")).font(.caption).foregroundStyle(.secondary)
-            }
-        } else if editing, let item = recording, section == .planned {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(item.name).font(.headline)
-                DatePicker(L10n.text("plannedStart"), selection: $start)
-                DatePicker(L10n.text("plannedEnd"), selection: $stop)
-                HStack {
-                    Button(L10n.text("cancel")) { editing = false }
-                    Button(L10n.text("connect")) {
+                if section == .planned, item.sched_status == "scheduled", let begin = item.start, let end = item.stop,
+                   begin.isFinite, end.isFinite, begin > Date().timeIntervalSince1970 {
+                    PlannedTimeEditor(savedStart: Date(timeIntervalSince1970: begin), savedEnd: Date(timeIntervalSince1970: end),
+                                      busy: model.loading || targetAPI == nil, save: { start, stop in
                         guard let api = targetAPI else { return }
-                        let begin = start, end = stop, token = formToken
-                        Task {
-                            let saved = await model.perform(sources: sources, section: section) {
-                                try await api.savePlannedRecording(id: item.id, start: begin, stop: end)
-                            }
-                            if saved && formToken == token { editing = false }
-                        }
-                    }.disabled(stop <= start || start <= Date() || model.loading || targetAPI == nil)
+                        Task { _ = await model.perform(sources: sources, section: .planned) {
+                            try await api.savePlannedRecording(id: item.id, start: start, stop: stop)
+                        } }
+                    }, cancelRecording: {
+                        cancellation = Cancellation(id: row.id, name: row.name)
+                        cancelling = true
+                    }).id(row.id)
+                }
+                if item.detail != nil || item.subtitleText != nil || !item.imageReferences.isEmpty {
+                    Divider()
+                    if let subtitle = item.subtitleText { Text(subtitle).font(.headline).textSelection(.enabled) }
+                    ProgrammeArtwork(api: targetAPI, references: item.imageReferences, detail: item.detail)
                 }
             }
-        } else if let item = recording, let row = selectedRow, section != .rules {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(item.name).font(.headline)
-                if showServerNames { Text(row.serverName).foregroundStyle(.secondary) }
-                if let date = item.dateLabel { Text(date).foregroundStyle(.secondary) }
-                if let channel = item.channelname { Text(channel).foregroundStyle(.secondary) }
-                if section == .planned { Text(L10n.text(item.isRunning ? "recordingInProgress" : "guideScheduled")) }
-                else { Text(item.status?.isEmpty == false ? item.status! : L10n.text("management_failed")) }
-                if let detail = item.detail { Text(detail).textSelection(.enabled) }
-                if section == .planned && item.sched_status == "scheduled", let begin = item.start, let end = item.stop, begin > Date().timeIntervalSince1970 {
-                    HStack {
-                        Button(L10n.text("plannedEdit")) { start = Date(timeIntervalSince1970: begin); stop = Date(timeIntervalSince1970: end); formToken = UUID(); editing = true }
-                        Button(L10n.text("cancelPlannedAction")) {
-                            cancellation = Cancellation(id: row.id, name: row.name)
-                            cancelling = true
-                        }
-                    }.disabled(targetAPI == nil || model.loading)
+        } else if let row = selectedRow, let rule = row.rule {
+            VStack(alignment: .leading, spacing: 14) {
+                detailHeader(row.name, metadata: [row.channelName, showServerNames ? row.serverName : nil])
+                Divider()
+                ruleEditor(rule: rule, serverID: row.serverID, wide: wide)
+                if let group = visibleGroups.first(where: { $0.id == row.serverID }) {
+                    Divider()
+                    plannedByRule(rule, group: group)
+                }
+                if let comment = rule.comment, !comment.isEmpty {
+                    Text(comment).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+            }.frame(maxWidth: wide ? 790 : 530, alignment: .leading).id(row.id)
+        } else if let linkedItem, section == linkedItem.section.managementSection {
+            if model.loading || model.loadedSection != section {
+                ProgressView().controlSize(.small)
+            } else {
+                empty(section == .rules ? "sourceAutoTimerUnavailable" : "linkedRecordingUnavailable", symbol: "link")
+            }
+        } else { empty("managementSelect", symbol: section == .rules ? "repeat" : "calendar") }
+    }
+
+    private func open(_ id: RecordingServerItemID, in section: RecordingWorkspaceSection) {
+        linkedItem = LinkedItem(id: id, section: section)
+        openSection(section)
+    }
+
+    @ViewBuilder private func plannedByRule(_ rule: AutoRecordingRule, group: RecordingManagementModel.Group) -> some View {
+        let recordings = group.recordings(for: rule)
+        VStack(alignment: .leading, spacing: 8) {
+            Text(L10n.text("plannedRecordings")).font(.headline)
+            if let error = group.plannedError {
+                Label(error, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(ThemeColors.warning)
+            } else if recordings.isEmpty {
+                Text(L10n.text("ruleNoPlannedRecordings")).font(.callout).foregroundStyle(.secondary)
+            } else {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(recordings) { item in
+                        Button {
+                            open(.init(serverID: group.id, itemID: item.id), in: .planned)
+                        } label: {
+                            HStack(spacing: 8) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(item.name).font(.callout.weight(.medium))
+                                    Text([item.channelname, item.dateLabel].compactMap { $0 }.joined(separator: " · "))
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 8)
+                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                            }.padding(.vertical, 5).contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                        if item.id != recordings.last?.id { Divider() }
+                    }
                 }
             }
-        } else if let item = rule, let row = selectedRow, section == .rules {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(row.name).font(.headline)
-                if showServerNames { Text(row.serverName).foregroundStyle(.secondary) }
-                Text(row.channelName ?? L10n.text("guideAllChannels"))
-                Text(L10n.text(item.enabled == false ? "ruleDisabled" : "ruleEnabled"))
-                if let comment = item.comment, !comment.isEmpty { Text(comment).foregroundStyle(.secondary) }
-                Button(L10n.text("ruleEdit")) { ruleTitle = item.title ?? ""; ruleChannel = item.channel ?? ""; ruleEnabled = item.enabled != false; formToken = UUID(); editing = true }
-                    .disabled(targetAPI == nil || !targetChannelsAvailable || model.loading)
+        }
+    }
+
+    private func detailHeader(_ title: String, metadata: [String?]) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.system(size: 18, weight: .bold)).textSelection(.enabled)
+            let line = metadata.compactMap { $0 }.joined(separator: " · ")
+            if !line.isEmpty { Text(line).font(.callout).foregroundStyle(Color(nsColor: WorkspacePalette.secondary)) }
+        }
+    }
+
+    private func ruleEditor(rule: AutoRecordingRule?, serverID: String, wide: Bool) -> some View {
+        let group = visibleGroups.first { $0.id == serverID }
+        let source = sources.first { $0.id == serverID }
+        let api = source?.api
+        let token = creationID
+        return AutoTimerEditor(rule: rule, options: group?.channelOptions, api: api, previewBesideFields: wide,
+                               serverID: serverID, busy: model.loading || api == nil,
+                               serverName: showServerNames ? group?.name : nil, timeZone: source?.timeZone ?? .autoupdatingCurrent, save: { edits in
+            guard let api else { return }
+            let saved = await model.perform(sources: sources, section: .rules) {
+                if let rule { try await api.saveAutoRecordingRule(id: rule.id, edits: edits) }
+                else { try await api.createAutoRecordingRule(edits) }
             }
-        } else { Text(L10n.text("managementSelect")).foregroundStyle(.secondary) }
+            if saved, let token, creationID == token { finishCreating() }
+        }, cancel: finishCreating, delete: {
+            guard let api, let rule else { return }
+            _ = await model.perform(sources: sources, section: .rules) { try await api.deleteAutoRecordingRule(id: rule.id) }
+        })
     }
 
     private func beginNewRule() {
-        ruleTitle = ""; ruleChannel = ""; ruleEnabled = true; formToken = UUID()
+        linkedItem = nil
         ruleServerID = activeSources.first { $0.id == preferredServerID }?.id ?? activeSources.first?.id ?? ""
-        creating = true; editing = false
+        creationID = UUID()
     }
-    private func saveRule() {
-        guard let api = targetAPI else { return }
-        let title = ruleTitle, channel = ruleChannel, enabled = ruleEnabled, id = rule?.id, newRule = creating, token = formToken
-        Task {
-            let ok = await model.perform(sources: sources, section: section) {
-                if let id, !newRule { try await api.saveAutoRecordingRule(id: id, title: title, channel: channel, enabled: enabled) }
-                else { try await api.createAutoRecordingRule(title: title, channel: channel) }
-            }
-            if ok && formToken == token { creating = false; editing = false }
-        }
+
+    private func finishCreating() {
+        creationID = nil
+        if selectedRow == nil { selection = filteredRows.first?.id }
     }
 }

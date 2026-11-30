@@ -65,6 +65,23 @@ final class RecordingListSnapshotTests: XCTestCase {
         XCTAssertEqual(filters.results(in: snapshot, progress: { $0.progress }).map(\.id), ["three", "one"])
     }
 
+    func testChangingSearchReusesTheSortedCatalogueAndPreservesOlderResults() {
+        let cache = RecordingListCache()
+        let items = [item("1", "Krimi: Folge 10", "Krimi"), item("2", "Krimi: Folge 2", "Krimi"),
+                     item("3", "Reise", "Doku")]
+        let all = cache.snapshot(items: items, storageRoots: roots, sort: .nameAscending, search: "")
+        let matches = cache.snapshot(items: items, storageRoots: roots, sort: .nameAscending, search: "folge")
+        let none = cache.snapshot(items: items, storageRoots: roots, sort: .nameAscending, search: "fehlt")
+        XCTAssertTrue(all.catalogue === matches.catalogue && matches.catalogue === none.catalogue)
+        XCTAssertEqual(matches.filtered.map(\.id), ["2", "1"])
+        XCTAssertTrue(none.filtered.isEmpty)
+        XCTAssertEqual(all.filtered.count, 3)
+        cache.invalidate()
+        let updated = cache.snapshot(items: [items[2]], storageRoots: roots, sort: .nameAscending, search: "folge")
+        XCTAssertFalse(updated.catalogue === matches.catalogue)
+        XCTAssertTrue(updated.filtered.isEmpty)
+    }
+
     func testCacheReusesLayoutDataButRebuildsForSortSearchLanguageAndInvalidation() {
         let defaults = UserDefaults.standard, old = defaults.object(forKey: "interfaceLanguage")
         defer { if let old { defaults.set(old, forKey: "interfaceLanguage") } else { defaults.removeObject(forKey: "interfaceLanguage") } }

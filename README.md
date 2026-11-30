@@ -87,8 +87,9 @@ The elapsed recording time appears next to the stop button as hours:minutes:seco
 
 Open **EPG** and filter by channel, group, favourites or programme title.
 **Now** jumps to the current time. **20:15** jumps to that evening on the selected
-day. Select a programme to see
-its details and schedule a recording. The schedule button lists planned and
+day. Select a programme to see its details and schedule a recording. When
+TVHeadend provides a programme image, it appears in the guide, live TV
+and recording details. The schedule button lists planned and
 failed recordings and automatic recording rules. You can edit or cancel future
 recordings and create or edit rules for a title and channel.
 

@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 import Security
 
 struct Connection: Codable, Equatable, Sendable {
@@ -127,6 +128,7 @@ enum AppError: LocalizedError {
 final class API: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     let connection: Connection
     private var session: URLSession!
+    private let programmeImages = ProgrammeImages()
 
     init(connection: Connection, configuration: URLSessionConfiguration = .ephemeral) {
         self.connection = connection
@@ -146,6 +148,8 @@ final class API: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
             throw AppError.message("invalidAddressSettings")
         }
         components.queryItems = query.isEmpty ? nil : query
+        // TVHeadend decodes a bare plus as a space, including in programme titles and regexes.
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let url = components.url else { throw AppError.message("invalidAddress") }
         return url
     }
@@ -188,10 +192,11 @@ final class API: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         catch { throw AppError.message("responseUnreadable", [path]) }
     }
 
-    func all<T: Decodable>(_ path: String) async throws -> [T] {
+    func all<T: Decodable>(_ path: String, query: [URLQueryItem] = []) async throws -> [T] {
         var items = [T]()
         while true {
-            let response: GridResponse<T> = try await read(path, query: [URLQueryItem(name: "start", value: String(items.count)), URLQueryItem(name: "limit", value: "1000")])
+            try Task.checkCancellation()
+            let response: GridResponse<T> = try await read(path, query: query + [URLQueryItem(name: "start", value: String(items.count)), URLQueryItem(name: "limit", value: "1000")])
             items.append(contentsOf: response.entries)
             let total = response.total ?? response.totalCount
             if response.entries.isEmpty || total.map({ items.count >= $0 }) == true || (total == nil && response.entries.count < 1000) { return items }
@@ -204,7 +209,11 @@ final class API: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     }
 
     func channelIconURL(for channel: Channel) -> URL? {
-        guard let base = connection.baseURL, let reference = channel.icon_public_url?.trimmingCharacters(in: .whitespacesAndNewlines),
+        serverImageURL(for: channel.icon_public_url)
+    }
+
+    func serverImageURL(for value: String?) -> URL? {
+        guard let base = connection.baseURL, let reference = value?.trimmingCharacters(in: .whitespacesAndNewlines),
               !reference.isEmpty else { return nil }
         // Relative image-cache links belong to the configured TVHeadend webroot.
         // Absolute links must have that same origin before using this session.
@@ -216,6 +225,10 @@ final class API: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         let path = candidate.path
         guard prefix.isEmpty || path.hasPrefix("/" + prefix + "/") else { return nil }
         return candidate
+    }
+
+    func programmeImage(for references: [String]) async -> CGImage? {
+        await programmeImages.load(references, serverURL: serverImageURL(for:), serverSession: session)
     }
 
     func channelIconData(from url: URL) async throws -> Data? {
