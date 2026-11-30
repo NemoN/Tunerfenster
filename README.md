@@ -27,23 +27,14 @@ Updates keep your settings. The app starts muted.
 
 ## Screenshots
 
-Tunerfenster connected to a TVHeadend server:
+Tunerfenster 3.0.0 with fictional channels, programmes and recordings.
 
-### Live TV with EPG and reception details
-
-![Live TV with programme guide, channel logo and reception details](docs/screenshots/live-tv.png)
-
-### Recording playback
-
-![A recording from TVHeadend playing beside the recordings list](docs/screenshots/live-recordings.png)
-
-### VLC stream statistics
-
-![VLC stream statistics over the live picture](docs/screenshots/live-statistics.png)
-
-### Tuner mosaic
-
-![Tuner mosaic with multiple live streams](docs/screenshots/live-mosaic.png)
+| View | Light mode | Dark mode |
+| --- | --- | --- |
+| Mosaic | [![Mosaic, light mode](docs/screenshots/3.0.0/mosaic-light.png)](docs/screenshots/3.0.0/mosaic-light.png) | [![Mosaic, dark mode](docs/screenshots/3.0.0/mosaic-dark.png)](docs/screenshots/3.0.0/mosaic-dark.png) |
+| Live TV | [![Live TV, light mode](docs/screenshots/3.0.0/tv-light.png)](docs/screenshots/3.0.0/tv-light.png) | [![Live TV, dark mode](docs/screenshots/3.0.0/tv-dark.png)](docs/screenshots/3.0.0/tv-dark.png) |
+| Programme guide | [![Programme guide, light mode](docs/screenshots/3.0.0/epg-light.png)](docs/screenshots/3.0.0/epg-light.png) | [![Programme guide, dark mode](docs/screenshots/3.0.0/epg-dark.png)](docs/screenshots/3.0.0/epg-dark.png) |
+| Recordings | [![Recordings, light mode](docs/screenshots/3.0.0/recordings-light.png)](docs/screenshots/3.0.0/recordings-light.png) | [![Recordings, dark mode](docs/screenshots/3.0.0/recordings-dark.png)](docs/screenshots/3.0.0/recordings-dark.png) |
 
 ## Features
 
@@ -91,9 +82,12 @@ Open **EPG** and filter by channel, group, favourites or programme title.
 **Now** jumps to the current time. **20:15** jumps to that evening on the selected
 day. Select a programme to see its details and schedule a recording. When
 TVHeadend provides a programme image, it appears in the guide, live TV
-and recording details. The schedule button lists planned and
-failed recordings and automatic recording rules. You can edit or cancel future
-recordings and create or edit rules for a title and channel.
+and recording details.
+
+In the programme details, create an auto timer or edit a matching rule. Choose a
+channel or channel group, weekdays and a start-time window. The EPG preview shows
+matches for the next 14 days in the server’s time zone. Under **Recordings → Auto
+timers**, select a rule to open the recordings it has scheduled.
 
 In TV and recording playback, use the captions button to choose an audio or
 subtitle track. The selection is remembered for that channel or recording.

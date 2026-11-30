@@ -12,7 +12,7 @@ oder Aufzeichnungen vom Server abspielen.
 
 Benötigt macOS 14 oder neuer. VLC ist enthalten.
 
-Die signierte Installationsdatei findest du auf [aktuellen Release](https://github.com/NemoN/Tunerfenster/releases/latest).
+Die signierte Installationsdatei findest du beim [aktuellen Release](https://github.com/NemoN/Tunerfenster/releases/latest).
 Wähle die `arm64`-DMG für Apple Silicon oder die `x86_64`-DMG für Intel-Macs.
 
 [Alle Releases und SHA-256-Prüfsummen](https://github.com/NemoN/Tunerfenster/releases)
@@ -25,23 +25,14 @@ Deine Einstellungen bleiben bei Updates erhalten. Die App startet stumm.
 
 ## Screenshots
 
-Tunerfenster an einem TVHeadend-Server:
+Tunerfenster 3.0.0 mit fiktiven Sendern, Sendungen und Aufnahmen.
 
-### Live-TV mit EPG und Empfangsdaten
-
-![Live-TV mit Programmführer, Senderlogo und Empfangsdaten](docs/screenshots/live-tv.png)
-
-### Aufnahmen abspielen
-
-![Eine Aufnahme vom TVHeadend-Server neben der Aufnahmeliste](docs/screenshots/live-recordings.png)
-
-### VLC-Streamstatistik
-
-![VLC-Streamstatistik über dem laufenden Fernsehbild](docs/screenshots/live-statistics.png)
-
-### Tuner-Mosaik
-
-![Tuner-Mosaik mit mehreren Live-Streams](docs/screenshots/live-mosaic.png)
+| Ansicht | Hellmodus | Dunkelmodus |
+| --- | --- | --- |
+| Mosaik | [![Mosaik, Hellmodus](docs/screenshots/3.0.0/mosaic-light.png)](docs/screenshots/3.0.0/mosaic-light.png) | [![Mosaik, Dunkelmodus](docs/screenshots/3.0.0/mosaic-dark.png)](docs/screenshots/3.0.0/mosaic-dark.png) |
+| Live-TV | [![Live-TV, Hellmodus](docs/screenshots/3.0.0/tv-light.png)](docs/screenshots/3.0.0/tv-light.png) | [![Live-TV, Dunkelmodus](docs/screenshots/3.0.0/tv-dark.png)](docs/screenshots/3.0.0/tv-dark.png) |
+| EPG | [![EPG, Hellmodus](docs/screenshots/3.0.0/epg-light.png)](docs/screenshots/3.0.0/epg-light.png) | [![EPG, Dunkelmodus](docs/screenshots/3.0.0/epg-dark.png)](docs/screenshots/3.0.0/epg-dark.png) |
+| Aufnahmen | [![Aufnahmen, Hellmodus](docs/screenshots/3.0.0/recordings-light.png)](docs/screenshots/3.0.0/recordings-light.png) | [![Aufnahmen, Dunkelmodus](docs/screenshots/3.0.0/recordings-dark.png)](docs/screenshots/3.0.0/recordings-dark.png) |
 
 ## Funktionen
 
@@ -92,10 +83,12 @@ Die bisherige Aufnahmedauer steht neben dem Stoppbutton als Stunden:Minuten:Seku
 oder Sendungstitel. **Jetzt** springt zur laufenden Sendung, **20:15** zum
 Abendprogramm des gewählten Tages. Wähle eine Sendung, um ihre Informationen
 zu sehen und eine Aufnahme zu planen. Wenn TVHeadend ein Sendungsbild mitliefert,
-siehst du es im EPG, beim Fernsehen und in den Aufnahmeinfos. Die
-Aufnahmeplanung zeigt geplante und fehlgeschlagene Aufnahmen sowie automatische
-Aufnahmeregeln. Du kannst zukünftige Aufnahmen bearbeiten oder absagen und
-Regeln für Titel und Sender erstellen oder ändern.
+siehst du es im EPG, beim Fernsehen und in den Aufnahmeinfos.
+
+In den Sendungsinfos kannst du einen Auto-Timer anlegen oder eine passende Regel
+bearbeiten. Wähle Sender oder Sendergruppe, Wochentage und ein Zeitfenster. Die
+EPG-Vorschau zeigt die Treffer der nächsten 14 Tage in der Zeitzone des Servers.
+Unter **Aufnahmen → Auto-Timer** öffnest du die geplanten Aufnahmen einer Regel.
 
 Im TV-Modus und bei der Wiedergabe von Aufnahmen kannst du über das
 Untertitelsymbol eine Tonspur oder Untertitel auswählen. Die Auswahl wird für
