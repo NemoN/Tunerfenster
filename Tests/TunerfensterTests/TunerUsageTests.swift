@@ -61,7 +61,7 @@ final class TunerUsageTests: XCTestCase {
         let b = tuner("Adapter DVB-S/S2 #10", subscribers: 1)
         let longer = tuner(a.id + "/extra", subscribers: 1)
         let subscriptions = [
-            Subscription(id: 4, channel: "News", service: a.id + "/Sat/Mux/News", title: "HTTP", client: previewClient),
+            Subscription(id: 4, channel: "News", service: a.id + "/Sat/Mux/News", title: "HTTP", client: AppInfo.userAgent),
             Subscription(id: 2, channel: "News", service: a.id + "/Sat/Mux/News", title: "DVR: Evening news"),
             Subscription(id: 1, channel: "News", service: a.id + "/Sat/Mux/News", title: "HTSP", client: "Kodi"),
             Subscription(id: 3, service: a.id + "/Sat/Mux/Raw PID Subscription", title: "epggrab"),
@@ -99,7 +99,7 @@ final class TunerUsageTests: XCTestCase {
         let service = Service(uuid: "sat", network: "Sat", multiplex: "Mux", svcname: "Service A")
         let channels = [Channel(uuid: "cable", name: "News", services: ["cable"]),
                         Channel(uuid: "sat", name: "News", services: ["sat"])]
-        var subscription = Subscription(id: 1, service: input.input + "/" + service.path, client: previewClient)
+        var subscription = Subscription(id: 1, service: input.input + "/" + service.path, client: AppInfo.userAgent)
         XCTAssertEqual(subscription.usageChannel(on: input, services: [service], channels: channels)?.uuid, "sat")
         let aliases = channels + [Channel(uuid: "other", name: "Regional", services: ["sat"])]
         XCTAssertNil(subscription.usageChannel(on: input, services: [service], channels: aliases))
@@ -130,7 +130,7 @@ final class TunerUsageTests: XCTestCase {
             Subscription(id: 4, channel: "News", service: b.id + "/Sat/Mux/News", title: "DVR: News"),
             Subscription(id: 5, title: "DVR: Not assigned yet"),
             Subscription(id: 6, service: idle.id + "/Sat/Mux/Film", title: "DVR: Stale status"),
-            Subscription(id: 7, service: a.id + "/Sat/Mux/News", title: "HTTP", client: previewClient)
+            Subscription(id: 7, service: a.id + "/Sat/Mux/News", title: "HTTP", client: AppInfo.userAgent)
         ]
         XCTAssertEqual(TunerUsage.recordingInputIDs(tuners: [a, b, idle], subscriptions: subscriptions), [b.id])
         XCTAssertTrue(TunerUsage.recordingInputIDs(tuners: [a, b, idle], subscriptions: []).isEmpty,
@@ -158,6 +158,6 @@ final class TunerUsageTests: XCTestCase {
         let tv = Subscription(id: 3, service: input.id + "/Sat/Mux/News", title: "HTTP", client: "Kodi")
         XCTAssertEqual(tv.usageName(for: input), "News")
         XCTAssertEqual(tv.usageDetail, "Kodi")
-        XCTAssertNil(Subscription(id: 4, client: previewClient).usageDetail)
+        XCTAssertNil(Subscription(id: 4, client: AppInfo.userAgent).usageDetail)
     }
 }

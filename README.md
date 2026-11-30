@@ -6,9 +6,9 @@
 
 <img src="docs/icon.png" width="96" height="96" alt="Tunerfenster icon">
 
-Tunerfenster is a native macOS app for watching TVHeadend streams. Show your
-tuners in a mosaic, watch one channel with its programme guide, or play
-recordings stored on the server.
+Tunerfenster is a native macOS app for TVHeadend. See which tuners are in use
+in Mosaic, watch live TV, schedule recordings in the programme guide (EPG),
+and play recordings from your server or Mac.
 
 ## Download
 
@@ -20,7 +20,7 @@ Choose the `arm64` DMG for Apple Silicon or the `x86_64` DMG for Intel Macs.
 [All releases and SHA-256 checksums](https://github.com/NemoN/Tunerfenster/releases)
 
 1. Open the DMG and drag **Tunerfenster** into **Applications**.
-2. Start the app and open **Tunerfenster → Settings**.
+2. Start the app and open **Tunerfenster → Settings → Server**.
 3. Enter your TVHeadend URL, username and password, then click **Save**.
 
 Updates keep your settings. The app starts muted.
@@ -40,14 +40,13 @@ Tunerfenster 3.0.0 with fictional channels, programmes and recordings.
 
 ### Live TV
 
-You can save multiple TVHeadend servers in Settings. Mosaic groups the tuners
-by server; choose the server at the top right for TV and recordings. Channel
-assignments are saved separately for each server.
+You can save multiple TVHeadend servers in Settings. Mosaic groups tuners by
+server. The server menu at the top right selects the server for TV and EPG.
+Recordings has its own filter and starts with **All servers**.
 
 TV mode plays the selected tuner and stops the other streams. The programme
-guide shows the current and next
-programmes, their descriptions and programme progress. TVHeadend picons,
-including SRP picons, appear beside the channel name in the enlarged view.
+details show what’s on now, how much time is left and what’s on next.
+The channel logo comes from TVHeadend, including setups that use SRP picons.
 A red dot in a mosaic tile or in the TV player controls marks an active
 recording on that input.
 
@@ -60,14 +59,19 @@ The tile stays in place when TVHeadend picks another tuner. If the mapping is
 unambiguous, the headers swap to show the actual tuners. A following tile does
 not repeat a manual stream from the same input.
 
-The channel list to the left of the TV picture shows what’s on now. Search
-for a channel, choose a group or open your server’s favourites. Click a
-channel to tune in. **Channel list** hides or shows the list. To dock it
-outside the window, turn on that option in Settings.
+The channel list starts on the left and shows what’s on now. Search for a
+channel, choose a group or open your server’s favourites. Click a channel to
+tune in. **Channel list** shows or hides the list. Use the arrow beside
+the button to choose the left or right side. To dock the list outside the
+window, enable **Dock the TV channel list outside the window** in
+**Settings → General**.
 
-Programme details and reception data appear on the right. Expand the
-reception panel to see signal readings or click the tuner name for more
-details. The bar chart button on the video opens VLC’s stream statistics.
+The info button shows programme and reception details beside the picture or
+in a popover in narrow windows. Expand the reception panel for signal readings.
+Click the tuner name for technical details or the bar chart on the video for
+VLC’s stream statistics. Click the number of tuners in use in the status bar
+to see their channels and frequencies. The footer totals the reported data
+rates and continuity errors (CC).
 
 In the TV programme guide, **Record** starts a recording on TVHeadend. Your
 account needs recording permission and an active recording profile. The EPG
@@ -80,19 +84,26 @@ The elapsed recording time appears next to the stop button as hours:minutes:seco
 
 Open **EPG** and filter by channel, group, favourites or programme title.
 **Now** jumps to the current time. **20:15** jumps to that evening on the selected
-day. Select a programme to see its details and schedule a recording. When
-TVHeadend provides a programme image, it appears in the guide, live TV
-and recording details.
+day. Select an upcoming programme to schedule a recording. If it is already
+scheduled, choose **Cancel recording** to remove it from the schedule.
+Programme images from TVHeadend appear in the guide, live TV and recording details.
 
-In the programme details, create an auto timer or edit a matching rule. Choose a
-channel or channel group, weekdays and a start-time window. The EPG preview shows
-matches for the next 14 days in the server’s time zone. Under **Recordings → Auto
-timers**, select a rule to open the recordings it has scheduled.
+Create an auto timer from the programme details to start with its title and
+channel. If a rule matches, you can edit or delete it there, even before
+TVHeadend schedules the recording. Choose a channel or channel group, weekdays
+and a start-time window. As you edit, the EPG preview shows matches for the
+next 14 days using the time zone in **Settings → Server**.
 
-In TV and recording playback, use the captions button to choose an audio or
-subtitle track. The selection is remembered for that channel or recording.
+In TV and recording playback, the waveform button selects an audio track and
+the captions button selects subtitles. The app remembers each choice for that
+channel or recording.
 
 ### Recordings
+
+Under **Planned**, select a recording to change its start or end time or cancel
+it. If an auto timer scheduled it, you can open the rule from here. Under
+**Auto timers**, select a rule to edit or delete it or open a recording it
+has scheduled. **Failed** lists unsuccessful recordings.
 
 The list shows completed and ongoing recordings from TVHeadend. Search by
 title, channel or folder name, or filter by channel and **Unwatched**.
@@ -111,13 +122,12 @@ The recording file is unchanged.
 To download a completed recording, use **Download recording** in its context
 menu. Local copies appear in the recording list, including when the server is
 offline. Use the context menu to play or delete a local copy. Files are stored
-in `Movies/Tunerfenster`; deleting a local copy moves it to the Trash.
-
+in `~/Movies/Tunerfenster`. Deleting a local copy moves it to the Trash.
 
 TVHeadend reads Comskip `.txt` and EDL `.edl` files beside the recording. Tunerfenster
 fetches these markers through HTSP using your existing credentials. HTSP normally
 uses port 9982 on the TVHeadend server; change the host or port under
-**Settings → Commercial markers** if needed. Comskip must already be configured
+**Settings → Recordings → Commercial markers** if needed. Comskip must already be configured
 on the server. Markers are checked when you select a recording. Missing markers
 or an HTSP error do not prevent playback.
 
@@ -130,7 +140,8 @@ smaller. The app saves both divider positions and the expanded folders.
 Server folders appear as expandable groups with recording counts and
 subfolders. Recordings in the storage root or alone in a folder appear directly
 in the list. Hover over a recording to see its path. **Refresh (⌘R)** picks up
-recordings moved on the server.
+recordings moved on the server. Use the sort menu beside the recording count
+to order the list by name, date or duration.
 
 #### Viewing status and deletion
 
@@ -166,7 +177,7 @@ Enlarging a live tile turns on its audio; returning to Mosaic mutes it. You
 can mute it manually or press **M**. If every stream in Mosaic is muted,
 **M** unmutes the first active one.
 
-- **⌘1**, **⌘2**, **⌘3**: switch to Mosaic, TV or Recordings.
+- **⌘1** opens Mosaic, **⌘2** TV, **⌘3** EPG and **⌘4** Recordings.
 - **↑ / ↓** or the arrow buttons: change channels in the enlarged view, in
   list order, wrapping at either end.
 - **⌘P**: start the selected recording, or pause/resume during playback.
@@ -184,7 +195,7 @@ server and account, including across temporary outages. Choose English or
 German for menus, settings and status messages. Choose **Follow system**, **Light** or **Dark** from the **…** menu at the top right.
 
 The title bar shows the installed version. Set the status refresh interval
-from 1 to 60 seconds in Settings or in the **…** menu. The app
+from 1 to 60 seconds under **Settings → Reception** or **… → Refresh interval**. The app
 saves it automatically. Playback uses VLCKit 3.7.4 / libVLC 3.0.24, with separate
 builds for Apple Silicon and Intel.
 
@@ -211,8 +222,8 @@ credentials or tuner information to GitHub.
 Tunerfenster reads TVHeadend's status, service, channel and EPG APIs and opens
 HTTP streams with low priority and short-lived playback tickets. In Follow
 mode, a stream stops when the external viewer leaves the channel. TV mode
-stops the other streams. Tuner, channel and recording configuration stays as
-set on the server.
+stops the other streams. When you change a recording or an auto timer,
+Tunerfenster saves the change on the server that owns it.
 
 TVHeadend chooses the physical tuner. A manual channel selection sets the
 service for a tile; the HTTP API cannot reserve a specific hardware input for
@@ -240,7 +251,8 @@ Enter your connection details in the app; an MCP server is not required.
 
 ## Build from source
 
-You need Xcode or compatible macOS command-line tools with Swift 5.9 or newer.
+Build with Xcode or Command Line Tools that include the macOS 26 SDK or later.
+Version 3.0.1 was built with Xcode 27.2.
 The DMG scripts require the macOS 27 `diskutil image` commands.
 
 ```bash

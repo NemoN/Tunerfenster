@@ -2,7 +2,7 @@ import SwiftUI
 
 /// One inspector per source connection. Event selection can change without
 /// fetching the entire rule catalogue again or retargeting an open editor.
-struct GuideAutoTimerControls: View {
+struct GuideAutoTimerControls<ProgrammeActions: View>: View {
     let selection: GuideSelectedProgramme
     let api: API
     let channel: Channel?
@@ -12,6 +12,7 @@ struct GuideAutoTimerControls: View {
     let usesGuideIndex: Bool
     let refreshID: UUID
     let didChange: () -> Void
+    @ViewBuilder let programmeActions: () -> ProgrammeActions
 
     @State private var rules: [AutoRecordingRule]?
     @State private var otherServerIndex: GuideRecordingIndex?
@@ -46,6 +47,13 @@ struct GuideAutoTimerControls: View {
         let matches = matches
         VStack(alignment: .leading, spacing: 8) {
             let waitingForRecording = recordingLookupID != nil && checkedRecordingID != recordingLookupID
+            GuideFilterLayout {
+                programmeActions()
+                if rules != nil && loadError == nil && matches.isEmpty && !waitingForRecording {
+                    Button { open(nil) } label: { Label(L10n.text("guideCreateAutoTimer"), systemImage: "plus") }
+                        .disabled(busy || selection.event.channelUuid.isEmpty)
+                }
+            }
             if matches.isEmpty && loadError == nil && (rules == nil || (waitingForRecording && recordingLookupError == nil)) {
                 ProgressView().controlSize(.small).accessibilityLabel(L10n.text("management_autoTimers"))
             } else if !matches.isEmpty {
@@ -58,21 +66,17 @@ struct GuideAutoTimerControls: View {
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: 6) { actions(for: rule) }
                             VStack(alignment: .leading, spacing: 5) { actions(for: rule) }
-                        }
+                        }.disabled(busy)
                     }
                     if rule.id != matches.last?.id { Divider() }
                 }
-            }
-            if rules != nil && loadError == nil && matches.isEmpty && !waitingForRecording {
-                Button { open(nil) } label: { Label(L10n.text("guideCreateAutoTimer"), systemImage: "plus") }
-                    .disabled(selection.event.channelUuid.isEmpty)
             }
             if let error = actionError ?? loadError ?? (matches.isEmpty && waitingForRecording ? recordingLookupError : nil) {
                 Label(error.localizedDescription, systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(ThemeColors.warning)
             }
         }
-        .buttonStyle(WorkspaceButtonStyle()).disabled(busy)
+        .buttonStyle(WorkspaceButtonStyle())
         .sheet(item: $editing) { request in
             GuideAutoTimerSheet(request: request) {
                 editing = nil

@@ -136,7 +136,7 @@ final class API: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         configuration.timeoutIntervalForRequest = 6
         configuration.timeoutIntervalForResource = 12
         configuration.urlCredentialStorage = nil
-        configuration.httpAdditionalHeaders = ["User-Agent": previewClient]
+        configuration.httpAdditionalHeaders = ["User-Agent": AppInfo.userAgent]
         session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
     }
 

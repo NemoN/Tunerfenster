@@ -26,13 +26,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var terminating = false
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let fleet else { return .terminateNow }
-        if !terminating {
-            terminating = true
-            Task {
-                for node in fleet.nodes { await node.monitor.recordings.prepareForTermination() }
-                sender.reply(toApplicationShouldTerminate: true)
+        guard !terminating else { return .terminateLater }
+        let libraries = fleet?.nodes.map { $0.monitor.recordings }.filter { $0.needsTerminationSync } ?? []
+        guard !libraries.isEmpty else { return .terminateNow }
+        terminating = true
+        Task {
+            await withTaskGroup(of: Void.self) { group in
+                for library in libraries {
+                    group.addTask { await library.prepareForTermination() }
+                }
             }
+            sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
     }
@@ -51,7 +55,9 @@ struct TunerfensterApp: App {
     @ObservedObject private var language = LanguageStore.shared
     @AppStorage(AppAppearance.preferenceKey) private var appearance = AppAppearance.system
     @Environment(\.openWindow) private var openWindow
-    @State private var settingsPage: SettingsPage?
+    @Environment(\.openSettings) private var openSettings
+    @Environment(\.openURL) private var openURL
+    @State private var requestedSettingsPage: SettingsPage?
     private var monitor: Monitor { fleet.active }
 
     init() {
@@ -88,25 +94,23 @@ struct TunerfensterApp: App {
         }
     }
 
+    private func showSettings(_ page: SettingsPage) {
+        requestedSettingsPage = page
+        openSettings()
+    }
+
     var body: some Scene {
-        Window("Tunerfenster \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")", id: "main") {
-            MonitorView(monitor: monitor, recordings: monitor.recordings, fleet: fleet, updater: updater, settingsPage: $settingsPage)
+        Window("Tunerfenster \(AppInfo.version)", id: "main") {
+            MonitorView(monitor: monitor, recordings: monitor.recordings, fleet: fleet, updater: updater, showSettings: showSettings)
                 .environment(\.locale, language.language.locale)
                 .preferredColorScheme(appearance.colorScheme)
                 .frame(minWidth: 700, minHeight: 460)
                 .onAppear {
                     appearance.apply(); delegate.fleet = fleet; delegate.updater = updater
-                    UpdateInstaller.shared.prepareForRelaunch = { [weak currentFleet = fleet] in
-                        guard let currentFleet else { return }
-                        for node in currentFleet.nodes { await node.monitor.recordings.prepareForTermination() }
-                    }
                     fleet.start()
                 }
                 .onChange(of: appearance) { _, value in value.apply() }
                 .task { await updater.runAutomaticChecks() }
-                .sheet(item: $settingsPage) { page in
-                    ConnectionView(fleet: fleet, updater: updater, page: page)
-                }
         }
         .windowStyle(.hiddenTitleBar)
         .windowToolbarStyle(.unified(showsTitle: false))
@@ -114,8 +118,12 @@ struct TunerfensterApp: App {
         .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(replacing: .newItem) {}
-            CommandGroup(replacing: .appSettings) {
-                Button(L10n.text("settingsMenu")) { settingsPage = fleet.active.connected ? .general : .server }.keyboardShortcut(",")
+            CommandGroup(replacing: .appInfo) {
+                Button(L10n.text("menuAbout")) { openWindow(id: "about") }
+            }
+            CommandGroup(replacing: .help) {
+                Button(L10n.text("menuAppHelp")) { openURL(AppInfo.repositoryURL) }
+                    .keyboardShortcut("?", modifiers: .command)
             }
             CommandGroup(after: .appInfo) {
                 Button(L10n.text("checkForUpdates")) {
@@ -140,12 +148,6 @@ struct TunerfensterApp: App {
                 Button(L10n.text("tvMode")) { fleet.setMode(.tv) }.keyboardShortcut("2")
                 Button(L10n.text("epgMode")) { fleet.setMode(.epg) }.keyboardShortcut("3")
                 Button(L10n.text("recordingsMode")) { fleet.setMode(.recordings) }.keyboardShortcut("4")
-                Divider()
-                Menu(L10n.text("streamingPreview")) {
-                    ForEach(StreamingProvider.allCases) { provider in
-                        Button(provider.name) { openWindow(id: provider.rawValue) }
-                    }
-                }
             }
             CommandMenu(L10n.text("language")) {
                 Picker(L10n.text("language"), selection: $language.language) {
@@ -159,16 +161,18 @@ struct TunerfensterApp: App {
                 .preferredColorScheme(appearance.colorScheme)
         }
         .windowResizability(.contentSize)
-        Window(StreamingProvider.rtlPlus.name, id: StreamingProvider.rtlPlus.rawValue) {
-            StreamingProviderView(provider: .rtlPlus)
+        Settings {
+            ConnectionView(fleet: fleet, updater: updater, requestedPage: $requestedSettingsPage)
+                .environment(\.locale, language.language.locale)
                 .preferredColorScheme(appearance.colorScheme)
         }
-        .defaultSize(width: 1100, height: 740)
-        Window(StreamingProvider.magentaTV.name, id: StreamingProvider.magentaTV.rawValue) {
-            StreamingProviderView(provider: .magentaTV)
+        .windowResizability(.contentSize)
+        Window(L10n.text("menuAbout"), id: "about") {
+            AboutView()
+                .environment(\.locale, language.language.locale)
                 .preferredColorScheme(appearance.colorScheme)
         }
-        .defaultSize(width: 1100, height: 740)
+        .windowResizability(.contentSize)
     }
 }
 
@@ -178,8 +182,7 @@ private struct MonitorView: View {
     @ObservedObject var recordings: RecordingLibrary
     @ObservedObject var fleet: ServerFleet
     @ObservedObject var updater: UpdateChecker
-    @Binding var settingsPage: SettingsPage?
-    private var settingsVisible: Bool { settingsPage != nil }
+    let showSettings: (SettingsPage) -> Void
     @AppStorage("onlyBusy") private var onlyBusy = false
     @AppStorage("preferredColumns") private var columns = 0
     @AppStorage("showGuideLiveVideo") private var showGuideLiveVideo = true
@@ -201,7 +204,7 @@ private struct MonitorView: View {
     private var videoAvailable: Bool { focusedID != nil || monitor.viewingMode == .recordings && recordingSection == .recordings && recordings.selected != nil && recordings.playbackRequested }
     private var videoOnly: Bool { playbackWindow.fullScreen && videoAvailable }
     private var channelDrawerContext: PlaybackWindow.ChannelDrawerContext? {
-        guard monitor.viewingMode == .tv, externalChannels, !settingsVisible, !choosingTVChannel,
+        guard monitor.viewingMode == .tv, externalChannels, !choosingTVChannel,
               let focusedID, monitor.tuners.contains(where: { $0.id == focusedID }) else { return nil }
         return .init(monitor: monitor, serverID: fleet.activeID, logosOnly: tvDrawerLogosOnly)
     }
@@ -295,7 +298,7 @@ private struct MonitorView: View {
         }
         .background(PlaybackWindowBridge(controller: playbackWindow, focused: focusedID != nil,
                                          videoAvailable: videoAvailable,
-                                         blocked: settingsVisible || choosingTVChannel,
+                                         blocked: choosingTVChannel,
                                          leaveZoom: { fleet.leaveZoom() },
                                          switchChannel: { monitor.switchFocusedChannel(direction: $0) },
                                          toggleMute: { fleet.toggleMute() }))
@@ -495,7 +498,7 @@ private struct MonitorView: View {
         ToolbarItem(placement: .navigation) {
             HStack(spacing: 3 + 5 * toolbarExpansion) {
                 Text("Tunerfenster").font(.system(size: 17, weight: .bold)).foregroundStyle(Color(nsColor: WorkspacePalette.ink))
-                Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
+                Text(AppInfo.version)
                     .font(.system(size: 16, weight: .semibold)).foregroundStyle(.secondary)
                 Divider().frame(height: 20).padding(.horizontal, 5)
                 modeTabs
@@ -536,7 +539,7 @@ private struct MonitorView: View {
                 Text(fleet.activeNode.profile.label).lineLimit(1).frame(maxWidth: 96 + 94 * toolbarExpansion)
             }.fixedSize().help(L10n.text("selectServerHelp"))
             Divider().frame(height: 18)
-            Button { settingsPage = fleet.active.connected ? .general : .server } label: { Image(systemName: "gearshape") }
+            Button { showSettings(fleet.active.connected ? .general : .server) } label: { Image(systemName: "gearshape") }
                 .help(L10n.text("settings")).accessibilityLabel(L10n.text("settings"))
             WorkspaceActionsMenu {
                 let menu = NSMenu()
@@ -567,7 +570,7 @@ private struct MonitorView: View {
                     }
                 }
                 intervals.addItem(.separator())
-                intervals.addAction(L10n.text("customInterval")) { settingsPage = .reception }
+                intervals.addAction(L10n.text("customInterval")) { showSettings(.reception) }
                 return menu
             }.frame(width: 24, height: 28)
         }.buttonStyle(.borderless)
@@ -690,7 +693,7 @@ private struct MonitorView: View {
             Image(systemName: symbol).foregroundStyle(color)
             Text(text).font(.callout).textSelection(.enabled)
             Spacer(minLength: 8)
-            Button(L10n.text("settings")) { settingsPage = .server }
+            Button(L10n.text("settings")) { showSettings(.server) }
         }.padding(12).background(color.opacity(0.09)).padding(.horizontal, 14).padding(.bottom, 10)
     }
 
@@ -700,7 +703,7 @@ private struct MonitorView: View {
             else { Image(systemName: symbol).font(.system(size: 36)).foregroundStyle(.secondary) }
             Text(title).font(.title2.weight(.medium))
             Text(detail).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 430)
-            if monitor.tuners.isEmpty && !loading { Button(L10n.text("openSettings")) { settingsPage = .server } }
+            if monitor.tuners.isEmpty && !loading { Button(L10n.text("openSettings")) { showSettings(.server) } }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

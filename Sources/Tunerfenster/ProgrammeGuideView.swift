@@ -153,7 +153,7 @@ struct ProgrammeGuideView: View {
     }
 
     private var programmeDetails: some View {
-        ScrollView {
+        ProgrammeDetailScrollView {
             if let selection = selected {
                 let event = selection.event
                 let sourceMonitor = selection.serverID == guideServerID ? monitor :
@@ -174,29 +174,24 @@ struct ProgrammeGuideView: View {
                             if current { LiveIndicator() }
                         }
                         ProgrammeSummary(event: event, clockFormat: clockFormat, showsDate: !current)
-                        if current, let sourceMonitor {
+                        if current, sourceMonitor != nil {
                             ProgrammeProgressLine(event: event, date: context.date)
-                            ViewThatFits(in: .horizontal) {
-                                HStack(alignment: .top, spacing: 8) { liveActions(event, selection: selection, sourceMonitor: sourceMonitor, sourceChannel: sourceChannel) }
-                                VStack(alignment: .leading, spacing: 5) { liveActions(event, selection: selection, sourceMonitor: sourceMonitor, sourceChannel: sourceChannel) }
-                            }
-                        } else if event.stop > context.date.timeIntervalSince1970 {
-                            futureRecordingControls(event, selection: selection, sourceMonitor: sourceMonitor)
-                        } else if event.hasRecording {
-                            Label(L10n.text("guideScheduled"), systemImage: "record.circle")
                         }
+                        let actions = programmeActions(for: selection, at: context.date, sourceMonitor: sourceMonitor, sourceChannel: sourceChannel)
                         if let sourceMonitor, sourceMonitor.connected, let api = sourceMonitor.programmeAPI {
                             let sameServer = selection.serverID == guideServerID
                             let options = sameServer && sourceChannel != nil ? AutoTimerChannelOptions(channels: model.channels, tags: model.tags) : nil
                             GuideAutoTimerControls(selection: selection, api: api, channel: sourceChannel, cachedOptions: options,
                                                    timeZone: timeZoneForServer(selection.serverID), guideIndex: sameServer ? model.recordingIndex : nil, usesGuideIndex: sameServer,
-                                                   refreshID: refreshID) {
-                                if sameServer { Task { await model.refreshRecordingIndex(api: api) } }
-                            }.id(ObjectIdentifier(api))
+                                                   refreshID: refreshID, didChange: {
+                                                       if sameServer { Task { await model.refreshRecordingIndex(api: api) } }
+                                                   }) { actions }
+                                .id(ObjectIdentifier(api))
+                        } else {
+                            GuideFilterLayout { actions }
                         }
                         ProgrammeArtwork(api: sourceMonitor?.connected == true ? sourceMonitor?.programmeAPI : nil,
-                                         references: event.imageReferences)
-                        if let detail = event.details { Text(detail).font(.system(size: 14)).lineSpacing(1.5).textSelection(.enabled) }
+                                         references: event.imageReferences, detail: event.details)
                         if let error = model.actionError { Text(error.localizedDescription).foregroundStyle(ThemeColors.warning) }
                         if selection.serverID == guideServerID,
                            let next = timeline.rows.first(where: { $0.id == event.channelUuid })?.events.first(where: { $0.start >= event.stop }) {
@@ -212,6 +207,18 @@ struct ProgrammeGuideView: View {
                 Text(L10n.text("guideSelectProgramme"))
                     .foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(16)
             }
+        }
+    }
+
+    @ViewBuilder private func programmeActions(for selection: GuideSelectedProgramme, at date: Date,
+                                               sourceMonitor: Monitor?, sourceChannel: Channel?) -> some View {
+        let event = selection.event
+        if event.isCurrent(at: date), let sourceMonitor {
+            liveActions(event, selection: selection, sourceMonitor: sourceMonitor, sourceChannel: sourceChannel)
+        } else if event.stop > date.timeIntervalSince1970 {
+            futureRecordingControls(event, selection: selection, sourceMonitor: sourceMonitor)
+        } else if event.hasRecording {
+            Label(L10n.text("guideScheduled"), systemImage: "record.circle")
         }
     }
 
@@ -398,6 +405,29 @@ struct ProgrammeGuideView: View {
             Button(action: refreshGuide) { Image(systemName: "arrow.clockwise") }
                 .help(L10n.text("refresh")).accessibilityLabel(L10n.text("refresh"))
             if model.loading { ProgressView().controlSize(.small) }
+        }
+    }
+}
+
+/// Keep the programme width independent of whether the vertical scroller is needed.
+/// A wider image can increase the document height just as the scroller disappears.
+struct ProgrammeDetailScrollView<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    @State private var scrollerStyle = NSScroller.preferredScrollerStyle
+
+    var body: some View {
+        GeometryReader { viewport in
+            let available = NSScrollView.contentSize(forFrameSize: viewport.size, horizontalScrollerClass: nil,
+                                                    verticalScrollerClass: NSScroller.self, borderType: .noBorder,
+                                                    controlSize: .regular, scrollerStyle: scrollerStyle)
+            ScrollView {
+                content()
+                    .frame(width: max(0, floor(available.width)), alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSScroller.preferredScrollerStyleDidChangeNotification)) { _ in
+            scrollerStyle = NSScroller.preferredScrollerStyle
         }
     }
 }

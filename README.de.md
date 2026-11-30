@@ -4,9 +4,9 @@
 
 <img src="docs/icon.png" width="96" height="96" alt="Tunerfenster-Symbol">
 
-Tunerfenster ist eine native macOS-App für TVHeadend-Streams. Du kannst alle
-Tuner als Mosaik anzeigen, einen Sender mit Programmführer ansehen
-oder Aufzeichnungen vom Server abspielen.
+Tunerfenster ist eine native macOS-App für TVHeadend. Im Mosaik siehst du,
+welche Tuner belegt sind. Du kannst live fernsehen, im Programmführer (EPG)
+Aufnahmen planen und Aufnahmen vom Server oder vom Mac abspielen.
 
 ## Download
 
@@ -18,7 +18,7 @@ Wähle die `arm64`-DMG für Apple Silicon oder die `x86_64`-DMG für Intel-Macs.
 [Alle Releases und SHA-256-Prüfsummen](https://github.com/NemoN/Tunerfenster/releases)
 
 1. Die DMG öffnen und **Tunerfenster** in **Applications / Programme** ziehen.
-2. Die App starten und **Tunerfenster → Einstellungen** öffnen.
+2. Die App starten und **Tunerfenster → Einstellungen → Server** öffnen.
 3. TVHeadend-Adresse, Benutzername und Passwort eingeben und auf **Speichern** klicken.
 
 Deine Einstellungen bleiben bei Updates erhalten. Die App startet stumm.
@@ -39,13 +39,13 @@ Tunerfenster 3.0.0 mit fiktiven Sendern, Sendungen und Aufnahmen.
 ### Live-TV
 
 In den Einstellungen kannst du mehrere TVHeadend-Server hinterlegen. Das
-Mosaik gruppiert ihre Tuner nach Server; für TV und Aufnahmen wählst du den Server
-oben rechts. Senderzuordnungen werden pro Server gespeichert.
+Mosaik gruppiert die Tuner nach Server. Oben rechts wählst du den Server für
+TV und EPG. Die Aufnahmeliste hat einen eigenen Filter und zeigt zunächst
+**Alle Server**.
 
-Im TV-Modus läuft der gewählte Tuner, die übrigen Streams stoppen. Der
-Programmführer zeigt die laufende und
-die nächste Sendung mit Beschreibung und Fortschritt. TVHeadend-Senderlogos,
-auch SRP-Picons, stehen in der vergrößerten Ansicht neben dem Sendernamen.
+Im TV-Modus läuft der gewählte Tuner, die übrigen Streams stoppen. Die
+Sendungsinfos zeigen, was gerade läuft, wie viel Zeit noch bleibt und was
+danach kommt. Das Senderlogo stammt von TVHeadend, auch bei SRP-Picons.
 Ein roter Punkt in der Mosaikkachel oder in der TV-Steuerleiste zeigt eine
 laufende Aufnahme auf dem zugehörigen Eingang an.
 
@@ -60,15 +60,20 @@ Ist die Zuordnung eindeutig, tauschen die Kopfzeilen ihre Beschriftungen und
 zeigen die tatsächlichen Tuner. Eine folgende Kachel spielt denselben
 manuellen Stream vom gleichen Eingang nicht noch einmal ab.
 
-Links neben dem TV-Bild steht die Senderliste mit der laufenden Sendung.
-Über der Liste kannst du nach einem Sender suchen, eine Gruppe wählen oder die
-Favoriten deines Servers aufrufen. Klicke zum Umschalten auf einen Sender.
-**Senderliste** blendet die Liste ein oder aus. In den Einstellungen kannst du
-sie außen am Fenster andocken.
+Die Senderliste steht zunächst links und zeigt, was gerade läuft. Du kannst
+nach einem Sender suchen, eine Gruppe wählen oder die Favoriten deines Servers
+aufrufen. Ein Klick auf einen Sender schaltet um. **Senderliste** blendet die
+Liste ein oder aus. Über den Pfeil daneben wählst du die linke oder rechte
+Seite. Unter **Einstellungen → Allgemein** kannst du **TV-Senderliste außen
+andocken** einschalten.
 
-Rechts stehen die Sendungsinfos und die ausklappbaren Empfangsdaten. Ein
-Klick auf den Tunernamen öffnet weitere technische Angaben. Die Taste mit
-dem Balkendiagramm im Videobild zeigt die VLC-Statistik.
+Die Infotaste öffnet die Sendungs- und Empfangsdaten neben dem Bild, in
+schmalen Fenstern als Einblendung. Klappe die Empfangsdaten auf, um die
+Signalwerte zu sehen. Ein Klick auf den Tunernamen öffnet technische Details,
+das Balkendiagramm im Video die VLC-Statistik. Ein Klick auf die Zahl der
+belegten Tuner in der Statuszeile zeigt ihre Sender und Frequenzen. Unter
+der Tabelle stehen die Summen der gemeldeten Datenraten und der
+Kontinuitätsfehler (CC).
 
 **Aufnehmen** im EPG des TV-Modus startet eine Aufnahme auf TVHeadend. Dein
 Benutzer braucht Aufnahmerechte und ein aktives Aufnahmeprofil. Das EPG-Ende
@@ -81,20 +86,29 @@ Die bisherige Aufnahmedauer steht neben dem Stoppbutton als Stunden:Minuten:Seku
 
 **EPG** öffnet den Programmführer. Filtere nach Sender, Gruppe, Favoriten
 oder Sendungstitel. **Jetzt** springt zur laufenden Sendung, **20:15** zum
-Abendprogramm des gewählten Tages. Wähle eine Sendung, um ihre Informationen
-zu sehen und eine Aufnahme zu planen. Wenn TVHeadend ein Sendungsbild mitliefert,
-siehst du es im EPG, beim Fernsehen und in den Aufnahmeinfos.
+Abendprogramm des gewählten Tages. Wähle eine kommende Sendung, um eine
+Aufnahme zu planen. Ist sie schon geplant, entfernst du sie mit **Aufnahme
+absagen** aus dem Aufnahmeplan. Sendungsbilder von TVHeadend siehst du im EPG,
+beim Fernsehen und in den Aufnahmeinfos.
 
-In den Sendungsinfos kannst du einen Auto-Timer anlegen oder eine passende Regel
-bearbeiten. Wähle Sender oder Sendergruppe, Wochentage und ein Zeitfenster. Die
-EPG-Vorschau zeigt die Treffer der nächsten 14 Tage in der Zeitzone des Servers.
-Unter **Aufnahmen → Auto-Timer** öffnest du die geplanten Aufnahmen einer Regel.
+Legst du einen Auto-Timer aus den Sendungsinfos an, sind Titel und Sender
+schon eingetragen. Passt eine vorhandene Regel, kannst du sie dort bearbeiten
+oder löschen, auch wenn TVHeadend noch keine Aufnahme geplant hat. Wähle einen
+Sender oder eine Sendergruppe, Wochentage und ein Zeitfenster. Die EPG-Vorschau
+zeigt beim Bearbeiten die Treffer der nächsten 14 Tage. Dafür gilt die Zeitzone
+unter **Einstellungen → Server**.
 
-Im TV-Modus und bei der Wiedergabe von Aufnahmen kannst du über das
-Untertitelsymbol eine Tonspur oder Untertitel auswählen. Die Auswahl wird für
-den Sender oder die Aufnahme gespeichert.
+Im TV-Modus und bei Aufnahmen wählst du über das Wellensymbol die Tonspur
+und über die Sprechblase die Untertitel. Die App merkt sich die Auswahl für
+den jeweiligen Sender oder die Aufnahme.
 
 ### Aufnahmen
+
+Unter **Geplant** kannst du Beginn und Ende einer Aufnahme ändern oder sie
+absagen. Hat ein Auto-Timer die Aufnahme geplant, kannst du von hier die
+Regel öffnen. Unter **Auto-Timer** kannst du eine Regel direkt bearbeiten
+oder löschen und zu ihren geplanten Aufnahmen wechseln. **Fehlgeschlagen**
+zeigt die Aufnahmen, bei denen ein Fehler aufgetreten ist.
 
 Die Liste zeigt abgeschlossene und laufende Aufnahmen von TVHeadend. Du kannst
 nach Titel, Sender oder Ordnername suchen und nach Sender oder **Ungesehen** filtern. Ein Klick zeigt die Sendungsinfos.
@@ -113,14 +127,13 @@ zurückspulst, kannst du ihn ansehen. Die Aufnahmedatei bleibt unverändert.
 Abgeschlossene Aufnahmen kannst du über **Aufnahme herunterladen** im
 Kontextmenü speichern. Lokale Kopien erscheinen in der Aufnahmeliste, auch wenn
 der Server nicht erreichbar ist. Über das Kontextmenü kannst du sie lokal
-abspielen oder löschen. Die Dateien liegen unter `Filme/Tunerfenster`; beim
-Löschen wird die lokale Kopie in den Papierkorb gelegt.
-
+abspielen oder löschen. Die Dateien liegen im Ordner „Filme“ unter
+`~/Movies/Tunerfenster`. Beim Löschen landet die lokale Kopie im Papierkorb.
 
 TVHeadend liest Comskip-Dateien (`.txt`) und EDL-Dateien (`.edl`) neben der Aufnahme.
 Tunerfenster lädt diese Markierungen über HTSP mit deinen vorhandenen Zugangsdaten.
 HTSP verwendet normalerweise Port 9982 auf dem TVHeadend-Server. Server und Port
-lassen sich unter **Einstellungen → Werbemarkierungen** ändern. Comskip muss bereits
+lassen sich unter **Einstellungen → Aufnahmen → Werbemarkierungen** ändern. Comskip muss bereits
 auf dem Server eingerichtet sein. Die Markierungen werden beim Auswählen einer
 Aufnahme geprüft. Fehlende Markierungen oder ein HTSP-Fehler verhindern die
 Wiedergabe nicht.
@@ -192,7 +205,7 @@ Mosaik schaltet ihn stumm. Du kannst den Ton auch manuell oder mit **M**
 umschalten. Sind im Mosaik alle Streams stumm, schaltet **M** den Ton des
 ersten aktiven Streams ein.
 
-- **⌘1**, **⌘2**, **⌘3**: zu Mosaik, TV oder Aufnahmen wechseln.
+- **⌘1** öffnet das Mosaik, **⌘2** TV, **⌘3** den EPG und **⌘4** die Aufnahmen.
 - **↑ / ↓** oder die Pfeilbuttons: in der vergrößerten Ansicht den Sender in
   Listenreihenfolge wechseln. Nach dem letzten folgt wieder der erste,
   rückwärts nach dem ersten der letzte.
@@ -213,7 +226,7 @@ Deutsch oder Englisch für Menüs, Einstellungen und Statusmeldungen wählen.
 Im Menü **…** oben rechts wählst du **System folgen**, **Hell** oder **Dunkel**.
 
 Die Titelzeile zeigt die installierte Version. Das Abfrageintervall für den
-Tunerstatus stellst du in den Einstellungen oder im Menü **…** auf
+Tunerstatus stellst du unter **Einstellungen → Empfang** oder **… → Abfrageintervall** auf
 1 bis 60 Sekunden ein. Die App speichert es automatisch. Die Wiedergabe nutzt
 VLCKit 3.7.4 / libVLC 3.0.24; es gibt getrennte Builds für Apple Silicon und
 Intel.
@@ -243,8 +256,9 @@ TVHeadend-Adresse, Zugangsdaten oder Tunerdaten an GitHub.
 Tunerfenster liest TVHeadends Status-, Service-, Sender- und EPG-APIs und
 öffnet HTTP-Streams mit niedriger Priorität und kurzlebigen Wiedergabetickets.
 Im Folgen-Modus endet ein Stream, wenn der externe Zuschauer den Sender
-verlässt. Im TV-Modus stoppen die übrigen Streams. Tuner-, Sender- und
-Aufnahmeeinstellungen bleiben wie auf dem Server festgelegt.
+verlässt. Im TV-Modus stoppen die übrigen Streams. Wenn du eine Aufnahme
+planst, absagst oder eine Auto-Timer-Regel änderst, übernimmt das der
+TVHeadend-Server, zu dem die Aufnahme oder die Regel gehört.
 
 TVHeadend wählt den physischen Tuner. Die manuelle Senderwahl legt den Service
 für eine Kachel fest; über die HTTP-API kann die App keinen bestimmten
@@ -272,8 +286,9 @@ App ein; ein MCP-Server ist dafür nicht nötig.
 
 ## Selbst bauen
 
-Du brauchst Xcode oder geeignete macOS-Entwicklerwerkzeuge mit Swift 5.9 oder
-neuer. Die DMG-Skripte benötigen die `diskutil image`-Befehle von macOS 27.
+Zum Bauen brauchst du Xcode oder die Command Line Tools mit dem macOS-26-SDK
+oder neuer. Version 3.0.1 wurde mit Xcode 27.2 gebaut. Die DMG-Skripte
+benötigen die `diskutil image`-Befehle von macOS 27.
 
 ```bash
 git clone https://github.com/NemoN/Tunerfenster.git

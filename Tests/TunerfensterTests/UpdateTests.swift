@@ -278,7 +278,7 @@ final class UpdateNetworkTests: XCTestCase {
             UpdateURLProtocol.respond = { request in
                 XCTAssertEqual(request.url, GitHubUpdateClient.endpoint)
                 XCTAssertEqual(request.value(forHTTPHeaderField: "Accept"), "application/vnd.github+json")
-                XCTAssertNotNil(request.value(forHTTPHeaderField: "User-Agent"))
+                XCTAssertEqual(request.value(forHTTPHeaderField: "User-Agent"), "Tunerfenster/\(AppInfo.version)")
                 XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
                 XCTAssertNil(request.value(forHTTPHeaderField: "Cookie"))
                 return (status, data)

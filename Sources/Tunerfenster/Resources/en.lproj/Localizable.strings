@@ -221,6 +221,11 @@
 "menuHideToolbar" = "Hide Toolbar";
 "menuCustomizeToolbar" = "Customize Toolbar…";
 "menuAbout" = "About Tunerfenster";
+"aboutVersion" = "Version %@ (build %@)";
+"aboutDescription" = "Live TV, programme guide and recordings from your TVHeadend server.";
+"aboutComponents" = "Playback uses VLCKit and libVLC from VideoLAN. Sparkle installs software updates.";
+"aboutGitHub" = "View on GitHub";
+"aboutLicenses" = "Show licenses";
 "menuHideApp" = "Hide Tunerfenster";
 "menuHideOthers" = "Hide Others";
 "menuShowAll" = "Show All";
@@ -579,10 +584,6 @@
 "guideLogosOnly" = "Show only logos in the guide grid";
 "guideResizeLiveVideo" = "Live video size";
 "guideResizeSidebar" = "EPG details width";
-"streamingPreview" = "Streaming (Preview)";
-"streamingBack" = "Back";
-"streamingReload" = "Reload page";
-"streamingPageFailed" = "The page couldn’t be loaded.";
 "clearSearch" = "Clear search";
 "compactSearch" = "Search";
 "favorites" = "Favorites";

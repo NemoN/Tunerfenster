@@ -17,7 +17,7 @@ final class MonitorTests: XCTestCase {
     }
 
     func testOwnPreviewCannotKeepItselfAlive() {
-        let result = Snapshot.tuners(inputs: [input], subscriptions: [subscription(client: previewClient)], services: [service], channels: [])
+        let result = Snapshot.tuners(inputs: [input], subscriptions: [subscription(client: AppInfo.userAgent)], services: [service], channels: [])
         XCTAssertTrue(result[0].previews.isEmpty)
         XCTAssertFalse(result[0].hasEPG)
         XCTAssertFalse(result[0].unresolvedTV)
@@ -54,7 +54,7 @@ final class MonitorTests: XCTestCase {
     }
 
     func testRemovingExternalSubscriptionRemovesPreviewWithOwnSubscriptionRemaining() {
-        let own = subscription(id: 9, client: previewClient)
+        let own = subscription(id: 9, client: AppInfo.userAgent)
         let before = Snapshot.tuners(inputs: [input], subscriptions: [subscription(), own], services: [service], channels: [])
         let after = Snapshot.tuners(inputs: [input], subscriptions: [own], services: [service], channels: [])
         XCTAssertEqual(before[0].previews.count, 1)
@@ -78,7 +78,7 @@ final class MonitorTests: XCTestCase {
         let subscriptions = [
             subscription(), subscription(id: 2), subscription(id: 3),
             Subscription(id: 4, service: "EPG tuner/Sat/Mux/Raw PID Subscription", title: "epggrab"),
-            Subscription(id: 5, service: "Preview tuner/" + service.path, client: previewClient),
+            Subscription(id: 5, service: "Preview tuner/" + service.path, client: AppInfo.userAgent),
             Subscription(id: 6, service: "Unmapped tuner/Sat/Mux/Unknown", client: "Recorder")
         ]
         let monitor = Monitor()
@@ -152,7 +152,7 @@ final class MonitorTests: XCTestCase {
 
     func testActualPreviewSourceUsesFullInputNameAndOnlyOwnSubscriptions() {
         let other = Input(uuid: "other", input: "Other DVB-S/S2 #2")
-        let own = subscription(client: previewClient)
+        let own = subscription(client: AppInfo.userAgent)
         XCTAssertEqual(Snapshot.sources(for: service, inputs: [other, input], subscriptions: [own]).map(\.id), [input.id])
         XCTAssertTrue(Snapshot.sources(for: service, inputs: [input], subscriptions: [subscription()]).isEmpty)
         XCTAssertTrue(Snapshot.sources(for: Service(uuid: "unrelated", network: "Other", multiplex: "11362H", svcname: "ZDF HD"), inputs: [input], subscriptions: [own]).isEmpty)

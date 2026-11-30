@@ -4,7 +4,8 @@
 
 ## Requirements
 
-- macOS with Xcode or compatible command-line tools and Swift 5.9 or later.
+- Xcode or Command Line Tools with the macOS 26 SDK or later. Version 3.0.1
+  was built with Xcode 27.2. The deployment target is macOS 14.
 - macOS 27 or later for the current DMG packaging commands.
 - A Developer ID Application certificate and its private key in Keychain to
   sign a release. Local builds can use a pinned signing certificate or an ad-hoc
@@ -101,7 +102,8 @@ arch -x86_64 dist/x86_64/Tunerfenster.app/Contents/MacOS/Tunerfenster --check-vl
 The playback check decodes frames from a local file containing audio and video.
 It uses dummy outputs, opens no window and reads no TVHeadend credentials.
 For GUI checks, `scripts/qa-server.py` runs a local HTTP test server with Digest
-authentication. Pass `--showcase` to load the screenshot demo.
+authentication. Pass `--showcase` for eight simulated tuners with fictional
+channels and EPG data.
 
 ## Notarized releases
 
@@ -164,19 +166,18 @@ then the app. Include the third-party notices when redistributing a copy.
 ## GitHub update metadata
 
 The updater reads the public `NemoN/Tunerfenster` latest-release API. Use a
-stable tag such as `v1.9.0` that matches the app's `CFBundleShortVersionString`.
-Attach both installers before publishing:
+stable tag of the form `v<version>`, where `<version>` is the app's
+`CFBundleShortVersionString`. Attach both installers using these filenames.
 
 ```text
-Tunerfenster-1.9.0-arm64.dmg
-Tunerfenster-1.9.0-x86_64.dmg
+Tunerfenster-<version>-arm64.dmg
+Tunerfenster-<version>-x86_64.dmg
 ```
 
 The app ignores drafts, pre-releases, invalid version numbers and older
 versions. It accepts downloads only from the expected repository and tag, with
 the filename for the detected CPU architecture. If the matching installer is
 missing, the app links to the release page and says which download is missing.
-Use these filenames for future releases.
 
 Update checks use a separate URLSession without cookies, cached credentials or
 TVHeadend configuration. Automatic attempts run at least 24 hours apart, even

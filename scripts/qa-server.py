@@ -179,14 +179,14 @@ class Handler(BaseHTTPRequestHandler):
             subs = [{'id':i, 'channel':channel_name(i), 'service':service_path(i), 'client':'External QA viewer', 'title':'HTTP','state':'Running'} for i in numbers] if active else []
             subs.append({'id':3, 'service':f'{input_name(3)}/{network}/Mux3/Raw PID Subscription', 'title':'epggrab','state':'Running'})
             with lock:
-                subs.extend({'id':100+k,'service':service_path(v),'client':'Tunerfenster/1.0','title':'HTTP','state':'Running'} for k,v in streams.items())
+                subs.extend({'id':100+k,'service':service_path(number),'client':client,'title':'HTTP','state':'Running'} for k,(number,client) in streams.items())
             return self.json({'entries':subs})
         if path.startswith('/stream/service/service-'):
             number = int(path.rsplit('-',1)[1])
             with lock:
                 serial += 1
                 key = serial
-                streams[key] = number
+                streams[key] = (number, self.headers.get('User-Agent'))
             event('stream-open', stream=number, client=self.headers.get('User-Agent'), authentication='Ticket', weight=parse_qs(urlsplit(self.path).query).get('weight'))
             self.send_response(200)
             self.send_header('Content-Type','video/MP2T')

@@ -242,6 +242,8 @@ final class RecordingProgressSync {
         }
     }
 
+    var hasPendingChanges: Bool { !pending.isEmpty }
+
     func flush(timeout: TimeInterval = 5) async {
         retry(force: true)
         let deadline = Date().addingTimeInterval(timeout)

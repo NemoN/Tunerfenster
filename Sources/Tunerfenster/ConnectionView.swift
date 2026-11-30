@@ -33,7 +33,8 @@ struct ConnectionView: View {
     @ObservedObject var fleet: ServerFleet
     @ObservedObject var updater: UpdateChecker
     @Environment(\.dismiss) private var dismiss
-    @State private var page: SettingsPage
+    @Binding private var requestedPage: SettingsPage?
+    @State private var page: SettingsPage = .general
     @State private var draft: Connection
     @State private var timeZoneID: String?
     @State private var serverName: String
@@ -45,10 +46,10 @@ struct ConnectionView: View {
     @AppStorage("tvExternalChannelList") private var externalChannels = false
     private var monitor: Monitor { fleet.active }
 
-    init(fleet: ServerFleet, updater: UpdateChecker, page: SettingsPage) {
+    init(fleet: ServerFleet, updater: UpdateChecker, requestedPage: Binding<SettingsPage?>) {
         self.fleet = fleet
         self.updater = updater
-        _page = State(initialValue: page)
+        _requestedPage = requestedPage
         _draft = State(initialValue: fleet.active.connection)
         _timeZoneID = State(initialValue: fleet.activeNode.profile.timeZoneID)
         _serverName = State(initialValue: fleet.activeNode.profile.name)
@@ -103,6 +104,14 @@ struct ConnectionView: View {
         .frame(width: 620, height: 462)
         .lineLimit(nil).foregroundStyle(Color(nsColor: WorkspacePalette.ink))
         .background(Color(nsColor: WorkspacePalette.canvas))
+        .onAppear {
+            selectServer(fleet.activeID)
+            page = requestedPage ?? (fleet.active.connected ? .general : .server)
+            requestedPage = nil
+        }
+        .onChange(of: requestedPage) { _, target in
+            if let target { page = target; requestedPage = nil }
+        }
         .onChange(of: fleet.ready) { _, ready in
             if ready && selectedServer == "initial" { selectServer(fleet.activeID) }
         }

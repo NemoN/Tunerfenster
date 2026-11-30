@@ -9,7 +9,6 @@ final class UpdateInstaller: NSObject, ObservableObject, SPUUpdaterDelegate {
     static let shared = UpdateInstaller()
     @Published private(set) var isBusy = false
     @Published private(set) var failure: String?
-    var prepareForRelaunch: (() async -> Void)?
     private var feed: URL?
     private var controller: SPUStandardUpdaterController?
     private var observation: AnyCancellable?
@@ -39,6 +38,7 @@ final class UpdateInstaller: NSObject, ObservableObject, SPUUpdaterDelegate {
         feed = update.installationFeedURL
         if controller == nil {
             let controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: self, userDriverDelegate: nil)
+            controller.updater.userAgentString = AppInfo.userAgent
             self.controller = controller
             do { try controller.updater.start() }
             catch {
@@ -54,14 +54,4 @@ final class UpdateInstaller: NSObject, ObservableObject, SPUUpdaterDelegate {
     }
 
     func feedURLString(for updater: SPUUpdater) -> String? { feed?.absoluteString }
-
-    func updater(_ updater: SPUUpdater, shouldPostponeRelaunchForUpdate item: SUAppcastItem,
-                 untilInvokingBlock installHandler: @escaping () -> Void) -> Bool {
-        guard let prepareForRelaunch else { return false }
-        Task {
-            await prepareForRelaunch()
-            installHandler()
-        }
-        return true
-    }
 }

@@ -110,11 +110,14 @@ final class LanguageStore: ObservableObject {
     }
 
     private static let nativeTitles: [String: String] = {
-        let keys = ["menuEdit", "menuView", "menuWindow", "menuHelp", "menuServices", "menuUndo", "menuRedo", "menuCut", "menuCopy", "menuPaste", "menuPasteStyle", "menuDelete", "menuSelectAll", "menuMinimize", "menuZoom", "menuBringAll", "menuEnterFullScreen", "menuExitFullScreen", "menuShowToolbar", "menuHideToolbar", "menuCustomizeToolbar", "menuAbout", "menuHideApp", "menuHideOthers", "menuShowAll", "menuQuit", "menuAppHelp", "softwareUpdates"]
+        let keys = ["menuEdit", "menuView", "menuWindow", "menuHelp", "menuServices", "menuUndo", "menuRedo", "menuCut", "menuCopy", "menuPaste", "menuPasteStyle", "menuDelete", "menuSelectAll", "menuMinimize", "menuZoom", "menuBringAll", "menuEnterFullScreen", "menuExitFullScreen", "menuShowToolbar", "menuHideToolbar", "menuCustomizeToolbar", "menuAbout", "settingsMenu", "menuHideApp", "menuHideOthers", "menuShowAll", "menuQuit", "menuAppHelp", "softwareUpdates"]
         var result = [String: String]()
         for language in AppLanguage.allCases {
             let table = L10n.translations(for: language)
             for key in keys { if let title = table[key] { result[title] = key } }
+        }
+        for title in ["Settings…", "Settings …", "Einstellungen…", "Einstellungen …"] {
+            result[title] = "settingsMenu"
         }
         return result
     }()

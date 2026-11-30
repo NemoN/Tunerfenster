@@ -1,6 +1,5 @@
 import Foundation
 
-let previewClient = "Tunerfenster/1.0"
 
 struct Input: Decodable, Identifiable, Sendable {
     let uuid: String

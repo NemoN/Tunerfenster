@@ -272,7 +272,7 @@ final class Playback: ObservableObject {
             api.stop(player)
             // TVHeadend's short-lived ticket authorizes VLC without exposing a password.
             guard let media = url.absoluteString.withCString({ api.mediaNew(api.instance, $0) }) else { return }
-            let options = [":network-caching=1000", ":http-user-agent=\(previewClient)", ":no-video-title-show", ":no-audio-time-stretch"]
+            let options = [":network-caching=1000", ":http-user-agent=\(AppInfo.userAgent)", ":no-video-title-show", ":no-audio-time-stretch"]
             for option in options { option.withCString { api.mediaOption(media, $0) } }
             handle.installMedia(media)
             api.mute(player, muted ? 1 : 0)

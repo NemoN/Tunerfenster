@@ -753,6 +753,8 @@ final class RecordingLibrary: ObservableObject {
         return task
     }
 
+    var needsTerminationSync: Bool { progressSession != nil || progressSync.hasPendingChanges }
+
     func prepareForTermination() async {
         await updatePlayback()
         checkpointProgress(force: true)

@@ -221,6 +221,11 @@
 "menuHideToolbar" = "Symbolleiste ausblenden";
 "menuCustomizeToolbar" = "Symbolleiste anpassen …";
 "menuAbout" = "Über Tunerfenster";
+"aboutVersion" = "Version %@ (Build %@)";
+"aboutDescription" = "Live-TV, Programmführer und Aufnahmen von deinem TVHeadend-Server.";
+"aboutComponents" = "Für die Wiedergabe nutzt Tunerfenster VLCKit und libVLC von VideoLAN. Sparkle installiert Softwareupdates.";
+"aboutGitHub" = "Auf GitHub öffnen";
+"aboutLicenses" = "Lizenzen anzeigen";
 "menuHideApp" = "Tunerfenster ausblenden";
 "menuHideOthers" = "Andere ausblenden";
 "menuShowAll" = "Alle einblenden";
@@ -579,10 +584,6 @@
 "guideLogosOnly" = "Nur Logos im EPG-Raster anzeigen";
 "guideResizeLiveVideo" = "Größe des Live-Bilds";
 "guideResizeSidebar" = "Breite der EPG-Details";
-"streamingPreview" = "Streaming (Test)";
-"streamingBack" = "Zurück";
-"streamingReload" = "Seite neu laden";
-"streamingPageFailed" = "Die Seite konnte nicht geladen werden.";
 "clearSearch" = "Suche löschen";
 "compactSearch" = "Suchen";
 "favorites" = "Favoriten";

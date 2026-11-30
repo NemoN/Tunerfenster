@@ -148,7 +148,7 @@ struct GitHubUpdateClient {
         var request = URLRequest(url: Self.endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("2026-03-10", forHTTPHeaderField: "X-GitHub-Api-Version")
-        request.setValue("Tunerfenster-UpdateCheck", forHTTPHeaderField: "User-Agent")
+        request.setValue(AppInfo.userAgent, forHTTPHeaderField: "User-Agent")
         let (data, response): (Data, URLResponse)
         do { (data, response) = try await session.data(for: request) }
         catch {
@@ -189,7 +189,7 @@ final class UpdateChecker: ObservableObject {
     private let fetchLatest: () async throws -> GitHubRelease?
 
     init(defaults: UserDefaults = .standard,
-         currentVersion: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0",
+         currentVersion: String = AppInfo.version,
          architecture: UpdateArchitecture = .current,
          fetchLatest: (() async throws -> GitHubRelease?)? = nil) {
         self.defaults = defaults
