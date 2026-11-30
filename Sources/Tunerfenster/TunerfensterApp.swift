@@ -204,7 +204,7 @@ private struct MonitorView: View {
     private var videoAvailable: Bool { focusedID != nil || monitor.viewingMode == .recordings && recordingSection == .recordings && recordings.selected != nil && recordings.playbackRequested }
     private var videoOnly: Bool { playbackWindow.fullScreen && videoAvailable }
     private var channelDrawerContext: PlaybackWindow.ChannelDrawerContext? {
-        guard monitor.viewingMode == .tv, externalChannels, !choosingTVChannel,
+        guard monitor.viewingMode == .tv, externalChannels,
               let focusedID, monitor.tuners.contains(where: { $0.id == focusedID }) else { return nil }
         return .init(monitor: monitor, serverID: fleet.activeID, logosOnly: tvDrawerLogosOnly)
     }
@@ -279,6 +279,10 @@ private struct MonitorView: View {
                                 Image(systemName: "chevron.down").frame(width: 28, height: 28)
                             }.help(L10n.text("nextChannelHelp")).accessibilityLabel(L10n.text("nextChannel"))
                             if monitor.viewingMode == .tv {
+                                ChannelSelectionButton(monitor: monitor, tuner: tuner, presented: $choosingTVChannel,
+                                                       title: L10n.text("channelList"), iconOnly: true)
+                                    .frame(width: 28, height: 28)
+                                    .onChange(of: choosingTVChannel) { _, shown in playbackWindow.controls.interact(shown) }
                                 TVChannelGroupButton(monitor: monitor, serverID: fleet.activeID, playbackWindow: playbackWindow)
                             }
                             Spacer()
@@ -320,6 +324,7 @@ private struct MonitorView: View {
 
     private var monitorContent: some View {
         let mode = monitor.viewingMode
+        let tvTuner = mode == .tv ? visible.first : nil
         let contentInset: CGFloat = mode == .recordings ? 0 : mode == .mosaic ? 16 : 10
         return VStack(spacing: 0) {
             if monitor.viewingMode == .mosaic {
@@ -368,8 +373,8 @@ private struct MonitorView: View {
                     RecordingsView(library: recordings, monitor: monitor, fleet: fleet,
                                    section: $recordingSection, serverFilter: $recordingServerFilter, totalCount: $workspaceRecordingCount,
                                    managementRefreshID: managementRefreshID)
-                } else if monitor.viewingMode == .tv, let tuner = visible.first {
-                    TVWorkspace(monitor: monitor, tuner: tuner, serverID: fleet.activeID,
+                } else if let tvTuner {
+                    TVWorkspace(monitor: monitor, tuner: tvTuner, serverID: fleet.activeID, contentInset: contentInset,
                                 externalChannels: externalChannels, choosingChannel: $choosingTVChannel,
                                 togglePause: fleet.togglePause)
                         .id(fleet.activeID)
@@ -444,22 +449,9 @@ private struct MonitorView: View {
                 }
                 }
             }
-            .padding(.horizontal, contentInset)
+            .padding(.horizontal, tvTuner == nil ? contentInset : 0)
             .padding(.top, mode == .recordings ? 6 : mode == .mosaic ? 8 : 10)
             .padding(.bottom, mode == .recordings ? 0 : mode == .tv ? 6 : 14)
-            .overlayPreferenceValue(FocusedVideoBounds.self) { anchor in
-                if monitor.viewingMode == .tv, externalChannels, let anchor {
-                    GeometryReader { geometry in
-                        let midpoint = geometry[anchor].midY
-                        TVChannelGroupButton(monitor: monitor, serverID: fleet.activeID, playbackWindow: playbackWindow,
-                                             side: .left, gutterWidth: contentInset)
-                            .position(x: contentInset / 2, y: midpoint)
-                        TVChannelGroupButton(monitor: monitor, serverID: fleet.activeID, playbackWindow: playbackWindow,
-                                             side: .right, gutterWidth: contentInset)
-                            .position(x: geometry.size.width - contentInset / 2, y: midpoint)
-                    }
-                }
-            }
 
             Divider()
             HStack(spacing: 7) {
@@ -666,10 +658,8 @@ private struct MonitorView: View {
                 Button { monitor.switchFocusedChannel(direction: 1) } label: { Image(systemName: "chevron.down") }
                     .help(L10n.text("nextChannelHelp")).accessibilityLabel(L10n.text("nextChannel"))
                     .disabled(!monitor.canSwitchFocusedChannel)
-                Button { choosingTVChannel = true } label: { Label(L10n.text("chooseChannel"), systemImage: "list.bullet") }
-                    .popover(isPresented: $choosingTVChannel, arrowEdge: .bottom) {
-                        ChannelSelectionView(monitor: monitor, tuner: tuner) { choosingTVChannel = false }
-                    }
+                ChannelSelectionButton(monitor: monitor, tuner: tuner, presented: $choosingTVChannel,
+                                       title: L10n.text("chooseChannel"))
             }
             if monitor.viewingMode == .mosaic {
                 Button { fleet.occupyAll() } label: {

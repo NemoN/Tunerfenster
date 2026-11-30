@@ -186,73 +186,26 @@ struct TVChannelGroupButton: View {
     @ObservedObject var monitor: Monitor
     let serverID: String
     let playbackWindow: PlaybackWindow
-    @ObservedObject private var drawer: TVChannelDrawer
-    let side: TVChannelDrawerPlacement.Side?
-    let gutterWidth: CGFloat
-    @State private var hovered = false
     @State private var showingPopover = false
 
-    init(monitor: Monitor, serverID: String, playbackWindow: PlaybackWindow,
-         side: TVChannelDrawerPlacement.Side? = nil, gutterWidth: CGFloat = 0) {
-        self.monitor = monitor
-        self.serverID = serverID
-        self.playbackWindow = playbackWindow
-        self.drawer = playbackWindow.channelDrawer
-        self.side = side
-        self.gutterWidth = gutterWidth
-    }
-
-    private var selected: Bool { showingPopover || (side != nil && drawer.side == side) }
-    private var label: String {
-        switch side {
-        case .left: return L10n.text("tvChannelGroupLeft")
-        case .right: return L10n.text("tvChannelGroupRight")
-        case nil: return L10n.text("tvChannelGroup")
-        }
-    }
-
     var body: some View {
-        Button {
-            if selected {
-                if showingPopover { showingPopover = false }
-                else { drawer.dismiss() }
-            } else if let side {
-                drawer.dismiss()
-                showingPopover = !playbackWindow.openChannelDrawer(on: side)
-            } else {
-                showingPopover = true
-            }
-        } label: {
-            if side != nil {
-                Circle()
-                    .fill(selected || hovered ? Color.accentColor : Color(nsColor: .secondaryLabelColor))
-                    .frame(width: 6, height: 6)
-                    .frame(width: gutterWidth, height: 44)
-                    .contentShape(Rectangle())
-            } else {
-                Image(systemName: "list.bullet").frame(width: 28, height: 28)
-            }
+        Button { showingPopover.toggle() } label: {
+            Image(systemName: "line.3.horizontal.decrease").frame(width: 28, height: 28)
         }
         .buttonStyle(.plain)
-        .onHover { hovered = $0 }
-        .help(label)
-        .accessibilityLabel(label)
-        .accessibilityValue(L10n.text(selected ? "visible" : "hidden"))
-        .accessibilityIdentifier(side == .left ? "tvChannelGroupLeft" : side == .right ? "tvChannelGroupRight" : "tvChannelGroupButton")
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .popover(isPresented: $showingPopover, arrowEdge: side == .left ? .leading : side == .right ? .trailing : .top) {
+        .help(L10n.text("tvChannelGroup"))
+        .accessibilityLabel(L10n.text("tvChannelGroup"))
+        .accessibilityIdentifier("tvChannelGroupButton")
+        .accessibilityAddTraits(showingPopover ? .isSelected : [])
+        .popover(isPresented: $showingPopover, arrowEdge: .top) {
             TVChannelGroupView(monitor: monitor, serverID: serverID, logosOnly: logosOnly) { showingPopover = false }
                 .frame(width: logosOnly ? TVChannelDrawerPlacement.logosOnlyWidth : TVChannelDrawerPlacement.idealWidth, height: 320)
                 .environmentObject(playbackWindow)
                 .playbackPanel()
         }
-        .onChange(of: showingPopover) { _, shown in
-            if side == nil { playbackWindow.controls.interact(shown) }
-        }
+        .onChange(of: showingPopover) { _, shown in playbackWindow.controls.interact(shown) }
         .onChange(of: serverID) { _, _ in showingPopover = false }
-        .onDisappear {
-            if side == nil, showingPopover { playbackWindow.controls.interact(false) }
-        }
+        .onDisappear { if showingPopover { playbackWindow.controls.interact(false) } }
     }
 }
 

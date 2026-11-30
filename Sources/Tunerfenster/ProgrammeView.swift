@@ -1,13 +1,5 @@
 import SwiftUI
 
-struct FocusedVideoBounds: PreferenceKey {
-    static var defaultValue: Anchor<CGRect>? { nil }
-
-    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
-        value = nextValue() ?? value
-    }
-}
-
 struct FocusedTunerView: View {
     @ObservedObject private var language = LanguageStore.shared
     @ObservedObject var monitor: Monitor
@@ -24,7 +16,6 @@ struct FocusedTunerView: View {
             let layout = sideBySide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
             layout {
                 tile.frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .anchorPreference(key: FocusedVideoBounds.self, value: .bounds) { $0 }
                 detailsHandle(sideBySide: sideBySide)
                 if detailsVisible {
                     if sideBySide {

@@ -59,12 +59,15 @@ The tile stays in place when TVHeadend picks another tuner. If the mapping is
 unambiguous, the headers swap to show the actual tuners. A following tile does
 not repeat a manual stream from the same input.
 
-The channel list starts on the left and shows what’s on now. Search for a
-channel, choose a group or open your server’s favourites. Click a channel to
-tune in. **Channel list** shows or hides the list. Use the arrow beside
-the button to choose the left or right side. To dock the list outside the
-window, enable **Dock the TV channel list outside the window** in
-**Settings → General**.
+In TV mode, **Channel list** opens the same search as **Choose channel**.
+You can find channels without logos here too. Double-click a result to tune in.
+
+The two sidebar buttons beside it open the channel sidebar on the left or right.
+Click the same button again to close it. In the sidebar, you can filter by group
+or favourites and click a channel to tune in. To dock the sidebar outside the
+window, enable **Dock the TV channel list outside the window** in **Settings → General**.
+You can then also click the dots on the left and right edges of the window to
+open or close the sidebar.
 
 The info button shows programme and reception details beside the picture or
 in a popover in narrow windows. Expand the reception panel for signal readings.
@@ -252,7 +255,7 @@ Enter your connection details in the app; an MCP server is not required.
 ## Build from source
 
 Build with Xcode or Command Line Tools that include the macOS 26 SDK or later.
-Version 3.0.1 was built with Xcode 27.2.
+Version 3.0.2 was built with Xcode 27.2.
 The DMG scripts require the macOS 27 `diskutil image` commands.
 
 ```bash

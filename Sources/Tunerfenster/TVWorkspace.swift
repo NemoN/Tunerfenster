@@ -4,6 +4,7 @@ struct TVWorkspace: View {
     @ObservedObject var monitor: Monitor
     let tuner: Tuner
     let serverID: String
+    let contentInset: CGFloat
     let externalChannels: Bool
     @Binding var choosingChannel: Bool
     let togglePause: () -> Void
@@ -33,12 +34,12 @@ struct TVWorkspace: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let width = geometry.size.width
+            let width = geometry.size.width - 2 * contentInset
             let listWidth = logosOnly ? 92 : min(242, max(200, width * 0.18))
             let gap = 10 + 4 * layoutProgress(width, from: 900, to: 1120)
             let canShowInlineDetails = inlineDetailsAvailable ?? (width >= 930)
             let inlineDetails = canShowInlineDetails && detailsVisible
-            let compactControls = geometry.size.width < 820
+            let compactControls = width < 820
             VStack(spacing: 8 + 4 * layoutProgress(width, from: 800, to: 960)) {
                 HStack(spacing: compactControls ? 8 : 10) {
                     if !externalChannels {
@@ -53,32 +54,11 @@ struct TVWorkspace: View {
                         .disabled(!monitor.canSwitchFocusedChannel).accessibilityLabel(L10n.text("previousChannel"))
                     Button { monitor.switchFocusedChannel(direction: 1) } label: { Image(systemName: "chevron.down") }
                         .disabled(!monitor.canSwitchFocusedChannel).accessibilityLabel(L10n.text("nextChannel"))
-                    HStack(spacing: 0) {
-                        Button { toggleList() } label: {
-                            if compactControls { Image(systemName: "list.bullet") }
-                            else { Label(L10n.text("channelList"), systemImage: "list.bullet") }
-                        }
-                        .buttonStyle(.plain).padding(.leading, 10).padding(.trailing, 7)
-                        .accessibilityLabel(L10n.text("channelList")).help(L10n.text("channelList"))
-                        Divider().frame(height: 17)
-                        Menu {
-                            ForEach([TVChannelDrawerPlacement.Side.left, .right], id: \.self) { side in
-                                Button { showList(on: side) } label: {
-                                    let title = L10n.text(side == .left ? "tvChannelGroupLeft" : "tvChannelGroupRight")
-                                    if side == listSide { Label(title, systemImage: "checkmark") }
-                                    else { Text(title) }
-                                }
-                            }
-                        } label: {
-                            Image(systemName: "chevron.down").font(.caption)
-                                .frame(width: 27, height: 31).contentShape(Rectangle())
-                        }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain)
-                            .accessibilityLabel(L10n.text("channelListSide")).help(L10n.text("channelListSide"))
-                    }.font(.system(size: 14, weight: .medium)).frame(height: 33)
-                        .background(Color(nsColor: WorkspacePalette.control), in: RoundedRectangle(cornerRadius: 7))
-                        .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Color(nsColor: WorkspacePalette.controlBorder)).allowsHitTesting(false) }
-                    .popover(isPresented: $choosingChannel) {
-                        ChannelSelectionView(monitor: monitor, tuner: tuner) { choosingChannel = false }
+                    ChannelSelectionButton(monitor: monitor, tuner: tuner, presented: $choosingChannel,
+                                           title: L10n.text("channelList"), iconOnly: compactControls)
+                    HStack(spacing: 4) {
+                        sideButton(.left)
+                        sideButton(.right)
                     }
                     Button {
                         if !canShowInlineDetails { compactDetails.toggle() } else { detailsVisible.toggle() }
@@ -86,7 +66,8 @@ struct TVWorkspace: View {
                     .accessibilityLabel(L10n.text("programmeGuide"))
                     .popover(isPresented: $compactDetails) { inspector.frame(width: 310, height: 480).padding(8) }
                 }.controlSize(.large).buttonStyle(WorkspaceButtonStyle())
-                Divider()
+                .padding(.horizontal, contentInset)
+                Divider().padding(.horizontal, contentInset)
                 HStack(spacing: gap) {
                     listPane(on: .left, width: listWidth)
                     VStack(spacing: 0) {
@@ -109,13 +90,19 @@ struct TVWorkspace: View {
                                 }.buttonStyle(.plain).offset(x: listSide == .left ? -12 : 12).accessibilityLabel(L10n.text("hideChannelList"))
                             }
                         }
-                        .anchorPreference(key: FocusedVideoBounds.self, value: .bounds) { $0 }
                     listPane(on: .right, width: listWidth)
                     if inlineDetails {
                         inspector.frame(width: min(330, width * 0.245)).transition(.opacity)
                     }
                 }
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: inlineDetails)
+                .padding(.horizontal, contentInset)
+                .overlay(alignment: .leading) {
+                    if externalChannels { sideButton(.left, edgeWidth: contentInset) }
+                }
+                .overlay(alignment: .trailing) {
+                    if externalChannels { sideButton(.right, edgeWidth: contentInset) }
+                }
 
             }
             .onChange(of: width, initial: true) { oldWidth, newWidth in
@@ -157,20 +144,21 @@ struct TVWorkspace: View {
         }
     }
 
-    private func toggleList() {
-        if !externalChannels { listVisible.toggle() }
-        else if window.channelDrawer.isOpen { window.channelDrawer.dismiss() }
-        else if fallbackSide != nil { fallbackSide = nil }
-        else { showList(on: listSide) }
+    private func sideButton(_ side: TVChannelDrawerPlacement.Side, edgeWidth: CGFloat? = nil) -> some View {
+        TVChannelSideButton(side: side, drawer: window.channelDrawer,
+                            inlineSide: externalChannels ? fallbackSide : (listVisible ? listSide : nil),
+                            edgeWidth: edgeWidth, toggle: toggleList)
     }
 
-    private func showList(on side: TVChannelDrawerPlacement.Side) {
+    private func toggleList(on side: TVChannelDrawerPlacement.Side, currentlyVisible: Bool) {
         listSide = side
         if externalChannels {
-            if window.channelDrawer.side == side { return }
             window.channelDrawer.dismiss()
-            fallbackSide = window.openChannelDrawer(on: side) ? nil : side
-        } else { listVisible = true }
+            fallbackSide = nil
+            if !currentlyVisible, !window.openChannelDrawer(on: side) { fallbackSide = side }
+        } else {
+            listVisible = !currentlyVisible
+        }
     }
 
     @ViewBuilder private func listPane(on side: TVChannelDrawerPlacement.Side, width: CGFloat) -> some View {
@@ -265,6 +253,45 @@ struct TVWorkspace: View {
             }.padding(.horizontal, 16).padding(.vertical, 12)
                 .frame(maxWidth: .infinity, alignment: .leading).recordingPanel()
         }
+    }
+}
+
+private struct TVChannelSideButton: View {
+    let side: TVChannelDrawerPlacement.Side
+    @ObservedObject var drawer: TVChannelDrawer
+    let inlineSide: TVChannelDrawerPlacement.Side?
+    let edgeWidth: CGFloat?
+    let toggle: (TVChannelDrawerPlacement.Side, Bool) -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        let visible = (drawer.side ?? inlineSide) == side
+        let left = side == .left
+        let title = left ? L10n.text(visible ? "hideLeftChannelList" : "showLeftChannelList")
+                         : L10n.text(visible ? "hideRightChannelList" : "showRightChannelList")
+        Group {
+            if let edgeWidth {
+                Button { toggle(side, visible) } label: {
+                    Circle()
+                        .fill(visible || hovered ? Color.accentColor : Color(nsColor: .secondaryLabelColor))
+                        .frame(width: 6, height: 6)
+                        .frame(width: edgeWidth, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { hovered = $0 }
+                .accessibilityIdentifier(left ? "tvChannelEdgeLeft" : "tvChannelEdgeRight")
+            } else {
+                Button { toggle(side, visible) } label: {
+                    Image(systemName: left ? "sidebar.left" : "sidebar.right")
+                }
+                .buttonStyle(WorkspaceButtonStyle(selected: visible))
+                .accessibilityIdentifier(left ? "tvChannelGroupLeft" : "tvChannelGroupRight")
+            }
+        }
+        .help(title)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(visible ? .isSelected : [])
     }
 }
 

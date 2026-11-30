@@ -60,12 +60,15 @@ Ist die Zuordnung eindeutig, tauschen die Kopfzeilen ihre Beschriftungen und
 zeigen die tatsächlichen Tuner. Eine folgende Kachel spielt denselben
 manuellen Stream vom gleichen Eingang nicht noch einmal ab.
 
-Die Senderliste steht zunächst links und zeigt, was gerade läuft. Du kannst
-nach einem Sender suchen, eine Gruppe wählen oder die Favoriten deines Servers
-aufrufen. Ein Klick auf einen Sender schaltet um. **Senderliste** blendet die
-Liste ein oder aus. Über den Pfeil daneben wählst du die linke oder rechte
-Seite. Unter **Einstellungen → Allgemein** kannst du **TV-Senderliste außen
-andocken** einschalten.
+Im TV-Modus öffnet **Senderliste** dieselbe Suche wie **Sender wählen**.
+Dort findest du auch Sender ohne Logo. Ein Doppelklick auf den Treffer schaltet um.
+
+Die beiden Seitenleistensymbole daneben öffnen die Senderleiste links oder
+rechts. Ein zweiter Klick auf dieselbe Seite schließt sie. In der Leiste
+kannst du nach Gruppen oder Favoriten filtern und mit einem Klick umschalten.
+Unter **Einstellungen → Allgemein** kannst du **TV-Senderliste außen andocken**
+einschalten. Dann lässt sich die Leiste auch über die kleinen Punkte am linken
+und rechten Fensterrand öffnen und schließen.
 
 Die Infotaste öffnet die Sendungs- und Empfangsdaten neben dem Bild, in
 schmalen Fenstern als Einblendung. Klappe die Empfangsdaten auf, um die
@@ -287,7 +290,7 @@ App ein; ein MCP-Server ist dafür nicht nötig.
 ## Selbst bauen
 
 Zum Bauen brauchst du Xcode oder die Command Line Tools mit dem macOS-26-SDK
-oder neuer. Version 3.0.1 wurde mit Xcode 27.2 gebaut. Die DMG-Skripte
+oder neuer. Version 3.0.2 wurde mit Xcode 27.2 gebaut. Die DMG-Skripte
 benötigen die `diskutil image`-Befehle von macOS 27.
 
 ```bash

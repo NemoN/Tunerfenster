@@ -1,5 +1,25 @@
 import SwiftUI
 
+struct ChannelSelectionButton: View {
+    @ObservedObject var monitor: Monitor
+    let tuner: Tuner
+    @Binding var presented: Bool
+    let title: String
+    var iconOnly = false
+
+    var body: some View {
+        Button { presented.toggle() } label: {
+            if iconOnly { Image(systemName: "list.bullet") }
+            else { Label(title, systemImage: "list.bullet") }
+        }
+        .help(title)
+        .accessibilityLabel(title)
+        .popover(isPresented: $presented, arrowEdge: .bottom) {
+            ChannelSelectionView(monitor: monitor, tuner: tuner) { presented = false }
+        }
+    }
+}
+
 struct ChannelSelectionView: View {
     @ObservedObject private var language = LanguageStore.shared
     @ObservedObject var monitor: Monitor

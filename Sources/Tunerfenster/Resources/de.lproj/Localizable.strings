@@ -317,8 +317,10 @@
 "mosaicMode" = "Mosaik";
 "tvMode" = "TV";
 "tvChannelGroup" = "Sendergruppe";
-"tvChannelGroupLeft" = "Senderliste links";
-"tvChannelGroupRight" = "Senderliste rechts";
+"showLeftChannelList" = "Senderliste links einblenden";
+"hideLeftChannelList" = "Senderliste links ausblenden";
+"showRightChannelList" = "Senderliste rechts einblenden";
+"hideRightChannelList" = "Senderliste rechts ausblenden";
 "tvChannelGroupsUnavailable" = "Sendergruppen konnten nicht geladen werden.";
 "tvChannelGroupsRetry" = "Erneut versuchen";
 "viewingModeHelp" = "Mosaik (⌘1), TV (⌘2), EPG (⌘3), Aufnahmen (⌘4).";
@@ -615,7 +617,6 @@
 "sortFieldDuration" = "Dauer";
 "hideChannelList" = "Senderliste ausblenden";
 
-"channelListSide" = "Seite der Senderliste";
 "intervalMenu" = "Abfrageintervall";
 "plannedRecordings" = "Geplante Aufnahmen";
 "ruleChannelGroup" = "Sendergruppe";

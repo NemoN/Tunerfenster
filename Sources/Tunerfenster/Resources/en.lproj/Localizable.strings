@@ -317,8 +317,10 @@
 "mosaicMode" = "Mosaic";
 "tvMode" = "TV";
 "tvChannelGroup" = "Channel group";
-"tvChannelGroupLeft" = "Left channel list";
-"tvChannelGroupRight" = "Right channel list";
+"showLeftChannelList" = "Show channel list on the left";
+"hideLeftChannelList" = "Hide channel list on the left";
+"showRightChannelList" = "Show channel list on the right";
+"hideRightChannelList" = "Hide channel list on the right";
 "tvChannelGroupsUnavailable" = "Couldn’t load channel groups.";
 "tvChannelGroupsRetry" = "Try again";
 "viewingModeHelp" = "Mosaic (⌘1), TV (⌘2), EPG (⌘3), Recordings (⌘4).";
@@ -615,7 +617,6 @@
 "sortFieldDuration" = "Duration";
 "hideChannelList" = "Hide channel list";
 
-"channelListSide" = "Channel list side";
 "intervalMenu" = "Refresh interval";
 "plannedRecordings" = "Scheduled recordings";
 "ruleChannelGroup" = "Channel group";
