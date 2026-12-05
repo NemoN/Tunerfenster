@@ -468,6 +468,27 @@ final class RecordingLibraryTests: XCTestCase {
         library.configure(nil)
     }
 
+    @MainActor func testRecordingMuteIsRestoredWhenPlaybackStartsAfterRestart() async throws {
+        let suite = "RecordingMute.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let recording = item(id)
+        let stub = LibraryStub([recording])
+
+        for initiallyMuted in [false, true, false] {
+            let library = RecordingLibrary(preferences: defaults)
+            library.configure(stub, scope: "recording-audio")
+            library.setActive(true)
+            await library.refresh()
+            await library.play(recording)
+            XCTAssertTrue(library.playbackRequested)
+            XCTAssertEqual(library.muted, initiallyMuted)
+            library.toggleMute()
+            XCTAssertEqual(library.muted, !initiallyMuted)
+            library.configure(nil)
+        }
+    }
+
     @MainActor func testListCacheRefreshesChangedMetadataAndRemovalWithoutChangingUUID() async throws {
         var recording = item(id)
         recording.filename = "/recordings/Old/episode.ts"

@@ -21,9 +21,7 @@ struct GuideTimelineZoom {
     static func nowOffset(now: Date, start: Date, end: Date, scale: CGFloat, viewportWidth: CGFloat) -> CGFloat? {
         guard now >= start, now < end, scale > 0, viewportWidth > 0 else { return nil }
         let marker = CGFloat(now.timeIntervalSince(start)) * scale
-        let inset = viewportWidth * 0.1
-        let maximum = max(0, CGFloat(end.timeIntervalSince(start)) * scale - viewportWidth)
-        return min(maximum, max(0, marker - inset))
+        return max(0, marker - viewportWidth * 0.1)
     }
 }
 
@@ -67,14 +65,15 @@ final class GuideNativeTimeline: NSView {
     private let canvas = GuideNativeCanvas()
     private let headers = GuideNativeHeaders()
     private let clock = GuideNativeClock()
-    private var observer: NSObjectProtocol?
+    private var boundsObserver: NSObjectProtocol?
+    private var scrollObserver: NSObjectProtocol?
     private var timer: Timer?
     private var completedNavigation: UUID?
     private var pendingNavigation: GuideNavigation?
     private var dataReady = false
     private var followsNow = false
-    private var adjustsScroll = false
     private var lastScrollX: CGFloat = 0
+    private var didChangeHorizontalOffset = false
     private var signature = 0
     private var logoGeneration = ""
     private var logos = [String: NSImage]()
@@ -85,6 +84,7 @@ final class GuideNativeTimeline: NSView {
     private var select: (Int?) -> Void = { _ in }
     private var playChannel: (Channel) -> Void = { _ in }
     private(set) var timeline = GuideTimeline(day: Date(), events: [], channels: [])
+    private(set) var now = Date()
     private(set) var selectedID: Int?
     private(set) var recordingIndex: GuideRecordingIndex?
     private(set) var hasLiveStream = false
@@ -142,37 +142,43 @@ final class GuideNativeTimeline: NSView {
         addSubview(headers)
         addSubview(clock)
         scroll.contentView.postsBoundsChangedNotifications = true
-        observer = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification,
+        boundsObserver = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification,
             object: scroll.contentView, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.scrolled() }
             }
-        timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+        scrollObserver = NotificationCenter.default.addObserver(forName: NSScrollView.didLiveScrollNotification,
+            object: scroll, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.userScrolled() }
+            }
+        let timer = Timer(timeInterval: 5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick(at: Date()) }
         }
+        self.timer = timer
+        RunLoop.main.add(timer, forMode: .common)
     }
 
     required init?(coder: NSCoder) { nil }
     deinit {
-        if let observer { NotificationCenter.default.removeObserver(observer) }
+        if let boundsObserver { NotificationCenter.default.removeObserver(boundsObserver) }
+        if let scrollObserver { NotificationCenter.default.removeObserver(scrollObserver) }
         timer?.invalidate()
     }
 
     override func layout() {
         super.layout()
+        now = Date()
         let w = channelColumnWidth, h = Self.headerHeight
-        adjustScroll {
-            scroll.frame = NSRect(x: w, y: h, width: max(0, bounds.width - w), height: max(0, bounds.height - h))
-            sizeCanvas()
-        }
+        scroll.frame = NSRect(x: w, y: h, width: max(0, bounds.width - w), height: max(0, bounds.height - h))
+        sizeCanvas()
         headers.frame = NSRect(x: 0, y: h, width: w, height: scroll.contentView.bounds.height)
         clock.frame = NSRect(x: 0, y: 0, width: max(0, bounds.width), height: h)
-        positionTimeline(at: Date())
+        positionTimeline()
     }
 
     func update(timeline source: GuideTimeline, monitor: Monitor, selectedID: Int?, dataReady: Bool,
                 navigation: GuideNavigation, hasLiveStream: Bool, recordingIndex: GuideRecordingIndex?, zoomScale: Double = 1,
-                logosOnly: Bool = false, clockFormat: ClockFormat, language: AppLanguage, select: @escaping (Int?) -> Void,
-                playChannel: @escaping (Channel) -> Void) {
+                logosOnly: Bool = false, clockFormat: ClockFormat, language: AppLanguage, now: Date = Date(),
+                select: @escaping (Int?) -> Void, playChannel: @escaping (Channel) -> Void) {
         let newGeneration = "\(monitor.connection.baseURL?.absoluteString ?? "")|\(monitor.connection.username)|\(monitor.channelIconRevision)|\(monitor.connected)"
         let logoSourceChanged = logoGeneration != newGeneration
         if logoSourceChanged {
@@ -193,7 +199,7 @@ final class GuideNativeTimeline: NSView {
         let newSignature = hasher.finalize()
         let newZoom = GuideTimelineZoom.normalized(zoomScale)
         let zoomChanged = newZoom != self.zoomScale
-        let anchor = zoomChanged && !followsNow ? zoomAnchor() : nil
+        let anchor = zoomChanged && !followsNow ? zoomAnchor(now: now) : nil
         if newSignature != signature {
             let font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
             let newWidth = max(20, timeline.rows.compactMap { $0.channel?.number }.filter { $0 > 0 }.map {
@@ -221,9 +227,10 @@ final class GuideNativeTimeline: NSView {
         self.hasLiveStream = hasLiveStream
         self.select = select
         self.playChannel = playChannel
+        self.now = now
         pendingNavigation = navigation
         if changed {
-            adjustScroll { sizeCanvas() }
+            sizeCanvas()
             if let anchor {
                 let x = GuideTimelineZoom.offset(keeping: anchor.time, timelineStart: timeline.start,
                                                   scale: pointsPerSecond, anchorX: anchor.x)
@@ -232,11 +239,11 @@ final class GuideNativeTimeline: NSView {
             canvas.needsDisplay = true; headers.needsDisplay = true; clock.needsDisplay = true
             loadVisibleLogos()
         }
-        positionTimeline(at: Date())
+        positionTimeline()
     }
 
     private weak var monitor: Monitor?
-    private func zoomAnchor(now: Date = Date()) -> (time: Date, x: CGFloat) {
+    private func zoomAnchor(now: Date) -> (time: Date, x: CGFloat) {
         let left = offset.x, right = left + viewport.width
         if let selectedID {
             for (index, row) in timeline.rows.enumerated() {
@@ -254,11 +261,13 @@ final class GuideNativeTimeline: NSView {
         return (timeline.start.addingTimeInterval(Double((left + viewport.width / 2) / pointsPerSecond)), viewport.width / 2)
     }
     private func sizeCanvas() {
-        let size = NSSize(width: max(viewport.width, contentWidth), height: max(viewport.height, contentHeight))
+        // Keep enough room after the marker even when today's schedule ends at midnight.
+        let width = max(contentWidth, ceil((nowScrollOffset ?? 0) + viewport.width))
+        let size = NSSize(width: width, height: max(viewport.height, contentHeight))
         if canvas.frame.size != size { canvas.setFrameSize(size) }
     }
     private func scrolled() {
-        if !adjustsScroll && offset.x != lastScrollX { followsNow = false }
+        didChangeHorizontalOffset = offset.x != lastScrollX
         lastScrollX = offset.x
         headers.needsDisplay = true
         clock.needsDisplay = true
@@ -267,37 +276,45 @@ final class GuideNativeTimeline: NSView {
         canvas.needsDisplay = true
         loadVisibleLogos()
     }
-    private func positionTimeline(at now: Date) {
-        guard dataReady, viewport.width > 0, let navigation = pendingNavigation else { return }
+
+    private func userScrolled() {
+        if didChangeHorizontalOffset { followsNow = false }
+        didChangeHorizontalOffset = false
+    }
+
+    private var nowScrollOffset: CGFloat? {
+        guard Calendar.current.isDate(timeline.day, inSameDayAs: now) else { return nil }
+        return GuideTimelineZoom.nowOffset(now: now, start: timeline.start, end: timeline.end,
+                                          scale: pointsPerSecond, viewportWidth: viewport.width)
+    }
+
+    private func positionTimeline() {
+        guard viewport.width > 0, let navigation = pendingNavigation else { return }
         let newNavigation = completedNavigation != navigation.id
         if newNavigation {
-            completedNavigation = navigation.id
             followsNow = navigation.isToday
+            // A date or evening jump needs the loaded grid's time range.
+            guard followsNow || dataReady else { return }
+            completedNavigation = navigation.id
         }
-        if followsNow, Calendar.current.isDate(timeline.day, inSameDayAs: now),
-           let x = GuideTimelineZoom.nowOffset(now: now, start: timeline.start, end: timeline.end,
-                                               scale: pointsPerSecond, viewportWidth: viewport.width) {
-            if abs(x - offset.x) >= 0.5 { adjustScroll { scrollTo(x: x, y: offset.y) } }
-        } else if newNavigation {
+        if followsNow, let x = nowScrollOffset {
+            if x + viewport.width > canvas.frame.width { sizeCanvas() }
+            if abs(x - offset.x) >= 0.5 { scrollTo(x: x, y: offset.y) }
+        } else if newNavigation, !followsNow {
             let x = CGFloat(navigation.target.timeIntervalSince(timeline.start)) * pointsPerSecond
-            adjustScroll { scrollTo(x: x, y: offset.y) }
+            scrollTo(x: x, y: offset.y)
         }
-    }
-    private func adjustScroll(_ update: () -> Void) {
-        adjustsScroll = true
-        update()
-        lastScrollX = offset.x
-        adjustsScroll = false
     }
     private func scrollTo(x: CGFloat, y: CGFloat) {
-        let point = NSPoint(x: min(max(0, contentWidth - viewport.width), max(0, x)),
+        let point = NSPoint(x: min(max(0, canvas.frame.width - viewport.width), max(0, x)),
                             y: min(max(0, contentHeight - viewport.height), max(0, y)))
         scroll.contentView.scroll(to: point)
         scroll.reflectScrolledClipView(scroll.contentView)
     }
     func tick(at now: Date) {
+        self.now = now
         canvas.needsDisplay = true; clock.needsDisplay = true
-        positionTimeline(at: now)
+        positionTimeline()
     }
     func visibleRows(in rect: NSRect) -> Range<Int> {
         let count = timeline.rows.count
@@ -349,7 +366,9 @@ final class GuideNativeTimeline: NSView {
             else if rect.maxX > x + viewport.width { x = rect.maxX - viewport.width }
             if rect.minY < y { y = rect.minY }
             else if rect.maxY > y + viewport.height { y = rect.maxY - viewport.height }
+            let previousX = offset.x
             scrollTo(x: x, y: y)
+            if offset.x != previousX { followsNow = false }
         }
         return true
     }
@@ -391,7 +410,7 @@ final class GuideNativeTimeline: NSView {
                     self.failedLogos.insert(channel.uuid)
                     if self.logosOnly, self.timeline.rows.contains(where: { $0.id == channel.uuid }) {
                         self.timeline = self.timeline.logosOnly(excluding: self.failedLogos)
-                        self.adjustScroll { self.sizeCanvas() }
+                        self.sizeCanvas()
                         self.canvas.needsDisplay = true
                         self.loadVisibleLogos()
                     }
@@ -454,7 +473,7 @@ private final class GuideNativeCanvas: NSView {
         let visible = visibleRect.intersection(bounds)
         let paint = dirtyRect.intersection(visible)
         guard !paint.isEmpty else { return }
-        let now = Date()
+        let now = owner.now
         let lineColor = WorkspacePalette.border
         for index in owner.visibleRows(in: paint) {
             let row = owner.timeline.rows[index]
@@ -611,7 +630,7 @@ private final class GuideNativeClock: NSView {
         NSGraphicsContext.saveGraphicsState()
         let visibleTimes = NSRect(x: owner.channelColumnWidth, y: 0, width: owner.viewport.width, height: bounds.height)
         visibleTimes.clip()
-        let now = Date()
+        let now = owner.now
         let nowX = owner.channelColumnWidth + CGFloat(now.timeIntervalSince(owner.timeline.start)) * owner.pointsPerSecond - owner.offset.x
         let showsNow = now >= owner.timeline.start && now < owner.timeline.end && (visibleTimes.minX...visibleTimes.maxX).contains(nowX)
         let label = owner.timeLabel(now) as NSString

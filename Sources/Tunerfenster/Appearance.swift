@@ -66,12 +66,17 @@ enum WorkspacePalette {
     static let ink = pair(0x141519, 0xEEF2F7)
     static let canvas = pair(0xFDFDFE, 0x10151C)
     static let panel = pair(0xFEFEFE, 0x1B222C)
+    static let detailPanelTop = pair(0xFFFFFF, 0x1B222C, contrastLight: 0xE2E7EE)
+    static let detailPanelBottom = pair(0xF6F8FB, 0x1B222C, contrastLight: 0xE2E7EE)
     static let searchField = pair(0xFEFEFF, 0x151C25)
     static let control = pair(0xFEFEFF, 0x283340)
     static let chromeTop = pair(0xF6F7F9, 0x252E39)
     static let chromeBottom = pair(0xEDF0F4, 0x1F2731)
     static let idle = pair(0xE9EAEE, 0x26313D)
     static let border = pair(0xD8DEE7, 0x364351, contrastLight: 0x7B8290, contrastDark: 0x989FAB)
+    static let panelBorder = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .clear : border
+    }
     static let controlBorder = pair(0xCAD0DB, 0x556578, contrastLight: 0x767D89, contrastDark: 0xABB2BC)
     static let secondary = pair(0x3E4657, 0xC6D3E2)
     static let blue = pair(0x0063ED, 0x92C2FF, contrastLight: 0x0049B8, contrastDark: 0xA8D1FF)
@@ -83,8 +88,16 @@ enum WorkspacePalette {
     static let onAir = pair(0xE7F0FB, 0x2B3C4E)
     static let upcoming = pair(0xF2F5F9, 0x202934)
     static let live = pair(0xEE0029, 0xFF8B98)
+    private static let videoLiveRed = 0xD40028
+    static let videoLiveBadge = pair(videoLiveRed, videoLiveRed)
+    static let programmeLive = pair(videoLiveRed, videoLiveRed, contrastLight: 0xC50025)
     static let timeBadge = pair(0xEE0029, 0xA13849, contrastDark: 0x852D3D)
     static let connected = pair(0x00B626, 0x78CA9D)
+
+    static var detailPanelFill: LinearGradient {
+        LinearGradient(colors: [Color(nsColor: detailPanelTop), Color(nsColor: detailPanelBottom)],
+                       startPoint: .top, endPoint: .bottom)
+    }
 
     static var chrome: LinearGradient {
         LinearGradient(colors: [Color(nsColor: chromeTop), Color(nsColor: chromeBottom)],
@@ -108,9 +121,10 @@ enum WorkspacePalette {
 
 struct DetailPanelBackground: View {
     var cornerRadius: CGFloat = 8
+    var fill: NSColor = WorkspacePalette.panel
     var body: some View {
         RoundedRectangle(cornerRadius: cornerRadius)
-            .fill(Color(nsColor: WorkspacePalette.panel))
+            .fill(Color(nsColor: fill))
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }

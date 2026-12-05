@@ -41,24 +41,36 @@ struct ChannelSelectionView: View {
     var body: some View {
         let currentID = monitor.currentChoice(for: tuner)?.id
         VStack(alignment: .leading, spacing: 12) {
-            Text(L10n.text("chooseChannelFor", monitor.headerTuner(for: tuner).input.shortName)).font(.headline)
-            Button {
-                monitor.choose(nil, for: tuner); close()
-            } label: {
-                Label(L10n.text("automaticFollow"), systemImage: monitor.savedManual[tuner.id] == nil ? "checkmark.circle.fill" : "arrow.triangle.2.circlepath")
-            }.controlSize(.large)
-            Text(L10n.text("manualRoutingNote")).font(.callout).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            Text(monitor.connection.isRemote ? L10n.text("chooseChannel") :
+                    L10n.text("chooseChannelFor", monitor.headerTuner(for: tuner).input.shortName)).font(.headline)
+            if !monitor.connection.isRemote || currentID != nil {
+                Button {
+                    monitor.choose(nil, for: tuner); close()
+                } label: {
+                    if monitor.connection.isRemote {
+                        Label(L10n.text("guideStopStream"), systemImage: "stop.fill")
+                    } else {
+                        Label(L10n.text("automaticFollow"), systemImage: monitor.savedManual[tuner.id] == nil ? "checkmark.circle.fill" : "arrow.triangle.2.circlepath")
+                    }
+                }.controlSize(.large)
+            }
+            if !monitor.connection.isRemote {
+                Text(L10n.text("manualRoutingNote")).font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Divider()
-            TextField(L10n.text("searchChannels"), text: $search).textFieldStyle(.roundedBorder)
+            TextField(L10n.text(monitor.connection.isRemote ? "tvChannelSearch" : "searchChannels"), text: $search)
+                .textFieldStyle(.roundedBorder)
                 .onChange(of: search) { _, _ in selectedID = items.count == 1 ? items.first?.id : nil }
                 .onChange(of: allServices) { _, _ in
                     if !items.contains(where: { $0.id == selectedID }) { selectedID = nil }
                 }
-            Picker(L10n.text("channelCatalog"), selection: $allServices) {
-                Text(L10n.text("mappedChannels")).tag(false)
-                Text(L10n.text("allServices")).tag(true)
-            }.pickerStyle(.segmented)
+            if !monitor.connection.isRemote {
+                Picker(L10n.text("channelCatalog"), selection: $allServices) {
+                    Text(L10n.text("mappedChannels")).tag(false)
+                    Text(L10n.text("allServices")).tag(true)
+                }.pickerStyle(.segmented)
+            }
             if items.isEmpty {
                 VStack(spacing: 8) {
                     Text(L10n.text("noMatchingChannels")).font(.headline)
@@ -109,7 +121,10 @@ struct ReceptionDetailsView: View {
         let input = physical.input
         VStack(alignment: .leading, spacing: 12) {
             Text(L10n.text("receptionDetails")).font(.headline)
-            Text(input.input).font(.callout).textSelection(.enabled)
+            Text(input.shortName).font(.callout).textSelection(.enabled)
+            if input.shortName != input.input {
+                Text(input.input).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            }
             if let choice = monitor.manual[tuner.id] {
                 Divider()
                 Text(L10n.text("manualPreviewName", choice.name)).font(.subheadline.weight(.semibold))
@@ -129,6 +144,7 @@ struct ReceptionDetailsView: View {
                     if let snr = input.snrLabel { row("snr", snr) }
                     row("dataRate", L10n.text("bitrate", L10n.decimal((input.bps ?? 0) / 1_000_000)))
                     row("continuityErrors", input.cc.map(String.init) ?? "–", alert: (input.cc ?? 0) > 0)
+                    if let count = input.subs { row("receptionSubscriptions", String(count)) }
                 }.font(.callout).monospacedDigit()
             }
             Text(L10n.text("bandCalculation", Multiplex.number(switchMHz))).font(.caption).foregroundStyle(.secondary)
@@ -145,6 +161,7 @@ struct ReceptionDetailsView: View {
         if let mux {
             Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 6) {
                 if let value = mux.network { row("network", value) }
+                if let value = mux.name { row("multiplex", value) }
                 if let value = mux.frequencyLabel { row("frequency", value) }
                 if mux.isSatellite, let value = mux.polarisation { row("polarisation", value) }
                 if let value = mux.band(switchMHz: switchMHz) { row("band", value) }
@@ -169,155 +186,78 @@ struct ReceptionDetailsView: View {
     }
 }
 
-struct FocusedReceptionView: View {
+struct ReceptionInspector: View {
     @ObservedObject private var language = LanguageStore.shared
     @ObservedObject var monitor: Monitor
     let tuner: Tuner
-    var expands = false
-    @AppStorage("lnbSwitchMHz") private var switchMHz = 11700.0
+    var scrolls = false
+    @State private var expanded = true
     @State private var showingDetails = false
-    @State private var summaryHeight: CGFloat = 0
 
     var body: some View {
         Group {
-            if expands {
-                GeometryReader { geometry in
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 8) {
-                            receptionContent.background {
-                                GeometryReader { summary in
-                                    Color.clear
-                                        .onAppear { summaryHeight = summary.size.height }
-                                        .onChange(of: summary.size.height) { _, height in summaryHeight = height }
-                                }
-                            }
-                            // Show the separator only with enough room for an extra row.
-                            if summaryHeight > 0, geometry.size.height >= summaryHeight + 52 {
-                                extendedDetails
-                            }
-                        }
-                        .padding(.horizontal, 14).padding(.vertical, 10)
-                        .background(AutomaticScrollIndicators())
-                    }
-                }
+            if scrolls {
+                ScrollView { cardContent.background(AutomaticScrollIndicators()) }
             } else {
-                receptionContent.padding(14)
+                cardContent
             }
         }
-        .font(.caption).monospacedDigit()
-        .frame(maxWidth: .infinity, maxHeight: expands ? .infinity : nil, alignment: .topLeading)
-        .background { DetailPanelBackground() }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(L10n.text("receptionDetails"))
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .recordingPanel(fill: WorkspacePalette.detailPanelFill)
     }
 
-    private var receptionContent: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(L10n.text("receptionDetails")).font(.subheadline.weight(.semibold))
-                Spacer(minLength: 8)
-                Button { showingDetails = true } label: { Image(systemName: "info.circle") }
-                    .buttonStyle(.plain).accessibilityLabel(L10n.text("receptionFor", monitor.headerTuner(for: tuner).input.shortName))
-                    .help(L10n.text("receptionDetails"))
-                    .popover(isPresented: $showingDetails, arrowEdge: .bottom) {
-                        ReceptionDetailsView(monitor: monitor, tuner: tuner)
-                    }
+    private var cardContent: some View {
+        DisclosureGroup(isExpanded: $expanded) {
+            table.padding(.top, 5)
+        } label: {
+            Text(L10n.text("receptionDetails")).font(.system(size: 15, weight: .bold))
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+    }
+
+    private var table: some View {
+        let physical = monitor.headerTuner(for: tuner)
+        let sources = monitor.sources(for: tuner)
+        let mux = monitor.displayedMultiplex(for: tuner)
+        return VStack(alignment: .leading, spacing: 5) {
+            Button { showingDetails = true } label: {
+                Label(physical.input.shortName, systemImage: "info.circle")
+                    .foregroundStyle(ThemeColors.detailSecondary).lineLimit(1)
+            }
+            .buttonStyle(.plain)
+            .help(L10n.text("receptionFor", physical.input.shortName))
+            .popover(isPresented: $showingDetails, arrowEdge: .bottom) {
+                ReceptionDetailsView(monitor: monitor, tuner: tuner)
             }
             if monitor.showsRoutingNote(for: tuner) {
-                Text(L10n.text("previewVia", sourceNames)).font(.caption).foregroundStyle(ThemeColors.detailSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Text(monitor.displayedMultiplex(for: tuner)?.summary(switchMHz: switchMHz) ??
-                 (monitor.manual[tuner.id] == nil ? monitor.headerTuner(for: tuner).input.stream : nil) ?? L10n.text("noActiveMultiplex"))
-                .font(.caption.weight(.medium)).monospacedDigit().textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-            if let input = source, input.stream != nil {
-                ViewThatFits(in: .horizontal) {
-                    HStack {
-                        Text(input.signalLabel).fixedSize()
-                        Spacer(minLength: 8)
-                        if let snr = input.snrLabel { Text(snr).fixedSize() }
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(input.signalLabel)
-                        if let snr = input.snrLabel { Text(snr) }
-                    }
-                }
-                ViewThatFits(in: .horizontal) {
-                    HStack {
-                        Text(L10n.text("bitrate", L10n.decimal((input.bps ?? 0) / 1_000_000))).fixedSize()
-                        Spacer(minLength: 8)
-                        continuityErrors(input).fixedSize()
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(L10n.text("bitrate", L10n.decimal((input.bps ?? 0) / 1_000_000)))
-                        continuityErrors(input)
-                    }
-                }
-            } else {
-                Text(L10n.text(monitor.manual[tuner.id] == nil ? "waitingChannel" : "tunerPending"))
+                let names = sources.isEmpty ? L10n.text("tunerPending") : sources.map(\.shortName).joined(separator: ", ")
+                Text(L10n.text("previewVia", names))
                     .foregroundStyle(ThemeColors.detailSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let frequency = mux?.frequencyLabel { row("frequency", frequency) }
+            if sources.count == 1, let input = sources.first, input.stream != nil {
+                row("signal", input.compactSignal)
+                if let snr = input.compactSNR { row("snr", snr) }
+                row("dataRate", L10n.text("bitrate", L10n.decimal((input.bps ?? 0) / 1_000_000)))
+                row("continuityErrors", input.cc.map(String.init) ?? "–", alert: (input.cc ?? 0) > 0)
+            } else {
+                Text(L10n.text("noReceptionData")).foregroundStyle(ThemeColors.detailSecondary)
             }
         }
-        .font(.caption).monospacedDigit()
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .font(.system(size: 13))
     }
 
-    private func continuityErrors(_ input: Input) -> some View {
-        let marker = "\u{FFFC}"
-        let parts = L10n.text("continuityErrorCount", marker).components(separatedBy: marker)
-        let alert = (input.cc ?? 0) > 0
-        return Text(parts.first ?? "")
-            + Text(input.cc.map(String.init) ?? "–")
-                .foregroundColor(alert ? .red : .primary)
-                .fontWeight(alert ? .bold : .regular)
-            + Text(parts.dropFirst().joined(separator: marker))
-    }
-
-    private var extendedDetails: some View {
-        let mux = monitor.displayedMultiplex(for: tuner)
-        return VStack(alignment: .leading, spacing: 8) {
+    private func row(_ key: String, _ value: String, alert: Bool = false) -> some View {
+        VStack(spacing: 3) {
             Divider()
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
-                if let value = mux?.network { detailRow("network", value) }
-                if let value = mux?.name { detailRow("multiplex", value) }
-                if let value = mux?.delsys { detailRow("deliverySystem", value) }
-                if let value = mux?.modulation { detailRow("modulation", value) }
-                if let value = mux?.symbolrate, value > 0 {
-                    detailRow("symbolRate", "\(Multiplex.number(value / 1000)) kSym/s")
-                }
-                if let value = mux?.fec { detailRow("fec", value) }
-                if let value = mux?.orbital { detailRow("orbitalPosition", value) }
-                if let count = source?.subs { detailRow("receptionSubscriptions", String(count)) }
-            }
-            if let source {
-                Text(source.input).foregroundStyle(ThemeColors.detailSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let warning = monitor.receptionWarning {
-                Text(warning.localizedDescription).foregroundStyle(ThemeColors.warning)
-                    .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Text(L10n.text(key))
+                Spacer(minLength: 4)
+                Text(value).monospacedDigit()
+                    .foregroundStyle(alert ? Color.red : Color.primary)
+                    .fontWeight(alert ? .semibold : .regular)
             }
         }
-        .textSelection(.enabled)
-    }
-
-    private func detailRow(_ key: String, _ value: String) -> some View {
-        GridRow(alignment: .top) {
-            Text(L10n.text(key)).foregroundStyle(ThemeColors.detailSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(value).frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private var sourceNames: String {
-        let sources = monitor.sources(for: tuner)
-        return sources.isEmpty ? L10n.text("tunerPending") : sources.map(\.shortName).joined(separator: ", ")
-    }
-
-    private var source: Input? {
-        let inputs = monitor.sources(for: tuner)
-        return inputs.count == 1 ? inputs.first : nil
     }
 }

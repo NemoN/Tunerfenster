@@ -96,7 +96,7 @@ final class GuideLiveSplitContainer: NSView {
         let panel = NSBezierPath(roundedRect: sidebar.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
         WorkspacePalette.panel.setFill()
         panel.fill()
-        WorkspacePalette.border.setStroke()
+        WorkspacePalette.panelBorder.setStroke()
         panel.stroke()
     }
 

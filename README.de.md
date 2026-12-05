@@ -23,6 +23,12 @@ Wähle die `arm64`-DMG für Apple Silicon oder die `x86_64`-DMG für Intel-Macs.
 
 Deine Einstellungen bleiben bei Updates erhalten. Die App startet stumm.
 
+Für Live-TV und den Programmführer unterwegs kannst du in den
+Servereinstellungen eine externe HTTPS-Adresse hinterlegen. Tunerfenster
+versucht zuerst die interne Adresse und wechselt bei Bedarf automatisch.
+Die [Anleitung zum Fernzugriff](docs/REMOTE_ACCESS.md#deutsch) zeigt die
+Einrichtung mit TVHeadend und Apache.
+
 ## Screenshots
 
 Tunerfenster 3.0.0 mit fiktiven Sendern, Sendungen und Aufnahmen.
@@ -63,6 +69,43 @@ manuellen Stream vom gleichen Eingang nicht noch einmal ab.
 Im TV-Modus öffnet **Senderliste** dieselbe Suche wie **Sender wählen**.
 Dort findest du auch Sender ohne Logo. Ein Doppelklick auf den Treffer schaltet um.
 
+Im TV-Modus hält die Pausentaste das Bild an. Drücke sie noch einmal, um
+weiterzusehen. **30 Sekunden zurück** spielt die letzte halbe Minute erneut ab.
+**Zum Livebild** bringt dich zur laufenden Sendung. Im TV-Fenster und im
+Vollbild kannst du den Regler auf eine Uhrzeit im Puffer ziehen. Beim Loslassen
+springt das Bild dorthin. **Zum Sendungsanfang** springt zum Beginn der Sendung
+an deiner Wiedergabeposition, sofern er noch im Puffer liegt. Im Mini-Player
+öffnest du die Zeitleiste über das Rückspulsymbol.
+
+Mit **0** wechselst du zwischen den beiden zuletzt gesehenen TV-Sendern.
+Tunerfenster merkt sie sich für jeden Server und Benutzer. Im Programmführer
+kannst du eine künftige **Sendung vormerken**. macOS erinnert dich fünf Minuten
+vor Beginn, bei kurzfristigen Vormerkungen sofort. **Jetzt ansehen** öffnet den
+Sender im TV-Fenster.
+
+Unter **Einstellungen → Server → Streamingprofil** wählst du ein Profil für das
+Livebild in TV, Mosaik und Programmführer. **Automatisch** nutzt im TV-Modus
+nach Möglichkeit HTSP. Bei HTTP-Streams benötigt die Zeitleiste MPEG-TS.
+
+Unter **Einstellungen → Allgemein → Timeshift** wählst du, wo Tunerfenster das Livebild puffert.
+
+- **Aus** spielt den Sender live und blendet die Timeshift-Leiste aus.
+- **Nur auf dem Server** verwendet den HTSP-Puffer von TVHeadend. Bei „On-demand“ beginnt er mit der ersten Pause. Ohne Serverpuffer läuft der Sender live weiter.
+- **Nur auf diesem Mac** puffert den Stream auf dem Mac.
+- **Server bevorzugen, sonst Mac** ist die Voreinstellung. Der Mac übernimmt, wenn der Serverpuffer fehlt.
+
+Bei **Nur auf diesem Mac** und **Server bevorzugen, sonst Mac** kannst du Dauer und Speicherplatz für den Mac-Puffer wählen. Voreingestellt sind 30 Minuten und 512 MiB. Sobald eine der Grenzen erreicht ist, verwirft der Mac die ältesten Daten. Änderungen an diesen Grenzen gelten ab dem nächsten Senderstart.
+
+Die Einstellungen gelten für alle Server. Beim Sender- oder Moduswechsel verfällt der bisherige Puffer.
+
+Klappe **Serverpuffer** auf, um die Timeshift-Konfiguration des aktiven Servers zu sehen. Für Pufferdauer, Gesamtgröße und RAM-Limit braucht dein TVHeadend-Konto Adminrechte.
+
+Mit **Mini-Player öffnen** neben der Vollbildtaste siehst du den laufenden
+Sender über deinen anderen Fenstern. Ziehe den Mini-Player an der Titelleiste
+an seinen Platz. Am Rand kannst du seine Größe ändern. In der Titelleiste
+schaltest du den Ton um oder wechselst mit **Zurück zum TV-Fenster** wieder
+in die große Ansicht. Der Sender läuft dabei weiter.
+
 Die beiden Seitenleistensymbole daneben öffnen die Senderleiste links oder
 rechts. Ein zweiter Klick auf dieselbe Seite schließt sie. In der Leiste
 kannst du nach Gruppen oder Favoriten filtern und mit einem Klick umschalten.
@@ -94,6 +137,10 @@ Aufnahme zu planen. Ist sie schon geplant, entfernst du sie mit **Aufnahme
 absagen** aus dem Aufnahmeplan. Sendungsbilder von TVHeadend siehst du im EPG,
 beim Fernsehen und in den Aufnahmeinfos.
 
+Öffne **Weitere Sendetermine** in den Sendungsinfos, um zu sehen, wann und auf
+welchem Sender dieselbe Sendung noch einmal läuft. Klicke neben dem gewünschten
+Termin auf **Aufnehmen**. Die Termine stammen aus dem EPG von TVHeadend.
+
 Legst du einen Auto-Timer aus den Sendungsinfos an, sind Titel und Sender
 schon eingetragen. Passt eine vorhandene Regel, kannst du sie dort bearbeiten
 oder löschen, auch wenn TVHeadend noch keine Aufnahme geplant hat. Wähle einen
@@ -104,6 +151,11 @@ unter **Einstellungen → Server**.
 Im TV-Modus und bei Aufnahmen wählst du über das Wellensymbol die Tonspur
 und über die Sprechblase die Untertitel. Die App merkt sich die Auswahl für
 den jeweiligen Sender oder die Aufnahme.
+
+Bei Live-Sendern mit Videotext öffnet **TXT** die Seite 100. Tippe drei Ziffern
+für die gewünschte Seite oder folge einer der Farbtasten. Mit dem halb
+gefüllten Quadrat blendest du das Fernsehbild hinter dem Text ein und aus.
+**Esc** schließt den Videotext und stellt die zuvor gewählten Untertitel wieder her.
 
 ### Aufnahmen
 
@@ -273,10 +325,14 @@ Wert misst nicht den DiSEqC- oder 22-kHz-Schaltzustand.
 
 ## Serverzugriff und Datenschutz
 
-Dein TVHeadend-Benutzer braucht Streamingrechte und Zugriff auf die Status-
+Für die interne Verbindung braucht dein TVHeadend-Benutzer Streamingrechte und Zugriff auf die Status-
 und Katalog-APIs. Je nach Serverkonfiguration benötigen Service-Streams auch
 **Advanced streaming** und Statusabfragen Administratorrechte. Tunerfenster
 unterstützt Digest, Basic und Verbindungen ohne Anmeldung.
+
+Für den Fernzugriff kannst du ein separates Konto für Live-TV und den
+Programmführer anlegen. Die Schritte stehen in der
+[Anleitung zum Fernzugriff](docs/REMOTE_ACCESS.md#deutsch).
 
 Für Aufnahmen ist zusätzlich **Video Recorder → Basic** nötig. TVHeadend
 speichert die Aufnahmen auf dem Server und nimmt weiter auf, wenn du den
@@ -290,7 +346,7 @@ App ein; ein MCP-Server ist dafür nicht nötig.
 ## Selbst bauen
 
 Zum Bauen brauchst du Xcode oder die Command Line Tools mit dem macOS-26-SDK
-oder neuer. Version 3.0.2 wurde mit Xcode 27.2 gebaut. Die DMG-Skripte
+oder neuer. Version 3.1.0 wurde mit Xcode 27.2 gebaut. Die DMG-Skripte
 benötigen die `diskutil image`-Befehle von macOS 27.
 
 ```bash

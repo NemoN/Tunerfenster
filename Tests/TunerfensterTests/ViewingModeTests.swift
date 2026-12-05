@@ -76,7 +76,7 @@ final class ViewingModeTests: XCTestCase {
         monitor.shutdown()
     }
 
-    @MainActor func testTVPlaysOnlySelectedTunerAndMosaicRestoresAssignmentsMuted() throws {
+    @MainActor func testTVPlaysOnlySelectedTunerAndMosaicRestoresAssignmentsWithSameAudio() throws {
         let suite = "TunerfensterModes.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -101,7 +101,7 @@ final class ViewingModeTests: XCTestCase {
         XCTAssertEqual(monitor.audioID, b.id)
         monitor.setViewingMode(.mosaic)
         XCTAssertNil(monitor.focusedID)
-        XCTAssertNil(monitor.audioID)
+        XCTAssertEqual(monitor.audioID, b.id)
         XCTAssertEqual(monitor.playbackTuners.map(\.id), [a.id, b.id])
         XCTAssertEqual(monitor.liveCount, 2)
         XCTAssertEqual(monitor.savedManual, assignments)
@@ -109,6 +109,22 @@ final class ViewingModeTests: XCTestCase {
         XCTAssertEqual(monitor.focusedID, b.id, "Returning to TV remembers its last tuner")
         monitor.selectFocusedTuner("missing")
         XCTAssertEqual(monitor.focusedID, b.id)
+        monitor.shutdown()
+    }
+
+    @MainActor func testMosaicKeepsMutedTVMuted() {
+        let monitor = Monitor(), active = tuner("A")
+        monitor.tuners = [active]; monitor.connected = true
+        monitor.setViewingMode(.tv)
+        XCTAssertEqual(monitor.audioID, active.id)
+        monitor.toggleMute()
+
+        monitor.setViewingMode(.mosaic)
+        monitor.updateFocusedAudio()
+
+        XCTAssertNil(monitor.focusedID)
+        XCTAssertNil(monitor.audioID)
+        XCTAssertEqual(monitor.playbackTuners.map(\.id), [active.id])
         monitor.shutdown()
     }
 
@@ -226,6 +242,8 @@ final class ViewingModeTests: XCTestCase {
         first.tuners = [tuner("A"), tuner("B")]; first.connected = true
         first.setViewingMode(.tv)
         first.selectFocusedTuner("B")
+        XCTAssertEqual(first.audioID, "B")
+        first.toggleMute()
         first.shutdown()
 
         let restarted = Monitor(selectionStore: SelectionStore(defaults: defaults))
@@ -249,6 +267,42 @@ final class ViewingModeTests: XCTestCase {
         restarted.selectFocusedTuner("A")
         XCTAssertEqual(restarted.audioID, "A", "An explicit tuner change retains normal TV audio behavior")
         restarted.shutdown()
+    }
+
+    @MainActor func testRestartRestoresAudibleTunerInTVAndMosaicAfterAnOutage() throws {
+        let suite = "TunerfensterAudioRestore.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SelectionStore(defaults: defaults)
+        let a = tuner("A"), b = tuner("B")
+
+        for mode: ViewingMode in [.tv, .mosaic] {
+            let connection = Connection(address: "http://localhost:9981", username: mode.rawValue, password: "")
+            let first = Monitor(selectionStore: store, preferences: defaults)
+            first.loadSelections(for: connection)
+            first.tuners = [a, b]; first.connected = true
+            if mode == .tv { first.setViewingMode(.tv, tvTunerID: b.id) }
+            else { first.toggleAudio(b.id) }
+            XCTAssertEqual(first.audioID, b.id)
+            first.connected = false
+            first.updateFocusedAudio()
+            XCTAssertNil(first.audioID)
+            first.shutdown()
+
+            let restarted = Monitor(selectionStore: store, preferences: defaults)
+            defer { restarted.shutdown() }
+            restarted.loadSelections(for: connection)
+            XCTAssertEqual(restarted.viewingMode, mode)
+            restarted.tuners = [a]; restarted.connected = true
+            restarted.ensureTVSelection()
+            restarted.updateFocusedAudio()
+            XCTAssertNil(restarted.audioID)
+
+            restarted.tuners = [a, b]
+            restarted.ensureTVSelection()
+            restarted.updateFocusedAudio()
+            XCTAssertEqual(restarted.audioID, b.id)
+        }
     }
 
     @MainActor func testMosaicRemembersTVTunerAndEarlyUserModeChangeSurvivesLoadingPreferences() throws {

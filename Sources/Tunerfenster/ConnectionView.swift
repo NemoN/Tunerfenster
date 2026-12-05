@@ -27,6 +27,8 @@ struct ConnectionView: View {
     @ObservedObject private var language = LanguageStore.shared
     @AppStorage(AppAppearance.preferenceKey) private var appearance = AppAppearance.system
     @AppStorage(ClockFormat.preferenceKey) private var clockFormat = ClockFormat.twentyFourHour
+    @AppStorage(LocalTimeshiftLimits.durationKey) private var bufferDuration = LocalTimeshiftLimits().duration
+    @AppStorage(LocalTimeshiftLimits.storageKey) private var bufferStorage = LocalTimeshiftLimits().storage
     @AppStorage("showGuideLiveVideo") private var showGuideLiveVideo = true
     @AppStorage(ChannelDisplayPreferences.tvDrawerLogosOnly) private var tvDrawerLogosOnly = false
     @AppStorage(ChannelDisplayPreferences.guideLogosOnly) private var guideLogosOnly = false
@@ -36,6 +38,8 @@ struct ConnectionView: View {
     @Binding private var requestedPage: SettingsPage?
     @State private var page: SettingsPage = .general
     @State private var draft: Connection
+    @State private var externalDraft = Connection(address: "", username: "", password: "", remoteAccess: true)
+    @State private var usesExternalAddress = false
     @State private var timeZoneID: String?
     @State private var serverName: String
     @State private var selectedServer: String?
@@ -45,12 +49,14 @@ struct ConnectionView: View {
     @AppStorage("lnbSwitchMHz") private var switchMHz = 11700.0
     @AppStorage("tvExternalChannelList") private var externalChannels = false
     private var monitor: Monitor { fleet.active }
+    private var selectedMonitor: Monitor? { fleet.nodes.first { $0.id == selectedServer }?.monitor }
+    private var externalConnection: Connection? { usesExternalAddress ? externalDraft : nil }
 
     init(fleet: ServerFleet, updater: UpdateChecker, requestedPage: Binding<SettingsPage?>) {
         self.fleet = fleet
         self.updater = updater
         _requestedPage = requestedPage
-        _draft = State(initialValue: fleet.active.connection)
+        _draft = State(initialValue: fleet.active.configuredConnection)
         _timeZoneID = State(initialValue: fleet.activeNode.profile.timeZoneID)
         _serverName = State(initialValue: fleet.activeNode.profile.name)
         _selectedServer = State(initialValue: fleet.activeID)
@@ -95,13 +101,17 @@ struct ConnectionView: View {
                 Button(L10n.text("cancel")) { dismiss() }
                     .buttonStyle(WorkspaceButtonStyle()).keyboardShortcut(.cancelAction)
                 Button(L10n.text("connect")) {
-                    do { try fleet.save(id: selectedServer, name: serverName, connection: draft, timeZoneID: timeZoneID); dismiss() }
+                    do {
+                        try fleet.save(id: selectedServer, name: serverName, connection: draft, timeZoneID: timeZoneID,
+                                       externalConnection: externalConnection)
+                        dismiss()
+                    }
                     catch { self.error = .wrapping(error) }
                 }.buttonStyle(WorkspaceButtonStyle(prominent: true)).keyboardShortcut(.defaultAction)
-                    .disabled(draft.baseURL == nil || loadingCredentials || !fleet.ready)
+                    .disabled(!draft.isValid || !draft.acceptsExternal(externalConnection) || loadingCredentials || !fleet.ready)
             }.padding(.horizontal, 18).padding(.vertical, 10).background(WorkspacePalette.chrome)
         }
-        .frame(width: 620, height: 462)
+        .frame(width: 620, height: 640)
         .lineLimit(nil).foregroundStyle(Color(nsColor: WorkspacePalette.ink))
         .background(Color(nsColor: WorkspacePalette.canvas))
         .onAppear {
@@ -150,6 +160,30 @@ struct ConnectionView: View {
                 }
             }
             settingsPanel {
+                Text(L10n.text("timeshiftMode")).font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                Picker(L10n.text("timeshiftModeLabel"), selection: Binding(get: { monitor.timeshiftMode }, set: fleet.setTimeshiftMode)) {
+                    ForEach(TimeshiftMode.allCases, id: \.self) { mode in Text(mode.title).tag(mode) }
+                }
+                Text(L10n.text("timeshiftModeNote")).font(.caption).foregroundStyle(.secondary)
+                if fleet.ready, !monitor.connection.isRemote {
+                    ServerTimeshiftSettings(serverName: fleet.activeNode.profile.label, connection: monitor.connection)
+                        .id(fleet.activeID)
+                }
+                if monitor.timeshiftMode.allowsClient {
+                    Form {
+                        Picker(L10n.text("timeshiftMaxDuration"), selection: $bufferDuration) {
+                            ForEach(LocalTimeshiftLimits.Duration.allCases, id: \.self) { Text($0.title).tag($0) }
+                        }
+                        Picker(L10n.text("timeshiftMaxStorage"), selection: $bufferStorage) {
+                            ForEach(LocalTimeshiftLimits.Storage.allCases, id: \.self) { Text($0.title).tag($0) }
+                        }
+                    }
+                    Text(L10n.text("timeshiftLimitsNote")).font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            settingsPanel {
                 Text(L10n.text("settingsTVGuide")).font(.headline)
                 VStack(alignment: .leading, spacing: 7) {
                     Toggle(L10n.text("externalChannels"), isOn: $externalChannels)
@@ -178,13 +212,31 @@ struct ConnectionView: View {
             }.disabled(!fleet.ready)
             Form {
                 TextField(L10n.text("serverName"), text: $serverName)
-                TextField(L10n.text("serverAddress"), text: $draft.address, prompt: Text("http://tvheadend.local:9981"))
+                TextField(L10n.text(draft.isRemote ? "serverAddress" : "internalServerAddress"),
+                          text: $draft.address, prompt: Text("http://tvheadend.local:9981"))
                 TextField(L10n.text("username"), text: $draft.username)
                 SecureField(L10n.text("password"), text: $draft.password)
                 Picker(L10n.text("authentication"), selection: $draft.auth) {
                     Text("Digest").tag("digest")
                     Text("Basic").tag("basic")
-                    Text(L10n.text("noAuthentication")).tag("none")
+                    if !draft.isRemote { Text(L10n.text("noAuthentication")).tag("none") }
+                }
+                Toggle(L10n.text("remoteConnection"), isOn: Binding(get: { draft.isRemote }, set: { enabled in
+                    draft.remoteAccess = enabled ? true : nil
+                    if enabled {
+                        usesExternalAddress = false
+                        if draft.auth == "none" { draft.auth = "digest" }
+                    }
+                    draft.streamingProfile = nil
+                })).disabled(usesExternalAddress)
+                if draft.isRemote {
+                    Text(L10n.text("remoteConnectionRequired"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                StreamingProfilePicker(draft: $draft, savedConnection: selectedMonitor?.configuredConnection)
+                if !draft.isRemote {
+                    Toggle(L10n.text("enableExternalServerAddress"), isOn: $usesExternalAddress)
+                    if usesExternalAddress { externalAddressSettings }
                 }
                 Picker(L10n.text("serverTimeZone"), selection: $timeZoneID) {
                     Text(L10n.text("serverTimeZoneSystem", TimeZone.autoupdatingCurrent.identifier)).tag(nil as String?)
@@ -195,6 +247,43 @@ struct ConnectionView: View {
             }.textFieldStyle(.roundedBorder).disabled(!fleet.ready)
             Text(L10n.text("credentialsNote"))
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder private var externalAddressSettings: some View {
+        let presets = fleet.nodes.filter { $0.id != selectedServer && $0.profile.remoteAccess == true }
+        Section(L10n.text("externalServerAddress")) {
+            TextField(L10n.text("serverAddress"), text: $externalDraft.address, prompt: Text("https://tv.example.com"))
+            TextField(L10n.text("username"), text: $externalDraft.username)
+            SecureField(L10n.text("password"), text: $externalDraft.password)
+            Picker(L10n.text("authentication"), selection: $externalDraft.auth) {
+                Text("Digest").tag("digest")
+                Text("Basic").tag("basic")
+            }
+            StreamingProfilePicker(draft: $externalDraft, savedConnection: selectedMonitor?.externalConnection)
+            if !presets.isEmpty {
+                Menu(L10n.text("useSavedRemoteAddress")) {
+                    ForEach(presets) { node in
+                        Button(node.profile.label) { useRemotePreset(node.profile) }
+                    }
+                }.disabled(loadingCredentials)
+            }
+            Text(L10n.text("externalServerAddressHelp")).font(.caption).foregroundStyle(.secondary)
+            if let selectedMonitor, selectedMonitor.connected, selectedMonitor.externalConnection != nil {
+                Text(L10n.text("activeServerAddress", selectedMonitor.connection.address))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func useRemotePreset(_ profile: ServerProfile) {
+        let server = selectedServer
+        loadingCredentials = true
+        Task {
+            let connection = await Task.detached(priority: .userInitiated) { profile.connection() }.value
+            guard selectedServer == server else { return }
+            loadingCredentials = false
+            if usesExternalAddress { externalDraft = connection }
         }
     }
 
@@ -220,6 +309,7 @@ struct ConnectionView: View {
         timeZoneID = nil
         serverName = ""
         draft = Connection(address: "", username: "", password: "")
+        setExternalDraft(nil)
         loadingCredentials = false
         error = nil
     }
@@ -230,19 +320,28 @@ struct ConnectionView: View {
         timeZoneID = node.profile.timeZoneID
         serverName = node.profile.name
         error = nil
-        if node.monitor.connection.address == node.profile.address && node.monitor.connection.username == node.profile.username {
-            draft = node.monitor.connection
+        if node.profile.matches(node.monitor.configuredConnection) {
+            draft = node.monitor.configuredConnection
+            setExternalDraft(node.monitor.externalConnection)
             loadingCredentials = false
         } else {
             let profile = node.profile
             draft = Connection(address: profile.address, username: profile.username, password: "", auth: profile.auth)
             loadingCredentials = true
             Task {
-                let connection = await Task.detached(priority: .userInitiated) { profile.connection() }.value
+                let addresses = await Task.detached(priority: .userInitiated) {
+                    (profile.connection(), profile.externalAddress?.connection())
+                }.value
                 guard selectedServer == id else { return }
-                draft = connection
+                draft = addresses.0
+                setExternalDraft(addresses.1)
                 loadingCredentials = false
             }
         }
+    }
+
+    private func setExternalDraft(_ connection: Connection?) {
+        usesExternalAddress = connection != nil
+        externalDraft = connection ?? Connection(address: "", username: "", password: "", remoteAccess: true)
     }
 }

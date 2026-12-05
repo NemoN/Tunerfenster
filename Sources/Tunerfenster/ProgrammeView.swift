@@ -34,18 +34,15 @@ struct FocusedTunerView: View {
     }
 
     private func details(compact: Bool, width: CGFloat, height: CGFloat) -> some View {
-        let name = monitor.viewingMode == .tv
-            ? (compact ? "TunerfensterTVDetailsCompactV2" : "TunerfensterTVDetailsV1")
-            : (compact ? "TunerfensterMosaicDetailsCompactV1" : "TunerfensterMosaicDetailsV1")
+        let name = compact ? "TunerfensterMosaicDetailsCompactV1" : "TunerfensterMosaicDetailsV1"
+        let minimumReception = compact ? 160 : min(200, max(96, height - 120))
         return RecordingSplitView(name: name,
-                           isVertical: compact, minimumFirst: compact ? 280 : 100, minimumSecond: compact ? 160 : 96,
-                           initialFraction: compact ? 0.7 : 0.84, initialLength: compact ? width : height,
+                           isVertical: compact, minimumFirst: compact ? 280 : 100, minimumSecond: minimumReception,
+                           initialFraction: compact ? 0.7 : 0.76, initialLength: compact ? width : height,
                            proportionalResize: compact) {
-            ProgrammeView(monitor: monitor, tuner: tuner, compact: compact, titleOnly: compact && height < 140)
-                .frame(maxHeight: .infinity)
+            ProgrammeView(monitor: monitor, tuner: tuner)
         } second: {
-            FocusedReceptionView(monitor: monitor, tuner: tuner, expands: true)
-                .frame(maxHeight: .infinity)
+            ReceptionInspector(monitor: monitor, tuner: tuner, scrolls: true)
         }
         .id(name)
     }
@@ -79,9 +76,6 @@ struct ProgrammeView: View {
     @AppStorage(ClockFormat.preferenceKey) private var clockFormat = ClockFormat.twentyFourHour
     @ObservedObject var monitor: Monitor
     let tuner: Tuner
-    var scrolls = true
-    var compact = false
-    var titleOnly = false
     @State private var logo: (key: String, image: NSImage)?
 
     private var logoKey: String {
@@ -91,20 +85,18 @@ struct ProgrammeView: View {
     }
 
     var body: some View {
-        Group {
-            if scrolls { ScrollView { programmeContent } }
-            else { programmeContent }
-        }
-        .background { DetailPanelBackground() }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(L10n.text("programmeGuide"))
-        .task(id: logoKey) {
-            let key = logoKey
-            guard let channel = monitor.programmeChannel else { logo = nil; return }
-            let image = await monitor.channelIcon(for: channel)
-            guard !Task.isCancelled else { return }
-            logo = image.map { (key, $0) }
-        }
+        ScrollView { programmeContent }
+            .frame(maxHeight: .infinity)
+            .recordingPanel(fill: WorkspacePalette.detailPanelFill)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(L10n.text("programmeGuide"))
+            .task(id: logoKey) {
+                let key = logoKey
+                guard let channel = monitor.programmeChannel else { logo = nil; return }
+                let image = await monitor.channelIcon(for: channel)
+                guard !Task.isCancelled else { return }
+                logo = image.map { (key, $0) }
+            }
     }
 
     private var programmeContent: some View {
@@ -132,30 +124,24 @@ struct ProgrammeView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             if let current {
                                 programme(current, label: "programmeNow", prominent: true)
-                                if !titleOnly {
-                                    ProgrammeProgressLine(event: current, date: context.date)
-                                    if monitor.viewingMode == .tv && !compact {
-                                        recordingControls(current)
-                                    }
-                                    ProgrammeArtwork(api: monitor.programmeAPI, references: current.imageReferences,
-                                                     detail: current.details)
-                                }
+                                ProgrammeProgressLine(event: current, date: context.date)
+                                if !monitor.connection.isRemote { recordingControls(current) }
+                                ProgrammeArtwork(api: monitor.programmeAPI, references: current.imageReferences,
+                                                 detail: current.details)
                             } else {
                                 message(L10n.text("programmeNoCurrent"))
                             }
-                            if !titleOnly {
-                                Divider()
-                                if let next {
-                                    programme(next, label: "programmeNext", prominent: false)
-                                } else {
-                                    message(L10n.text("programmeNoNext"))
-                                }
+                            Divider()
+                            if let next {
+                                programme(next, label: "programmeNext", prominent: false)
+                            } else {
+                                message(L10n.text("programmeNoNext"))
                             }
                         }
                     }
                 }
             }
-            .padding(.horizontal, 18).padding(.top, 8).padding(.bottom, titleOnly ? 0 : 18)
+            .padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 18)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(AutomaticScrollIndicators())
     }
@@ -171,16 +157,13 @@ struct ProgrammeView: View {
             }
             Spacer()
             if current != nil && monitor.connected && !monitor.paused { LiveIndicator() }
-            if compact, monitor.viewingMode == .tv, let current {
-                recordingControls(current, compact: true)
-            }
         }
     }
 
-    private func recordingControls(_ event: Programme, compact: Bool = false) -> some View {
+    private func recordingControls(_ event: Programme) -> some View {
         ProgrammeRecordingControls(recorder: monitor.recorder, event: event,
                                    connected: monitor.connected && !monitor.paused,
-                                   startedAt: monitor.recordingStartedAt(for: event), compact: compact, expands: !compact) {
+                                   startedAt: monitor.recordingStartedAt(for: event), expands: true) {
             monitor.updateProgramme(force: true)
         }
     }
@@ -192,7 +175,7 @@ struct ProgrammeView: View {
     private func programme(_ event: Programme, label: String, prominent: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             if !prominent { Text(L10n.text(label).uppercased()).font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
-            ProgrammeSummary(event: event, clockFormat: clockFormat, prominent: prominent, titleOnly: titleOnly)
+            ProgrammeSummary(event: event, clockFormat: clockFormat, prominent: prominent)
         }
     }
 }
@@ -202,20 +185,17 @@ struct ProgrammeSummary: View {
     let clockFormat: ClockFormat
     var prominent = true
     var showsDate = false
-    var titleOnly = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if showsDate { Text(event.startDate.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(L10n.language.locale))).font(.caption) }
-            if !prominent && !titleOnly { timeRange }
+            if !prominent { timeRange }
             Text(event.title ?? L10n.text("programmeUntitled"))
                 .font(.system(size: prominent ? 19 : 16, weight: .bold))
-            if !titleOnly {
-                if let subtitle = event.subtitle, !subtitle.isEmpty, subtitle != event.title {
-                    Text(subtitle).font(.system(size: 14)).foregroundStyle(Color(nsColor: WorkspacePalette.secondary))
-                }
-                if prominent { timeRange.padding(.top, 3) }
+            if let subtitle = event.subtitle, !subtitle.isEmpty, subtitle != event.title {
+                Text(subtitle).font(.system(size: 14)).foregroundStyle(Color(nsColor: WorkspacePalette.secondary))
             }
+            if prominent { timeRange.padding(.top, 3) }
         }.textSelection(.enabled)
     }
 
@@ -237,6 +217,7 @@ struct ProgrammeRecordingControls: View {
     var compact = false
     var expands = false
     let refreshProgramme: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @FocusState private var buttonFocused: Bool
@@ -269,7 +250,7 @@ struct ProgrammeRecordingControls: View {
                 }
                 if !compact { Text(L10n.text("recordingActive")).font(.caption).foregroundStyle(.secondary) }
             } else if restart {
-                recordingButton(tint: ThemeColors.recording)
+                recordingButton()
                 if !compact {
                     Text(L10n.text("recordingKept")).font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -285,7 +266,7 @@ struct ProgrammeRecordingControls: View {
                 Label(L10n.text(recorder.submitted.contains(key) ? "recordingRequested" : "recordingExists"), systemImage: "checkmark.circle")
                     .font(.callout).foregroundStyle(.secondary)
             } else {
-                recordingButton(tint: ThemeColors.recording)
+                recordingButton()
                 availability
             }
             if current.recordingHasError {
@@ -319,7 +300,7 @@ struct ProgrammeRecordingControls: View {
         }
     }
 
-    private func recordingButton(tint: Color) -> some View {
+    private func recordingButton(tint: Color = Color(nsColor: WorkspacePalette.programmeLive)) -> some View {
         let title = L10n.text(recording ? (busy ? "recordingStopping" : "stopRecording") : (busy ? "recordingRequesting" : (restart ? "recordAgain" : "recordUntilEnd")))
         return Button {
             let stop = recording
@@ -332,7 +313,11 @@ struct ProgrammeRecordingControls: View {
             if recording {
                 Text(title)
             } else {
-                Label { Text(title).foregroundStyle(Color(nsColor: .labelColor)) } icon: { Image(systemName: "record.circle").foregroundStyle(Color(nsColor: WorkspacePalette.live)) }
+                Label {
+                    Text(title).foregroundStyle(colorScheme == .dark ? Color.white : tint)
+                } icon: {
+                    Image(systemName: "record.circle")
+                }
             }
         }
         .buttonStyle(RecordingButtonStyle(color: tint, compact: compact, expands: expands && !recording))

@@ -45,9 +45,15 @@ enum HTSPCodec {
         return result
     }
 
-    static func decode(_ data: Data) throws -> [String: HTSPValue] {
+    static func decode(_ data: Data, streaming: Bool = false) throws -> [String: HTSPValue] {
         guard data.count <= maximumMessage else { throw AppError.message("commercialResponseInvalid") }
-        return try map(parse(Array(data), depth: 0))
+        let fields = try parse(Array(data), depth: 0)
+        // TVHeadend repeats the optional global codec metadata once per track at
+        // the top level. Our MPEG-TS muxer uses the headers in the access units.
+        if streaming, fields.contains(where: { $0.0 == "method" && $0.1.string == "subscriptionStart" }) {
+            return try map(fields.filter { $0.0 != "meta" })
+        }
+        return try map(fields)
     }
 
     private static func map(_ fields: [(String, HTSPValue)]) throws -> [String: HTSPValue] {
@@ -98,18 +104,39 @@ enum HTSPCodec {
     }
 }
 
-/// One short metadata connection; recording playback continues over HTTP/VLC.
+/// One HTSP connection with one sequential message reader.
 final class HTSPSocket: @unchecked Sendable {
     private let connection: NWConnection
-    private let queue = DispatchQueue(label: "Tunerfenster.commercials")
+    private let queue = DispatchQueue(label: "Tunerfenster.htsp")
+    private let streaming: Bool
     private var receivedBytes = 0
 
-    init(endpoint: CommercialEndpoint) {
+    init(endpoint: CommercialEndpoint, streaming: Bool = false) {
+        self.streaming = streaming
         connection = NWConnection(host: NWEndpoint.Host(endpoint.host), port: NWEndpoint.Port(rawValue: endpoint.port)!, using: .tcp)
     }
 
     func start() { connection.start(queue: queue) }
     func cancel() { connection.cancel() }
+
+    func authenticate(_ connection: Connection, recorder: Bool) async throws {
+        try await send(["method": .string("hello"), "htspversion": .integer(44),
+                        "clientname": .string(AppInfo.userAgent), "seq": .integer(1)])
+        let hello = try await message()
+        guard hello["seq"]?.integer == 1, (hello["htspversion"]?.integer ?? 0) >= 12 else {
+            throw AppError.message("commercialResponseInvalid")
+        }
+        if connection.auth != "none" {
+            guard case .binary(let challenge) = hello["challenge"], challenge.count == 32 else {
+                throw AppError.message("commercialResponseInvalid")
+            }
+            try await send(["method": .string("authenticate"), "username": .string(connection.username),
+                            "digest": .binary(HTSPCommercials.digest(password: connection.password, challenge: challenge)), "seq": .integer(2)])
+            let auth = try await message()
+            guard auth["seq"]?.integer == 2, auth["noaccess"]?.integer != 1,
+                  auth["error"] == nil, !recorder || auth["dvr"]?.integer != 0 else { throw AppError.message("commercialAccessDenied") }
+        }
+    }
 
     func send(_ message: [String: HTSPValue]) async throws {
         let data = try HTSPCodec.encode(message)
@@ -119,6 +146,15 @@ final class HTSPSocket: @unchecked Sendable {
                 else { continuation.resume() }
             })
         }
+    }
+
+    func sendControl(_ message: [String: HTSPValue]) {
+        do {
+            let frame = try HTSPCodec.encode(message)
+            connection.send(content: frame, completion: .contentProcessed { [weak self] error in
+                if error != nil { self?.cancel() }
+            })
+        } catch { cancel() }
     }
 
     private func receive(_ count: Int) async throws -> Data {
@@ -140,11 +176,11 @@ final class HTSPSocket: @unchecked Sendable {
     func message() async throws -> [String: HTSPValue] {
         let header = try await receive(4)
         let length = header.reduce(0) { ($0 << 8) | Int($1) }
-        guard length <= HTSPCodec.maximumMessage, receivedBytes + length <= 32_000_000 else {
+        guard length <= HTSPCodec.maximumMessage, streaming || receivedBytes + length <= 32_000_000 else {
             throw AppError.message("commercialResponseInvalid")
         }
-        receivedBytes += length
-        return try HTSPCodec.decode(try await receive(length))
+        if !streaming { receivedBytes += length }
+        return try HTSPCodec.decode(try await receive(length), streaming: streaming)
     }
 }
 
@@ -260,22 +296,7 @@ enum HTSPCommercials {
             do {
                 try Task.checkCancellation()
                 socket.start()
-                try await socket.send(["method": .string("hello"), "htspversion": .integer(44),
-                                       "clientname": .string("Tunerfenster"), "seq": .integer(1)])
-                let hello = try await socket.message()
-                guard hello["seq"]?.integer == 1, (hello["htspversion"]?.integer ?? 0) >= 12 else {
-                    throw AppError.message("commercialResponseInvalid")
-                }
-                if connection.auth != "none" {
-                    guard case .binary(let challenge) = hello["challenge"], challenge.count == 32 else {
-                        throw AppError.message("commercialResponseInvalid")
-                    }
-                    try await socket.send(["method": .string("authenticate"), "username": .string(connection.username),
-                                           "digest": .binary(digest(password: connection.password, challenge: challenge)), "seq": .integer(2)])
-                    let auth = try await socket.message()
-                    guard auth["seq"]?.integer == 2, auth["noaccess"]?.integer != 1,
-                          auth["error"] == nil, auth["dvr"]?.integer != 0 else { throw AppError.message("commercialAccessDenied") }
-                }
+                try await socket.authenticate(connection, recorder: true)
                 try await socket.send(["method": .string("enableAsyncMetadata"), "epg": .integer(0), "seq": .integer(3)])
                 var metadata = [[String: HTSPValue]](), synced = false
                 for _ in 0..<20_000 {

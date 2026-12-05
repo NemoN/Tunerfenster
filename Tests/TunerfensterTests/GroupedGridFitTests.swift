@@ -2,22 +2,25 @@ import XCTest
 @testable import Tunerfenster
 
 final class GroupedGridFitTests: XCTestCase {
-    func testSmallTwentyTunerWindowHasRoomForTileControls() {
-        let fit = GridFit.calculate(count: 20, width: 668, height: 352, preferredColumns: 5)
-        XCTAssertGreaterThanOrEqual(fit.width, 120)
-        XCTAssertGreaterThanOrEqual(fit.height, 66)
-        XCTAssertGreaterThanOrEqual(fit.rows * fit.columns, 20)
-        XCTAssertLessThanOrEqual(fit.height * Double(fit.rows) + Double(fit.rows - 1) * GridFit.gap, 352.001)
+    func testSmallTwentyTunerMosaicOmitsTilesThatWouldNotFit() {
+        for (width, height, capacity) in [(668.0, 352.0, 15), (548.0, 308.0, 8)] {
+            let fit = GridFit.calculateMosaic(count: 20, width: width, height: height, preferredColumns: 5)
+            XCTAssertGreaterThanOrEqual(fit.width, 120)
+            XCTAssertGreaterThanOrEqual(fit.height, 100)
+            XCTAssertEqual(fit.capacity, capacity)
+            XCTAssertLessThanOrEqual(fit.width * Double(fit.columns) + Double(fit.columns - 1) * GridFit.gap, width + 0.001)
+            XCTAssertLessThanOrEqual(fit.height * Double(fit.rows) + Double(fit.rows - 1) * GridFit.gap, height + 0.001)
+        }
     }
 
     func testPreferredColumnsReturnAfterTemporarilyUsingAutomaticFit() {
         let widths = [1208.0, 668, 1208]
         let heights = [560.0, 350, 560]
         let fits = zip(widths, heights).map { width, height in
-            GridFit.calculate(count: 20, width: width, height: height, preferredColumns: 4)
+            GridFit.calculateMosaic(count: 20, width: width, height: height, preferredColumns: 4)
         }
         XCTAssertEqual(fits.map(\.columns), [4, 5, 4])
-        XCTAssertTrue(GridFit.canFit(count: 20, width: 668, height: 350, columns: 5))
+        XCTAssertFalse(GridFit.canFitMosaic(count: 20, width: 668, height: 350, columns: 5))
     }
 
     func testRowsAreCalculatedSeparatelyForEachServer() {

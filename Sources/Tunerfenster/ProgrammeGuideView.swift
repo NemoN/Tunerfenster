@@ -30,6 +30,7 @@ struct ProgrammeGuideView: View {
     }
     @State private var cancellation: Cancellation?
     @State private var confirmingCancellation = false
+    @State private var showsAlternativeAirings = false
     @State private var filterError: String?
     @State private var refreshID = UUID()
     @State private var navigation = GuideNavigation(target: Date(), isToday: true)
@@ -67,13 +68,16 @@ struct ProgrammeGuideView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .confirmationDialog(L10n.text("cancelPlannedConfirm"), isPresented: $confirmingCancellation, presenting: cancellation) { request in
             Button(L10n.text("cancelPlannedAction"), role: .destructive) {
-                changeSchedule(request.selection, api: request.api, cancel: true)
+                Task { await changeSchedule(request.selection, api: request.api, cancel: true) }
             }
             Button(L10n.text("cancel"), role: .cancel) {}
         } message: { request in Text(request.selection.event.title ?? L10n.text("programmeUntitled")) }
         .onChange(of: refreshTrigger) { _, _ in refreshGuide() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
             updateClock(afterWake: true)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+            if !Calendar.current.isDateInToday(lastObservedDay) { updateClock(afterWake: false) }
         }
         .onChange(of: query) { previous, current in
             if current.nowOnly && !previous.nowOnly {
@@ -85,7 +89,7 @@ struct ProgrammeGuideView: View {
             }
         }
         .task(id: "\(monitor.connection.address)|\(monitor.connection.username)|\(monitor.connected)|\(refreshID)") {
-            guard monitor.connected, let api = monitor.programmeAPI else { return }
+            guard monitor.connected, !monitor.connection.isRemote, let api = monitor.programmeAPI else { return }
             while !Task.isCancelled {
                 await model.refreshRecordingIndex(api: api)
                 do { try await Task.sleep(for: .seconds(10)) } catch { return }
@@ -138,6 +142,14 @@ struct ProgrammeGuideView: View {
                 await model.load(api: api, query: query, language: language.language,
                                  identity: guideServerID + "|" + monitor.connection.address + "|" + monitor.connection.username,
                                  refreshID: refreshID)
+                if !Task.isCancelled {
+                    let reminders = ProgrammeReminders.shared
+                    for reminder in reminders.saved.values where reminder.serverID == guideServerID {
+                        if let event = model.events.first(where: { $0.id == reminder.eventID && $0.channelUuid == reminder.channelID }) {
+                            await reminders.update(event: event, serverID: guideServerID)
+                        }
+                    }
+                }
                 guard model.error != nil, !Task.isCancelled else { break }
                 do { try await Task.sleep(for: .seconds(5)) } catch { break }
             } while !Task.isCancelled && monitor.connected
@@ -178,7 +190,8 @@ struct ProgrammeGuideView: View {
                             ProgrammeProgressLine(event: event, date: context.date)
                         }
                         let actions = programmeActions(for: selection, at: context.date, sourceMonitor: sourceMonitor, sourceChannel: sourceChannel)
-                        if let sourceMonitor, sourceMonitor.connected, let api = sourceMonitor.programmeAPI {
+                        if let sourceMonitor, sourceMonitor.connected, !sourceMonitor.connection.isRemote,
+                           let api = sourceMonitor.programmeAPI {
                             let sameServer = selection.serverID == guideServerID
                             let options = sameServer && sourceChannel != nil ? AutoTimerChannelOptions(channels: model.channels, tags: model.tags) : nil
                             GuideAutoTimerControls(selection: selection, api: api, channel: sourceChannel, cachedOptions: options,
@@ -190,9 +203,18 @@ struct ProgrammeGuideView: View {
                         } else {
                             GuideFilterLayout { actions }
                         }
+                        if let sourceMonitor, sourceMonitor.connected, let api = sourceMonitor.programmeAPI {
+                            DisclosureGroup(isExpanded: $showsAlternativeAirings) {
+                                if showsAlternativeAirings {
+                                    alternativeAirings(for: selection, api: api, at: context.date)
+                                }
+                            } label: {
+                                Text(L10n.text("guideAlternativeAirings")).font(.callout.weight(.semibold))
+                            }
+                        }
+                        if let error = model.actionError { Text(error.localizedDescription).foregroundStyle(ThemeColors.warning) }
                         ProgrammeArtwork(api: sourceMonitor?.connected == true ? sourceMonitor?.programmeAPI : nil,
                                          references: event.imageReferences, detail: event.details)
-                        if let error = model.actionError { Text(error.localizedDescription).foregroundStyle(ThemeColors.warning) }
                         if selection.serverID == guideServerID,
                            let next = timeline.rows.first(where: { $0.id == event.channelUuid })?.events.first(where: { $0.start >= event.stop }) {
                             Divider()
@@ -210,13 +232,32 @@ struct ProgrammeGuideView: View {
         }
     }
 
+    private func alternativeAirings(for selection: GuideSelectedProgramme, api: API, at date: Date) -> some View {
+        let sameServer = selection.serverID == guideServerID
+        return GuideAlternativeAiringsView(event: selection.event, api: api, language: language.language,
+                                          clockFormat: clockFormat, now: date, refreshID: refreshID,
+                                          channelNames: sameServer ? channelNames : [:],
+                                          recordingIndex: sameServer ? model.recordingIndex : nil, pending: model.pending) { airing in
+            let target = GuideSelectedProgramme(event: airing, serverID: selection.serverID,
+                                                channelName: airing.channelName ?? (sameServer ? channelNames[airing.channelUuid] : nil) ?? "–")
+            return await changeSchedule(target, api: api, cancel: false)
+        }
+        .id(selection.event.id)
+        .id(ObjectIdentifier(api))
+        .id(language.language)
+    }
+
     @ViewBuilder private func programmeActions(for selection: GuideSelectedProgramme, at date: Date,
                                                sourceMonitor: Monitor?, sourceChannel: Channel?) -> some View {
         let event = selection.event
         if event.isCurrent(at: date), let sourceMonitor {
             liveActions(event, selection: selection, sourceMonitor: sourceMonitor, sourceChannel: sourceChannel)
         } else if event.stop > date.timeIntervalSince1970 {
-            futureRecordingControls(event, selection: selection, sourceMonitor: sourceMonitor)
+            ProgrammeReminderButton(reminder: ProgrammeReminder(serverID: selection.serverID, event: event, channel: selection.channelName))
+                .id("\(selection.serverID)/\(event.id)")
+            if sourceMonitor?.connection.isRemote != true {
+                futureRecordingControls(event, selection: selection, sourceMonitor: sourceMonitor)
+            }
         } else if event.hasRecording {
             Label(L10n.text("guideScheduled"), systemImage: "record.circle")
         }
@@ -230,8 +271,10 @@ struct ProgrammeGuideView: View {
             }.buttonStyle(WorkspaceButtonStyle(prominent: true, expands: true))
                 .disabled(!monitor.connected || monitor.paused || ChannelPlayback.target(channel: sourceChannel, tuners: monitor.tuners, choices: monitor.choices, preferredID: nil) == nil)
         }
-        ProgrammeRecordingControls(recorder: sourceMonitor.recorder, event: event, connected: sourceMonitor.connected,
-                                   startedAt: sourceMonitor.recordingStartedAt(for: event), expands: true) { refreshID = UUID() }
+        if !sourceMonitor.connection.isRemote {
+            ProgrammeRecordingControls(recorder: sourceMonitor.recorder, event: event, connected: sourceMonitor.connected,
+                                       startedAt: sourceMonitor.recordingStartedAt(for: event), expands: true) { refreshID = UUID() }
+        }
     }
 
     @ViewBuilder private func futureRecordingControls(_ event: Programme, selection: GuideSelectedProgramme,
@@ -248,7 +291,7 @@ struct ProgrammeGuideView: View {
                 if scheduled {
                     cancellation = Cancellation(selection: selection, api: api)
                     confirmingCancellation = true
-                } else { changeSchedule(selection, api: api, cancel: false) }
+                } else { Task { await changeSchedule(selection, api: api, cancel: false) } }
             } label: {
                 Label(L10n.text(scheduled ? "cancelPlannedAction" : "guideRecord"), systemImage: scheduled ? "calendar.badge.minus" : "record.circle")
             }
@@ -257,20 +300,20 @@ struct ProgrammeGuideView: View {
         }
     }
 
-    private func changeSchedule(_ selection: GuideSelectedProgramme, api: API, cancel: Bool) {
+    @discardableResult
+    private func changeSchedule(_ selection: GuideSelectedProgramme, api: API, cancel: Bool) async -> Programme? {
         let sameServer = selection.serverID == guideServerID
-        Task {
-            let updated: Programme?
-            if cancel {
-                updated = await model.cancelSchedule(selection.event, api: api, updateLoadedEvents: sameServer)
-            } else {
-                updated = await model.schedule(selection.event, api: api, language: language.language, updateLoadedEvents: sameServer)
-            }
-            if let updated, liveProgramme?.serverID == selection.serverID, liveProgramme?.event.id == updated.id {
-                liveProgramme = GuideSelectedProgramme(event: updated, serverID: selection.serverID, channelName: selection.channelName)
-            }
-            if sameServer { await model.refreshRecordingIndex(api: api) }
+        let updated: Programme?
+        if cancel {
+            updated = await model.cancelSchedule(selection.event, api: api, updateLoadedEvents: sameServer)
+        } else {
+            updated = await model.schedule(selection.event, api: api, language: language.language, updateLoadedEvents: sameServer)
         }
+        if let updated, liveProgramme?.serverID == selection.serverID, liveProgramme?.event.id == updated.id {
+            liveProgramme = GuideSelectedProgramme(event: updated, serverID: selection.serverID, channelName: selection.channelName)
+        }
+        if sameServer { await model.refreshRecordingIndex(api: api) }
+        return updated
     }
 
     @State private var choosingDate = false

@@ -50,6 +50,7 @@ struct WorkspaceTab: View {
     var fillsWidth = false
     var symbolFraction: CGFloat = 1
     var horizontalInset: CGFloat?
+    var iconOnly = false
     let action: () -> Void
 
     var body: some View {
@@ -59,7 +60,7 @@ struct WorkspaceTab: View {
                     Image(systemName: symbol).font(.system(size: 16)).fixedSize()
                         .scaleEffect(symbolFraction).opacity(symbolFraction).frame(width: 18 * symbolFraction).accessibilityHidden(true)
                 }
-                Text(title)
+                if !iconOnly || symbol == nil { Text(title) }
             }
             .font(.system(size: 14, weight: selected ? .semibold : .medium)).lineLimit(1)
             .padding(.horizontal, horizontalInset ?? (symbol == nil ? 15 : 18)).frame(maxWidth: fillsWidth ? .infinity : nil).frame(height: 33)
@@ -67,6 +68,8 @@ struct WorkspaceTab: View {
             .background { if selected { WorkspaceSelectionBackground(fill: WorkspacePalette.tab) } }
             .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityLabel(title)
+            .help(title)
     }
 }
 
@@ -121,32 +124,48 @@ struct ProgrammeProgressLine: View {
 
 struct LiveIndicator: View {
     var onVideo = false
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
+        let red = Color(nsColor: WorkspacePalette.programmeLive)
         HStack(spacing: 4) {
-            Circle().frame(width: 7, height: 7)
+            Circle().fill(onVideo ? .white : red)
+                .frame(width: onVideo ? 6 : 7, height: onVideo ? 6 : 7)
+                .accessibilityHidden(true)
             Text("LIVE").font(.system(size: onVideo ? 11 : 13, weight: .bold))
+                .foregroundStyle(onVideo || colorScheme == .dark ? .white : red)
         }
-        .foregroundStyle(onVideo ? Color.white : Color(nsColor: WorkspacePalette.live))
-        .padding(.horizontal, onVideo ? 6 : 0).padding(.vertical, onVideo ? 3 : 0)
-        .background(onVideo ? Color(red: 0.84, green: 0.0, blue: 0.13) : .clear, in: RoundedRectangle(cornerRadius: 4))
+        .padding(.horizontal, onVideo ? 6 : 0)
+        .frame(height: onVideo ? 20 : nil)
+        .background {
+            if onVideo {
+                RoundedRectangle(cornerRadius: 4).fill(Color(nsColor: WorkspacePalette.videoLiveBadge))
+            }
+        }
+        .fixedSize()
     }
 }
 
 struct WorkspaceMenu<Content: View>: View {
     let title: String
     let symbol: String
+    var iconOnly = false
     @ViewBuilder let content: () -> Content
     var body: some View {
         Menu(content: content) {
             HStack(spacing: 8) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
-                        Image(systemName: symbol).accessibilityHidden(true)
-                        Text(title)
-                    }.fixedSize()
-                    Text(title).lineLimit(1)
+                if iconOnly {
+                    Image(systemName: symbol).accessibilityLabel(title)
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) {
+                            Image(systemName: symbol).accessibilityHidden(true)
+                            Text(title)
+                        }.fixedSize()
+                        Text(title).lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
                 }
-                Spacer(minLength: 4)
                 Image(systemName: "chevron.down").font(.caption).accessibilityHidden(true)
             }
             .font(.system(size: 14, weight: .medium)).padding(.horizontal, 13).frame(height: 33)
@@ -213,6 +232,6 @@ struct WorkspaceSegmentDivider: View {
 extension View {
     func workspaceSegments() -> some View {
         background(Color(nsColor: WorkspacePalette.chromeTop), in: RoundedRectangle(cornerRadius: 7))
-            .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Color(nsColor: WorkspacePalette.border)).allowsHitTesting(false) }
+            .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Color(nsColor: WorkspacePalette.panelBorder)).allowsHitTesting(false) }
     }
 }

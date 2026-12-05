@@ -3,6 +3,24 @@ import AppKit
 @testable import Tunerfenster
 
 final class MonitorTests: XCTestCase {
+    func testInputNamesDistinguishAdaptersAndFrontendsAndKeepServerNamesAsIdentifiers() {
+        let inputs = [
+            ("CXD2837 DVB-C DVB-T/T2 #0 : DVB-C #0", "DVB-C #0.0"),
+            ("CXD2837 DVB-C DVB-T/T2 #2 : DVB-C #0", "DVB-C #2.0"),
+            ("CXD2837 DVB-C DVB-T/T2 #2 : DVB-T #1", "DVB-T #2.1"),
+            ("MaxLinear DVB-S/S2 #3 : DVB-S2 #0", "DVB-S2 #3.0"),
+            ("USB Tuner (West) #4", "USB Tuner (West) #4")
+        ]
+        for (name, expected) in inputs {
+            let idle = Input(uuid: "frontend", input: name)
+            let tuned = Input(uuid: "mux-instance", input: name, stream: "Mux in Network")
+            XCTAssertEqual(idle.shortName, expected)
+            XCTAssertEqual(tuned.shortName, expected)
+            XCTAssertEqual(tuned.id, idle.id)
+            XCTAssertEqual(idle.id, name)
+        }
+    }
+
     let input = Input(uuid: "tuner-1", input: "MaxLinear DVB-S/S2 #1")
     let service = Service(uuid: "service-1", network: "Sat", multiplex: "11362H", svcname: "ZDF HD")
 
@@ -216,6 +234,43 @@ final class MonitorTests: XCTestCase {
         XCTAssertEqual(url.path, "/tvh/stream/service/abc")
         XCTAssertNil(URLComponents(url: url, resolvingAgainstBaseURL: false)?.password)
         XCTAssertTrue(url.absoluteString.contains("weight=1"))
+    }
+
+    func testRemoteStreamingUsesChannelAndExplicitAuthorizedProfileOverHTTPS() throws {
+        var connection = Connection(address: "https://tv.example:8443", username: "test", password: "secret", remoteAccess: true)
+        let channel = Channel(uuid: "channel-id", name: "Test")
+        let choices = StreamChoice.remoteCatalog([channel, Channel(uuid: "disabled", name: "Disabled", enabled: false)])
+        let tuner = Tuner(input: .remotePlayback, previews: [], hasEPG: false, unresolvedTV: false)
+        let choice = try XCTUnwrap(ChannelPlayback.target(channel: channel, tuners: [tuner], choices: choices, preferredID: nil)?.1)
+        XCTAssertEqual(choices.count, 1)
+        XCTAssertEqual(choice.preview.path, "stream/channel/channel-id")
+        XCTAssertEqual(TVChannelRow.rows(channels: [channel], choices: choices, group: "", tuners: [tuner]).map(\.id), [channel.uuid])
+
+        let api = API(connection: connection)
+        defer { api.close() }
+        XCTAssertThrowsError(try api.streamURL(for: choice.preview))
+        let expected = try api.streamURL(for: choice.preview, selectedProfile: "nvenc-id")
+        let ticket = try API.authorizedStreamURL(playlist: expected.absoluteString + "&ticket=test", expected: expected)
+        XCTAssertEqual(ticket.absoluteString, "https://tv.example:8443/stream/channel/channel-id?ticket=test&profile=nvenc-id&weight=1")
+        connection.address = "http://tv.example:8443"
+        XCTAssertFalse(connection.isValid)
+        let insecureAPI = API(connection: connection)
+        defer { insecureAPI.close() }
+        XCTAssertThrowsError(try insecureAPI.url(path: "api/channel/grid"))
+    }
+
+    func testRemoteStreamingProfileSelectionKeepsExplicitChoiceAndNeverFallsBackToPass() {
+        let nvenc = StreamingProfile(id: "nvenc", name: "h264-nvenc", http: true, htsp: false)
+        let alternate = StreamingProfile(id: "alternate", name: "H.264", http: true, htsp: false)
+        let pass = StreamingProfile(id: "pass-id", name: "pass", http: true, htsp: false)
+        let htsp = StreamingProfile(id: "htsp", name: "HTSP", http: false, htsp: true)
+        let profiles = [alternate, pass, htsp, nvenc]
+        XCTAssertEqual(StreamingProfile.remoteSelection(id: nil, from: profiles), nvenc)
+        XCTAssertEqual(StreamingProfile.remoteSelection(id: alternate.id, from: profiles), alternate)
+        XCTAssertNil(StreamingProfile.remoteSelection(id: "removed", from: profiles))
+        XCTAssertNil(StreamingProfile.remoteSelection(id: pass.id, from: profiles))
+        XCTAssertNil(StreamingProfile.remoteSelection(id: htsp.id, from: profiles))
+        XCTAssertNil(StreamingProfile.remoteSelection(id: nil, from: [alternate, pass]))
     }
 
     func testTicketPreservesLowPriorityAndRejectsAnotherServer() throws {

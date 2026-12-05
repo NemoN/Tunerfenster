@@ -3,6 +3,230 @@ import XCTest
 @testable import Tunerfenster
 
 final class VideoSurfaceTests: XCTestCase {
+    @MainActor func testMiniPlayerRetainsCanvasWhenTheTVSurfaceIsRebuilt() {
+        let canvas = VideoCanvas()
+        let original = VideoHost(canvas: canvas)
+        let mini = NSView(frame: NSRect(x: 0, y: 0, width: 384, height: 216))
+        canvas.showInMiniPlayer(mini)
+        XCTAssertTrue(canvas.superview === mini)
+        let replacement = VideoHost(canvas: canvas)
+        replacement.frame = NSRect(x: 0, y: 0, width: 720, height: 480)
+        replacement.layoutSubtreeIfNeeded()
+        XCTAssertTrue(canvas.superview === mini)
+        XCTAssertEqual(canvas.frame, mini.bounds)
+        canvas.leaveMiniPlayer(mini)
+        XCTAssertTrue(canvas.superview === replacement)
+        XCTAssertEqual(canvas.frame, replacement.bounds)
+        XCTAssertTrue(original.subviews.isEmpty)
+    }
+
+    @MainActor func testMiniPlayerUsesTheTVPlayerAndRestoresItsWindow() throws {
+        _ = NSApplication.shared
+        let main = NSWindow(contentRect: NSRect(x: 60, y: 60, width: 700, height: 460),
+                            styleMask: [.titled, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        main.isReleasedWhenClosed = false
+        main.makeKeyAndOrderFront(nil)
+        let controller = PlaybackWindow()
+        controller.attach(main)
+        defer { controller.detach(); main.close() }
+        let monitor = Monitor()
+        let tuner = Tuner(input: Input(uuid: "A", input: "A"),
+                          previews: [Preview(id: 1, title: "Test TV", path: "stream/service/A", sourceState: "")],
+                          hasEPG: false, unresolvedTV: false)
+        monitor.tuners = [tuner]
+        monitor.connected = true
+        controller.openMiniPlayer(monitor: monitor, tuner: tuner)
+        XCTAssertNil(controller.miniPlayer)
+        monitor.setViewingMode(.tv)
+        let playback = monitor.player(for: tuner.id)
+        controller.setLivePlayback(playback)
+        let tv = VideoHost(canvas: playback.canvas)
+        main.contentView = tv
+        let frame = main.frame
+        let audio = monitor.audioID
+        controller.openMiniPlayer(monitor: monitor, tuner: tuner)
+        let panel = try XCTUnwrap(controller.miniPlayer)
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertEqual(panel.title, "Test TV")
+        XCTAssertTrue(panel.playback === playback)
+        XCTAssertTrue(playback.canvas.window === panel)
+        XCTAssertEqual(panel.level, .floating)
+        XCTAssertFalse(panel.hidesOnDeactivate)
+        XCTAssertTrue(panel.collectionBehavior.contains([.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary]))
+        XCTAssertEqual(monitor.audioID, audio)
+        let content = try XCTUnwrap(panel.contentView)
+        XCTAssertEqual(content.layer?.cornerRadius, 4)
+        XCTAssertEqual(content.layer?.masksToBounds, true)
+        XCTAssertTrue(panel.canBecomeKey)
+
+        content.layoutSubtreeIfNeeded()
+        let host = try XCTUnwrap(playback.canvas.superview as? VideoHost)
+        let sourceFrame = playback.canvas.frame
+        let start = panel.frame
+        panel.windowWillStartLiveResize(Notification(name: NSWindow.willStartLiveResizeNotification, object: panel))
+        host.viewWillStartLiveResize()
+        for widthDelta: CGFloat in [96, 96, -28, 64] {
+            let proposed = NSSize(width: start.width + widthDelta, height: start.height)
+            let resized = panel.windowWillResize(panel, to: proposed)
+            panel.setFrame(NSRect(origin: start.origin, size: resized), display: false)
+            content.layoutSubtreeIfNeeded()
+            XCTAssertEqual(panel.frame.width, proposed.width, accuracy: 1)
+            XCTAssertEqual(playback.canvas.frame, sourceFrame)
+            let hostLayer = try XCTUnwrap(host.layer)
+            let scale = CATransform3DGetAffineTransform(hostLayer.sublayerTransform)
+            XCTAssertEqual(sourceFrame.width * scale.a, host.bounds.width, accuracy: 1)
+            XCTAssertEqual(sourceFrame.height * scale.d, host.bounds.height, accuracy: 1)
+        }
+        host.viewDidEndLiveResize()
+        panel.windowDidEndLiveResize(Notification(name: NSWindow.didEndLiveResizeNotification, object: panel))
+        XCTAssertEqual(playback.canvas.frame.width, host.bounds.width, accuracy: 1)
+        XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(host.layer).sublayerTransform))
+        XCTAssertEqual(playback.canvas.bounds.width / playback.canvas.bounds.height, 16.0 / 9, accuracy: 0.01)
+        let verticalResize = panel.windowWillResize(panel, to: NSSize(width: panel.frame.width, height: panel.frame.height - 18))
+        XCTAssertEqual(verticalResize.width, panel.frame.width - 32, accuracy: 1)
+
+        controller.openMiniPlayer(monitor: monitor, tuner: tuner)
+        XCTAssertTrue(controller.miniPlayer === panel)
+        let close = try XCTUnwrap(content.subviews.flatMap(\.subviews).compactMap { $0 as? NSButton }.first)
+        close.performClick(nil)
+        XCTAssertNil(controller.miniPlayer)
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertTrue(main.isVisible)
+        XCTAssertTrue(playback.canvas.superview === tv)
+        XCTAssertEqual(monitor.audioID, audio)
+        XCTAssertEqual(main.frame, frame)
+    }
+
+    @MainActor func testMiniPlayerKeepsItsCanvasAndAudioWhenTheGuideOpens() throws {
+        _ = NSApplication.shared
+        let main = NSWindow(contentRect: NSRect(x: 60, y: 60, width: 700, height: 460),
+                            styleMask: [.titled, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        main.isReleasedWhenClosed = false
+        main.makeKeyAndOrderFront(nil)
+        let controller = PlaybackWindow()
+        controller.attach(main)
+        let monitor = Monitor()
+        defer { controller.detach(); main.close(); monitor.shutdown() }
+        let tuner = Tuner(input: Input(uuid: "A", input: "A"),
+                          previews: [Preview(id: 1, title: "Test TV", path: "stream/service/A", sourceState: "")],
+                          hasEPG: false, unresolvedTV: false)
+        monitor.tuners = [tuner]
+        monitor.connected = true
+        monitor.setViewingMode(.tv)
+        let playback = monitor.player(for: tuner.id)
+        let revision = playback.streamRevision
+        controller.setLiveContext(.init(playback: playback, mode: .tv))
+        controller.openMiniPlayer(monitor: monitor, tuner: tuner)
+        let panel = try XCTUnwrap(controller.miniPlayer)
+
+        monitor.setViewingMode(.epg)
+        let guideID = try XCTUnwrap(monitor.guidePreviewID)
+        controller.setLiveContext(.init(playback: monitor.player(for: guideID), mode: .epg))
+
+        XCTAssertTrue(controller.miniPlayer === panel)
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertTrue(playback.canvas.window === panel)
+        XCTAssertEqual(monitor.audioID, guideID)
+        XCTAssertEqual(monitor.playbackTuners.map(\.id), [guideID])
+        XCTAssertEqual(playback.streamRevision, revision)
+
+        let guideVideo = VideoHost(canvas: playback.canvas)
+        main.contentView = guideVideo
+        panel.performClose(nil)
+        XCTAssertNil(controller.miniPlayer)
+        XCTAssertTrue(playback.canvas.superview === guideVideo)
+        XCTAssertEqual(monitor.viewingMode, .epg)
+    }
+
+    @MainActor func testRestartRestoresOpenMiniPlayerWhenItsStreamBecomesAvailable() async throws {
+        _ = NSApplication.shared
+        guard NSScreen.main != nil else { throw XCTSkip("A screen is required for the mini-player") }
+        let suite = "MiniPlayerRestore.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let connection = Connection(address: "http://tvheadend.test:9981", username: "", password: "")
+        let profile = ServerProfile(connection: connection)
+        let tuner = Tuner(input: Input(uuid: "A", input: "A"),
+                          previews: [Preview(id: 1, title: "Test TV", path: "stream/service/A", sourceState: "")],
+                          hasEPG: false, unresolvedTV: false)
+        let other = Tuner(input: Input(uuid: "B", input: "B"), previews: tuner.previews, hasEPG: false, unresolvedTV: false)
+
+        func makeMonitor() -> Monitor {
+            let monitor = Monitor(selectionStore: SelectionStore(defaults: defaults), preferences: defaults)
+            monitor.connection = connection
+            monitor.loadSelections(for: connection)
+            return monitor
+        }
+        func makeFleet(_ monitor: Monitor) -> ServerFleet {
+            ServerFleet(store: ServerProfileStore(defaults: defaults), nodes: [.init(profile: profile, monitor: monitor)],
+                        activeID: profile.id, persistSelection: { _ in })
+        }
+        func makeWindow() -> NSWindow {
+            let window = NSWindow(contentRect: NSRect(x: 60, y: 60, width: 700, height: 460),
+                                  styleMask: [.titled, .miniaturizable, .resizable], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.makeKeyAndOrderFront(nil)
+            return window
+        }
+
+        for mode: ViewingMode in [.tv, .epg] {
+            let originalWindow = makeWindow()
+            let original = PlaybackWindow(defaults: defaults)
+            let firstMonitor = makeMonitor(), firstFleet = makeFleet(firstMonitor)
+            original.attach(originalWindow)
+            firstMonitor.tuners = [tuner, other]
+            firstMonitor.connected = true
+            firstFleet.setMode(.tv, tvTunerID: tuner.id)
+            let firstPlayback = firstMonitor.player(for: tuner.id)
+            original.setLiveContext(.init(playback: firstPlayback, mode: .tv))
+            original.openMiniPlayer(monitor: firstMonitor, tuner: tuner)
+            XCTAssertNotNil(original.miniPlayer)
+            if mode == .epg {
+                firstFleet.setMode(.epg)
+                original.setLiveContext(.init(playback: firstPlayback, mode: .epg))
+            }
+            original.detach()
+            originalWindow.close()
+            firstMonitor.shutdown()
+
+            let window = makeWindow()
+            let restored = PlaybackWindow(defaults: defaults)
+            let monitor = makeMonitor(), fleet = makeFleet(monitor)
+            defer { restored.detach(); window.close(); monitor.shutdown() }
+            XCTAssertEqual(monitor.viewingMode, mode)
+            restored.restoreMiniPlayer(using: fleet)
+            restored.attach(window)
+            monitor.tuners = [other]
+            monitor.connected = true
+            monitor.ensureTVSelection()
+            try await Task.sleep(for: .milliseconds(50))
+            XCTAssertNil(restored.miniPlayer)
+
+            monitor.tuners = [other, tuner]
+            monitor.ensureTVSelection()
+            for _ in 0..<20 {
+                if restored.miniPlayer != nil { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            let panel = try XCTUnwrap(restored.miniPlayer)
+            XCTAssertTrue(panel.isVisible)
+            XCTAssertTrue(panel.playback === monitor.player(for: tuner.id))
+            XCTAssertEqual(monitor.viewingMode, mode)
+            if mode == .epg {
+                XCTAssertEqual(fleet.guideTile?.tuner.id, tuner.id)
+                XCTAssertTrue(window.isVisible)
+            }
+
+            panel.performClose(nil)
+            restored.detach()
+            let afterClosing = PlaybackWindow(defaults: defaults)
+            afterClosing.attach(window)
+            afterClosing.restoreMiniPlayer(using: fleet)
+            XCTAssertNil(afterClosing.miniPlayer)
+            afterClosing.detach()
+        }
+    }
+
     @MainActor func testVideoFullScreenRestoresTheWindowToolbar() throws {
         _ = NSApplication.shared
         guard NSScreen.main != nil else { throw XCTSkip("A screen is required for the video full-screen transition") }
@@ -24,6 +248,107 @@ final class VideoSurfaceTests: XCTestCase {
         XCTAssertNotNil(window.toolbar)
         XCTAssertTrue(toolbar.isVisible)
         XCTAssertTrue(window.styleMask.contains(.titled))
+    }
+
+    @MainActor func testMiniPlayerDoubleClickAndEscapeKeepTheVideoInTheSamePanel() throws {
+        _ = NSApplication.shared
+        guard NSScreen.main != nil else { throw XCTSkip("A screen is required for the video full-screen transition") }
+        for mode: ViewingMode in [.tv, .epg] {
+            let main = NSWindow(contentRect: NSRect(x: 60, y: 60, width: 700, height: 460),
+                                styleMask: [.titled, .miniaturizable, .resizable], backing: .buffered, defer: false)
+            main.isReleasedWhenClosed = false
+            main.makeKeyAndOrderFront(nil)
+            let controller = PlaybackWindow()
+            let monitor = Monitor()
+            defer { controller.detach(); main.close(); monitor.shutdown() }
+            controller.attach(main)
+            let tuner = Tuner(input: Input(uuid: "A", input: "A"),
+                              previews: [Preview(id: 1, title: "Test TV", path: "stream/service/A", sourceState: "")],
+                              hasEPG: false, unresolvedTV: false)
+            monitor.tuners = [tuner]
+            monitor.connected = true
+            monitor.setViewingMode(.tv)
+            let playback = monitor.player(for: tuner.id)
+            controller.setLiveContext(.init(playback: playback, mode: .tv))
+            let tv = VideoHost(canvas: playback.canvas)
+            main.contentView = tv
+            controller.openMiniPlayer(monitor: monitor, tuner: tuner)
+            let panel = try XCTUnwrap(controller.miniPlayer)
+            let screen = try XCTUnwrap(panel.screen)
+            let video = try XCTUnwrap(playback.canvas.superview as? VideoHost)
+            let doubleClick = try XCTUnwrap(video.gestureRecognizers.first as? NSClickGestureRecognizer)
+            XCTAssertTrue(doubleClick.isEnabled)
+            XCTAssertEqual(doubleClick.numberOfClicksRequired, 2)
+            panel.contentView?.layoutSubtreeIfNeeded()
+            XCTAssertTrue(video.hitTest(NSPoint(x: video.frame.midX, y: video.frame.midY)) === video)
+            XCTAssertTrue(video.acceptsFirstMouse(for: nil))
+
+            if mode == .epg {
+                monitor.setViewingMode(.epg)
+                controller.setLiveContext(.init(playback: playback, mode: .epg))
+            }
+            let originalMainFrame = main.frame
+            let mainWasMiniaturized = main.isMiniaturized
+            let mainWasVisible = main.isVisible
+            let originalPanelFrame = panel.frame
+            let originalCollectionBehavior = panel.collectionBehavior
+            let originalPresentation = NSApp.presentationOptions
+            let originalAutosave = panel.frameAutosaveName
+            let revision = playback.streamRevision
+            let audibleTuner = monitor.audioID
+            controller.blocked = true
+            video.invokeDoubleClick()
+            XCTAssertFalse(panel.isVideoFullScreen)
+            controller.blocked = false
+            video.invokeDoubleClick()
+
+            XCTAssertTrue(controller.miniPlayer === panel)
+            XCTAssertTrue(panel.isVideoFullScreen)
+            XCTAssertTrue(panel.isVisible)
+            XCTAssertFalse(controller.fullScreen)
+            XCTAssertEqual(panel.frame, screen.frame)
+            XCTAssertEqual(panel.level, .normal)
+            XCTAssertEqual(panel.contentView?.layer?.cornerRadius, 0)
+            XCTAssertTrue(panel.frameAutosaveName.isEmpty)
+            panel.contentView?.layoutSubtreeIfNeeded()
+            XCTAssertEqual(video.frame, panel.contentView?.bounds)
+            XCTAssertEqual(main.frame, originalMainFrame)
+            XCTAssertEqual(main.isMiniaturized, mainWasMiniaturized)
+            XCTAssertEqual(main.isVisible, mainWasVisible)
+            XCTAssertEqual(monitor.viewingMode, mode)
+            XCTAssertEqual(monitor.audioID, audibleTuner)
+            XCTAssertEqual(playback.streamRevision, revision)
+            XCTAssertTrue(playback.canvas.superview === video)
+
+            let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                                      timestamp: 0, windowNumber: panel.windowNumber, context: nil,
+                                                      characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}",
+                                                      isARepeat: false, keyCode: 53))
+            panel.keyDown(with: escape)
+            XCTAssertFalse(panel.isVideoFullScreen)
+            XCTAssertTrue(controller.miniPlayer === panel)
+            XCTAssertEqual(panel.frame, originalPanelFrame)
+            XCTAssertEqual(panel.level, .floating)
+            XCTAssertEqual(panel.collectionBehavior, originalCollectionBehavior)
+            XCTAssertEqual(panel.contentView?.layer?.cornerRadius, 4)
+            XCTAssertEqual(panel.frameAutosaveName, originalAutosave)
+            XCTAssertEqual(NSApp.presentationOptions, originalPresentation)
+            XCTAssertEqual(main.isMiniaturized, mainWasMiniaturized)
+            XCTAssertEqual(main.isVisible, mainWasVisible)
+            XCTAssertEqual(monitor.viewingMode, mode)
+            XCTAssertTrue(playback.canvas.superview === video)
+
+            video.invokeDoubleClick()
+            XCTAssertTrue(panel.isVideoFullScreen)
+            video.invokeDoubleClick()
+            XCTAssertEqual(panel.frame, originalPanelFrame)
+            video.invokeDoubleClick()
+            controller.detach()
+            XCTAssertFalse(controller.fullScreen)
+            XCTAssertNil(controller.miniPlayer)
+            XCTAssertEqual(panel.frame, originalPanelFrame)
+            XCTAssertEqual(NSApp.presentationOptions, originalPresentation)
+        }
     }
 
     @MainActor func testFullScreenUsesAnOpaqueBlackWindowAndRestoresWindowedAppearance() {

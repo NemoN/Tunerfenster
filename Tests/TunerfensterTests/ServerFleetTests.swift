@@ -2,6 +2,33 @@ import XCTest
 @testable import Tunerfenster
 
 final class ServerFleetTests: XCTestCase {
+    @MainActor func testMosaicAndUsageShareNumericTunerOrderWithinEachServer() {
+        let first = Monitor(), second = Monitor()
+        func tuner(_ name: String, busy: Bool = true) -> Tuner {
+            Tuner(input: Input(uuid: name, input: name, subs: busy ? 1 : 0),
+                  previews: [], hasEPG: false, unresolvedTV: false)
+        }
+        let lowest = tuner("Z-Chip #2 : DVB-C #2")
+        let idle = tuner("Y-Chip #2 : DVB-C #3", busy: false)
+        let sameAdapter = tuner("B-Chip #2 : DVB-C #12")
+        let nextAdapter = tuner("A-Chip #10 : DVB-S2 #0")
+        let custom2 = tuner("IPTV #2"), custom10 = tuner("IPTV #10")
+        let remote = tuner("Remote adapter #0 : DVB-T #0")
+        first.tuners = [nextAdapter, custom10, sameAdapter, idle, lowest, custom2]
+        second.tuners = [remote]
+        let nodes = [ServerFleet.Node(profile: .init(id: "first", connection: first.connection), monitor: first),
+                     ServerFleet.Node(profile: .init(id: "second", connection: second.connection), monitor: second)]
+        let fleet = ServerFleet(store: .init(), nodes: nodes, activeID: "second", persistSelection: { _ in })
+
+        XCTAssertEqual(fleet.tiles.map(\.tuner.id), [lowest, idle, sameAdapter, nextAdapter, custom2, custom10, remote].map(\.id))
+        XCTAssertEqual(first.tunerUsage.map(\.id), [lowest, sameAdapter, nextAdapter, custom2, custom10].map(\.id))
+        XCTAssertEqual(second.tunerUsage.map(\.id), [remote.id])
+
+        first.tuners = [custom10, nextAdapter]
+        XCTAssertEqual(fleet.tiles.map(\.tuner.id), [nextAdapter.id, custom10.id, remote.id])
+        XCTAssertEqual(first.tunerUsage.map(\.id), [nextAdapter.id, custom10.id])
+    }
+
     @MainActor func testStoppingGuideStreamAlsoMutesRemoteServerWithoutChangingSelections() throws {
         let suite = "Tunerfenster.ServerFleetTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -123,17 +150,23 @@ final class ServerFleetTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = ServerProfileStore(defaults: defaults)
         let connection = Connection(address: "http://tv.example:9981", username: "alice", password: "private-password", auth: "basic")
-        let profile = ServerProfile(id: "a", name: "Wohnzimmer", connection: connection, timeZoneID: "America/Toronto")
+        let external = Connection(address: "https://tv.example:8443", username: "remote", password: "other-password",
+                                  streamingProfile: "remote-profile", remoteAccess: true)
+        let profile = ServerProfile(id: "a", name: "Wohnzimmer", connection: connection, timeZoneID: "America/Toronto",
+                                    externalConnection: external)
         store.save([profile])
         XCTAssertEqual(store.load(), [profile])
         let data = try XCTUnwrap(defaults.data(forKey: ServerProfileStore.key))
         XCTAssertFalse(String(decoding: data, as: UTF8.self).contains(connection.password))
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains(external.password))
+        XCTAssertEqual(store.load().first?.externalAddress?.streamingProfile, external.streamingProfile)
     }
 
     func testOlderServerProfilesUseTheMacTimeZoneByDefault() throws {
         let data = Data(#"{"id":"a","name":"","address":"http://tv.example","username":"","auth":"digest"}"#.utf8)
         let profile = try JSONDecoder().decode(ServerProfile.self, from: data)
         XCTAssertNil(profile.timeZoneID)
+        XCTAssertNil(profile.externalAddress)
         XCTAssertEqual(profile.timerTimeZone.identifier, TimeZone.autoupdatingCurrent.identifier)
     }
 
@@ -146,21 +179,34 @@ final class ServerFleetTests: XCTestCase {
         let first = Monitor(), second = Monitor()
         first.connection = a; second.connection = b
         let tuner = Tuner(input: Input(uuid: "one", input: "DVB-S2 #1"), previews: [], hasEPG: false, unresolvedTV: false)
-        first.tuners = [tuner]; second.tuners = [tuner]
+        let clicked = Tuner(input: Input(uuid: "two", input: "DVB-S2 #2"), previews: [], hasEPG: false, unresolvedTV: false)
+        first.tuners = [tuner, clicked]; second.tuners = [tuner, clicked]
+        second.connected = true
+        let channel = StreamChoice(service: Service(uuid: "live"), name: "Live TV", mapped: true, multiplex: nil)
+        second.choose(channel, for: clicked)
         let nodes = [ServerFleet.Node(profile: .init(id: "a", connection: a), monitor: first),
                      ServerFleet.Node(profile: .init(id: "b", connection: b), monitor: second)]
         var selected: Connection?
         let fleet = ServerFleet(store: .init(defaults: defaults), nodes: nodes, activeID: "a", persistSelection: { selected = $0 })
-        XCTAssertEqual(fleet.tiles.count, 2)
-        XCTAssertEqual(Set(fleet.tiles.map(\.id)).count, 2)
+        XCTAssertEqual(fleet.tiles.count, 4)
+        XCTAssertEqual(Set(fleet.tiles.map(\.id)).count, 4)
         fleet.setMode(.tv)
         XCTAssertTrue(second.playbackTuners.isEmpty)
         fleet.setMode(.mosaic)
-        XCTAssertEqual(second.playbackTuners.count, 1)
-        fleet.focus(fleet.tiles[1])
+        XCTAssertEqual(second.playbackTuners.count, 2)
+        let tile = try XCTUnwrap(fleet.tiles.first { $0.server.id == "b" && $0.tuner.id == clicked.id })
+        fleet.openInTV(tile)
+        XCTAssertEqual(fleet.active.viewingMode, .tv)
+        XCTAssertTrue(first.playbackTuners.isEmpty)
         XCTAssertTrue(fleet.active === second)
-        XCTAssertEqual(fleet.active.focusedID, tuner.id)
+        XCTAssertEqual(fleet.active.focusedID, clicked.id)
+        XCTAssertEqual(second.playbackTuners.map(\.id), [clicked.id])
+        XCTAssertEqual(second.audioID, clicked.id)
         XCTAssertEqual(selected, b)
+        fleet.leaveZoom()
+        XCTAssertEqual(second.viewingMode, .mosaic)
+        XCTAssertNil(second.focusedID)
+        XCTAssertEqual(first.playbackTuners.count + second.playbackTuners.count, 4)
         fleet.setMode(.recordings)
         XCTAssertTrue(first.playbackTuners.isEmpty)
         fleet.activate("a")

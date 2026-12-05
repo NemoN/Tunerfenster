@@ -3,21 +3,33 @@ import SwiftUI
 
 /// Retain AppKit's tracking, keyboard and accessibility behavior with a narrow playhead.
 struct RecordingTimeline: NSViewRepresentable {
+    enum Style {
+        case recording
+        case timeshift(programmeStartOffset: Double?)
+    }
+
     @Binding var value: Double
     var maximum: Double
     var enabled: Bool
+    var accessibilityTitle = L10n.text("recordingPosition")
     var commercialBreaks: [CommercialBreak] = []
+    var style: Style = .recording
     var onEditingChanged: (Bool) -> Void = { _ in }
     var onEditingEnded: () -> Void
 
     final class Cell: NSSliderCell {
         var commercialBreaks = [CommercialBreak]()
+        var style: Style = .recording
 
         static func progressRect(bar: NSRect, knobCenter: CGFloat) -> NSRect {
             NSRect(x: bar.minX, y: bar.minY, width: max(0, min(bar.width, knobCenter - bar.minX)), height: bar.height)
         }
 
         override func drawBar(inside rect: NSRect, flipped: Bool) {
+            if case let .timeshift(start) = style {
+                drawTimeshiftBar(flipped: flipped, programmeStart: start)
+                return
+            }
             super.drawBar(inside: rect, flipped: flipped)
             let bar = barRect(flipped: flipped)
             let progress = Self.progressRect(bar: bar, knobCenter: knobRect(flipped: flipped).midX)
@@ -39,13 +51,44 @@ struct RecordingTimeline: NSViewRepresentable {
             }
         }
 
+        private func drawTimeshiftBar(flipped: Bool, programmeStart: Double?) {
+            let bar = barRect(flipped: flipped)
+            // AppKit reserves half its native knob at each end of the tracking range.
+            let inset = super.knobRect(flipped: flipped).width / 2
+            guard bar.width > 2 * inset else { return }
+            let track = NSRect(x: bar.minX + inset, y: bar.midY - 2, width: bar.width - 2 * inset, height: 4)
+            let outline = NSBezierPath(roundedRect: track, xRadius: 2, yRadius: 2)
+            NSGraphicsContext.saveGraphicsState()
+            outline.addClip()
+            NSColor.labelColor.withAlphaComponent(0.35).setFill()
+            outline.fill()
+            WorkspacePalette.blue.withAlphaComponent(isEnabled ? 1 : 0.5).setFill()
+            NSBezierPath(rect: Self.progressRect(bar: track, knobCenter: knobRect(flipped: flipped).midX)).fill()
+            NSGraphicsContext.restoreGraphicsState()
+
+            if let programmeStart, maxValue > 0, (0...maxValue).contains(programmeStart) {
+                let x = track.minX + track.width * programmeStart / maxValue
+                NSColor.labelColor.setFill()
+                NSBezierPath(roundedRect: NSRect(x: x - 1, y: track.midY - 4, width: 2, height: 8),
+                             xRadius: 1, yRadius: 1).fill()
+            }
+        }
+
         override func knobRect(flipped: Bool) -> NSRect {
             let rect = super.knobRect(flipped: flipped)
             let bar = barRect(flipped: flipped)
+            if case .timeshift = style {
+                return NSRect(x: rect.midX - 6, y: bar.midY - 6, width: 12, height: 12)
+            }
             return NSRect(x: rect.midX - 4, y: bar.midY - 9, width: 8, height: 18)
         }
 
         override func drawKnob(_ knobRect: NSRect) {
+            if case .timeshift = style {
+                (isEnabled ? NSColor.labelColor.withAlphaComponent(1) : .disabledControlTextColor).setFill()
+                NSBezierPath(ovalIn: knobRect).fill()
+                return
+            }
             (isEnabled ? WorkspacePalette.blue : NSColor.disabledControlTextColor).setFill()
             NSBezierPath(roundedRect: knobRect, xRadius: 1.5, yRadius: 1.5).fill()
         }
@@ -92,11 +135,14 @@ struct RecordingTimeline: NSViewRepresentable {
         control.maxValue = max(1, maximum)
         control.doubleValue = max(0, min(control.maxValue, value))
         control.isEnabled = enabled
-        (control.cell as? Cell)?.commercialBreaks = commercialBreaks
+        if let cell = control.cell as? Cell {
+            cell.commercialBreaks = commercialBreaks
+            cell.style = style
+        }
         control.needsDisplay = true
         control.onEditingEnded = onEditingEnded
         control.onEditingChanged = onEditingChanged
-        control.setAccessibilityLabel(L10n.text("recordingPosition"))
+        control.setAccessibilityLabel(accessibilityTitle)
         control.setAccessibilityHelp(commercialBreaks.isEmpty ? nil : L10n.text("commercialTimelineHelp", String(commercialBreaks.count)))
     }
 }

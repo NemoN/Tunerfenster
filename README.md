@@ -25,6 +25,11 @@ Choose the `arm64` DMG for Apple Silicon or the `x86_64` DMG for Intel Macs.
 
 Updates keep your settings. The app starts muted.
 
+For live TV and the programme guide away from home, add an external HTTPS
+address to your server settings. Tunerfenster tries the internal address first
+and switches automatically when connectivity changes. See the
+[remote access setup](docs/REMOTE_ACCESS.md#english) for TVHeadend and Apache.
+
 ## Screenshots
 
 Tunerfenster 3.0.0 with fictional channels, programmes and recordings.
@@ -62,6 +67,41 @@ not repeat a manual stream from the same input.
 In TV mode, **Channel list** opens the same search as **Choose channel**.
 You can find channels without logos here too. Double-click a result to tune in.
 
+In TV mode, press pause to hold the picture and press it again to keep watching.
+**Back 30 seconds** replays the last half minute. **Jump to live** takes you to
+the current broadcast. In the TV window or full screen, drag the slider to a
+time in the buffer and release it to jump there. **Jump to programme start**
+takes you to the start of the programme you're watching if it's still in the
+buffer. In the mini player, the rewind button opens the timeline.
+
+Press **0** to switch between your two most recently watched TV channels.
+Tunerfenster remembers them for each server and user. In the guide, select an
+upcoming programme and click **Remind me**. macOS notifies you five minutes
+before it starts, or straight away if it starts sooner. **Watch now** opens
+the channel in the TV window.
+
+Under **Settings → Server → Streaming profile**, choose a profile for live TV,
+mosaic and guide previews. **Automatic** uses HTSP in TV mode when available.
+The timeline requires MPEG-TS for HTTP streams.
+
+Under **Settings → General → Timeshift**, choose where Tunerfenster buffers live TV.
+
+- **Off** plays the channel live and hides the timeshift bar.
+- **Server only** uses TVHeadend’s HTSP buffer. With on-demand timeshift, the buffer starts when you first pause. If the server buffer is unavailable, the channel keeps playing live.
+- **This Mac only** buffers the stream on your Mac.
+- **Prefer server, fall back to Mac** is the default. Your Mac takes over if the server buffer is unavailable.
+
+In **This Mac only** and **Prefer server, fall back to Mac** modes, you can choose how much time and disk space the Mac buffer can use. The defaults are 30 minutes and 512 MiB. When either limit is reached, your Mac discards the oldest data. New limits take effect the next time you tune in.
+
+These settings apply to all servers. Changing channels or switching modes discards the previous buffer.
+
+Expand **Server buffer** to see the active server’s timeshift configuration. Your TVHeadend account needs admin access to read the duration, combined size and RAM limits.
+
+Click **Open Mini Player** beside the full-screen button to keep the current
+channel above your other windows. Drag the title bar to move the player or
+drag an edge to resize it. The title bar also has a mute button and a
+**Return to TV window** button. The channel keeps playing when you switch back.
+
 The two sidebar buttons beside it open the channel sidebar on the left or right.
 Click the same button again to close it. In the sidebar, you can filter by group
 or favourites and click a channel to tune in. To dock the sidebar outside the
@@ -91,6 +131,10 @@ day. Select an upcoming programme to schedule a recording. If it is already
 scheduled, choose **Cancel recording** to remove it from the schedule.
 Programme images from TVHeadend appear in the guide, live TV and recording details.
 
+Open **Other airings** in the programme details to see when and on which channel
+the same programme will air again. Click **Record** next to the airing you want.
+These times come from TVHeadend’s programme guide.
+
 Create an auto timer from the programme details to start with its title and
 channel. If a rule matches, you can edit or delete it there, even before
 TVHeadend schedules the recording. Choose a channel or channel group, weekdays
@@ -100,6 +144,11 @@ next 14 days using the time zone in **Settings → Server**.
 In TV and recording playback, the waveform button selects an audio track and
 the captions button selects subtitles. The app remembers each choice for that
 channel or recording.
+
+On live channels with teletext, **TXT** opens page 100. Type a three-digit page
+number or follow one of the colour buttons. The half-filled square shows or
+hides the TV picture behind the text. **Esc** closes teletext and restores your
+previous subtitle selection.
 
 ### Recordings
 
@@ -238,11 +287,14 @@ LOW/HIGH is calculated from the reported frequency. The threshold defaults to
 
 ## Server access and privacy
 
-Your TVHeadend account needs streaming permission and access to the status and
+For an internal connection, your TVHeadend account needs streaming permission and access to the status and
 catalog APIs. Depending on the server setup, service streams may also need
 **Advanced streaming** permission and status queries may need administrator
 access. Tunerfenster supports Digest, Basic and connections without
 authentication.
+
+Remote access uses a separate account with live streaming and programme guide
+permissions. See the [remote access setup](docs/REMOTE_ACCESS.md#english).
 
 Recording also needs TVHeadend's **Video Recorder → Basic** permission.
 TVHeadend stores the recordings and keeps recording if you change channels or
@@ -255,7 +307,7 @@ Enter your connection details in the app; an MCP server is not required.
 ## Build from source
 
 Build with Xcode or Command Line Tools that include the macOS 26 SDK or later.
-Version 3.0.2 was built with Xcode 27.2.
+Version 3.1.0 was built with Xcode 27.2.
 The DMG scripts require the macOS 27 `diskutil image` commands.
 
 ```bash

@@ -1,9 +1,25 @@
 import SwiftUI
 import AppKit
+import Combine
 
 /// Observes the SwiftUI-owned window without replacing its delegate.
 @MainActor
 final class PlaybackWindow: ObservableObject {
+    private struct MiniPlayerSession: Codable {
+        let serverScope: String
+        let tunerID: String
+    }
+
+    private static let miniPlayerSessionKey = "liveMiniPlayerSession"
+    struct LiveContext: Equatable {
+        let playback: Playback?
+        let mode: ViewingMode
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.playback === rhs.playback && lhs.mode == rhs.mode
+        }
+    }
+
     struct ChannelDrawerContext: Equatable {
         let monitor: Monitor
         let serverID: String
@@ -15,8 +31,13 @@ final class PlaybackWindow: ObservableObject {
     }
 
     @Published private(set) var fullScreen = false
+    @Published private(set) var miniPlayer: MiniPlayerPanel?
     let controls = PlaybackControlsVisibility()
     let channelDrawer: TVChannelDrawer
+    private let defaults: UserDefaults
+    private var pendingMiniPlayerSession: MiniPlayerSession?
+    private weak var miniPlayerRestoreFleet: ServerFleet?
+    private var miniPlayerRestoreObserver: AnyCancellable?
     private var channelDrawerContext: ChannelDrawerContext?
     private var waitingForVisibleWindow = false
     private weak var window: NSWindow?
@@ -34,13 +55,158 @@ final class PlaybackWindow: ObservableObject {
     var videoAvailable = false
     var blocked = false
     var leaveZoom: () -> Void = {}
+    var previousChannel: () -> Bool = { false }
     var switchChannel: (Int) -> Void = { _ in }
     var toggleMute: () -> Void = {}
+    private weak var livePlayback: (any LiveTeletextTarget)?
+    private var viewingMode: ViewingMode = .mosaic
 
-    init(defaults: UserDefaults = .standard) { channelDrawer = TVChannelDrawer(defaults: defaults) }
+    func setLiveContext(_ context: LiveContext) {
+        let previousMode = viewingMode
+        viewingMode = context.mode
+        if previousMode != viewingMode, let miniPlayer, miniPlayer.playback === context.playback {
+            if viewingMode == .epg { revealMainWindow() }
+            else if previousMode == .epg { returnFromMiniPlayer() }
+        }
+        setLivePlayback(context.playback)
+    }
+
+    func setLivePlayback(_ playback: (any LiveTeletextTarget)?) {
+        guard livePlayback !== playback else { return }
+        livePlayback?.closeTeletext()
+        livePlayback = playback
+        if let miniPlayer, miniPlayer.playback !== playback {
+            let monitor = miniPlayer.monitor, frame = miniPlayer.windowedFrame
+            endMiniPlayer()
+            if let id = monitor.focusedID, let tuner = monitor.tuners.first(where: { $0.id == id }),
+               monitor.player(for: id) === playback {
+                openMiniPlayer(monitor: monitor, tuner: tuner)
+                self.miniPlayer?.setFrame(frame, display: true)
+                if self.miniPlayer != nil { return }
+            }
+            if NSApp.isActive { window?.deminiaturize(nil) }
+        }
+    }
+
+    func openMiniPlayer(monitor: Monitor, tuner: Tuner) {
+        guard monitor.viewingMode == .tv, monitor.focusedID == tuner.id else { return }
+        showMiniPlayer(monitor: monitor, tuner: tuner, minimizeMainWindow: true)
+    }
+
+    private func showMiniPlayer(monitor: Monitor, tuner: Tuner, minimizeMainWindow: Bool) {
+        guard miniPlayer == nil, !fullScreen, let window, canChangeFullScreen(in: window), let screen = window.screen,
+              monitor.connected, !monitor.paused, monitor.preview(for: tuner) != nil else { return }
+        channelDrawer.close(restoreFocus: false)
+        monitor.player(for: tuner.id).closeTeletext()
+        let panel = MiniPlayerPanel(monitor: monitor, tuner: tuner, screen: screen, returnToTV: { [weak self] in
+            self?.returnFromMiniPlayer()
+        }, toggleFullScreen: { [weak self] in
+            self?.toggleMiniPlayerFullScreen()
+        })
+        miniPlayer = panel
+        stopRestoringMiniPlayer()
+        if let scope = SelectionStore.scope(for: monitor.connection),
+           let data = try? JSONEncoder().encode(MiniPlayerSession(serverScope: scope, tunerID: tuner.id)) {
+            defaults.set(data, forKey: Self.miniPlayerSessionKey)
+        }
+        panel.orderFront(nil)
+        if minimizeMainWindow { window.miniaturize(nil) }
+    }
+
+    func restoreMiniPlayer(using fleet: ServerFleet) {
+        guard pendingMiniPlayerSession != nil, miniPlayerRestoreObserver == nil else { return }
+        miniPlayerRestoreFleet = fleet
+        miniPlayerRestoreObserver = fleet.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.restoreMiniPlayerIfReady() }
+        restoreMiniPlayerIfReady()
+    }
+
+    private func restoreMiniPlayerIfReady() {
+        guard let session = pendingMiniPlayerSession, let fleet = miniPlayerRestoreFleet, fleet.ready,
+              let window, window.isVisible || window.isMiniaturized,
+              canChangeFullScreen(in: window), !fullScreen else { return }
+        let mode = fleet.active.viewingMode
+        guard mode == .tv || mode == .epg,
+              let node = fleet.nodes.first(where: { node in
+                  let profile = node.profile
+                  let connection = Connection(address: profile.address, username: profile.username, password: "", auth: profile.auth)
+                  return SelectionStore.scope(for: connection) == session.serverScope
+              }), mode != .tv || node.id == fleet.activeID else {
+            forgetMiniPlayerSession()
+            return
+        }
+        let monitor = node.monitor
+        guard monitor.connected, !monitor.paused,
+              let tuner = monitor.tuners.first(where: { $0.id == session.tunerID }),
+              monitor.preview(for: tuner) != nil else { return }
+        if mode == .tv {
+            guard monitor.focusedID == tuner.id else { return }
+        } else if let guide = fleet.guideTile {
+            guard guide.server.id == node.id, guide.tuner.id == tuner.id else {
+                forgetMiniPlayerSession()
+                return
+            }
+        } else {
+            monitor.setGuidePreview(tuner.id)
+        }
+        setLiveContext(.init(playback: monitor.player(for: tuner.id), mode: mode))
+        showMiniPlayer(monitor: monitor, tuner: tuner, minimizeMainWindow: mode == .tv)
+    }
+
+    private func stopRestoringMiniPlayer() {
+        pendingMiniPlayerSession = nil
+        miniPlayerRestoreObserver?.cancel()
+        miniPlayerRestoreObserver = nil
+    }
+
+    private func forgetMiniPlayerSession() {
+        stopRestoringMiniPlayer()
+        defaults.removeObject(forKey: Self.miniPlayerSessionKey)
+    }
+
+    private func returnFromMiniPlayer() {
+        endMiniPlayer()
+        revealMainWindow()
+        restoreChannelDrawer()
+    }
+
+    private func toggleMiniPlayerFullScreen() {
+        guard let miniPlayer else { return }
+        if miniPlayer.isVideoFullScreen {
+            miniPlayer.leaveVideoFullScreen()
+        } else if let window, canChangeFullScreen(in: window), !fullScreen {
+            miniPlayer.enterVideoFullScreen()
+        }
+    }
+
+    private func revealMainWindow() {
+        NSApp.activate()
+        window?.deminiaturize(nil)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    private func endMiniPlayer(preserveSession: Bool = false) {
+        guard let miniPlayer else { return }
+        if !preserveSession { forgetMiniPlayerSession() }
+        miniPlayer.close()
+        self.miniPlayer = nil
+    }
+
+    func focusVideoInput() { window?.makeFirstResponder(nil) }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        channelDrawer = TVChannelDrawer(defaults: defaults)
+        pendingMiniPlayerSession = defaults.data(forKey: Self.miniPlayerSessionKey)
+            .flatMap { try? JSONDecoder().decode(MiniPlayerSession.self, from: $0) }
+    }
 
     func panelOpened() { openPanels += 1 }
-    func panelClosed() { openPanels = max(0, openPanels - 1) }
+    func panelClosed() {
+        openPanels = max(0, openPanels - 1)
+        restoreMiniPlayerIfReady()
+    }
 
     func attach(_ window: NSWindow?) {
         guard self.window !== window else { return }
@@ -55,6 +221,8 @@ final class PlaybackWindow: ObservableObject {
         for name in [NSApplication.willTerminateNotification, NSWindow.willCloseNotification] {
             notifications.append(center.addObserver(forName: name, object: name == NSWindow.willCloseNotification ? window : nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
+                    self?.endMiniPlayer(preserveSession: true)
+                    if name == NSWindow.willCloseNotification { self?.setLivePlayback(nil) }
                     self?.channelDrawer.close(restoreFocus: false)
                     self?.restoreVideoFullScreen()
                 }
@@ -62,11 +230,16 @@ final class PlaybackWindow: ObservableObject {
         }
         notifications.append(center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
+                self?.restoreMiniPlayerIfReady()
                 if self?.waitingForVisibleWindow == true { self?.restoreChannelDrawer() }
             }
         })
         notifications.append(center.addObserver(forName: NSWindow.didDeminiaturizeNotification, object: window, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.restoreChannelDrawer() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if self.viewingMode != .epg { self.endMiniPlayer() }
+                self.restoreChannelDrawer()
+            }
         })
         notifications.append(center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.trackingMenus += 1 }
@@ -80,6 +253,7 @@ final class PlaybackWindow: ObservableObject {
                     self?.transitioning = true
                     let entering = notification.name == NSWindow.willEnterFullScreenNotification
                     if entering {
+                        self?.miniPlayer?.leaveVideoFullScreen()
                         self?.channelDrawer.close()
                         self?.prepareFullScreenAppearance()
                     }
@@ -98,6 +272,7 @@ final class PlaybackWindow: ObservableObject {
                     self?.controls.setActive(self?.fullScreen == true)
                     if self?.fullScreen == false {
                         self?.restoreWindowAppearance()
+                        self?.restoreMiniPlayerIfReady()
                         self?.restoreChannelDrawer()
                     }
                 }
@@ -106,7 +281,7 @@ final class PlaybackWindow: ObservableObject {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             MainActor.assumeIsolated {
                 guard let self else { return event }
-                return self.handle(event)
+                return self.handle(event, keyWindow: NSApp.keyWindow)
             }
         }
         // Pointer activity also arrives from VLC's embedded child views.
@@ -116,10 +291,12 @@ final class PlaybackWindow: ObservableObject {
                 return self.handlePointer(event)
             }
         }
+        restoreMiniPlayerIfReady()
         restoreChannelDrawer()
     }
 
     func detach() {
+        endMiniPlayer(preserveSession: true)
         waitingForVisibleWindow = false
         channelDrawer.close(restoreFocus: false)
         restoreVideoFullScreen()
@@ -155,8 +332,8 @@ final class PlaybackWindow: ObservableObject {
     }
 
     func toggleFullScreen() {
-        guard let window, !transitioning, window.attachedSheet == nil,
-              !blocked, openPanels == 0, trackingMenus == 0 else { return }
+        guard let window, canChangeFullScreen(in: window) else { return }
+        miniPlayer?.leaveVideoFullScreen()
         if videoFullScreen != nil {
             restoreVideoFullScreen()
             restoreChannelDrawer()
@@ -180,6 +357,10 @@ final class PlaybackWindow: ObservableObject {
         window.toggleFullScreen(nil)
     }
 
+    private func canChangeFullScreen(in window: NSWindow) -> Bool {
+        !transitioning && window.attachedSheet == nil && !blocked && openPanels == 0 && trackingMenus == 0
+    }
+
     func setChannelDrawerContext(_ context: ChannelDrawerContext?) {
         guard channelDrawerContext != context else { return }
         channelDrawerContext = context
@@ -188,7 +369,7 @@ final class PlaybackWindow: ObservableObject {
     }
 
     func openChannelDrawer(on side: TVChannelDrawerPlacement.Side, takeFocus: Bool = true) -> Bool {
-        guard let window, let context = channelDrawerContext, !fullScreen, !transitioning else { return false }
+        guard let window, let context = channelDrawerContext, miniPlayer == nil, !fullScreen, !transitioning else { return false }
         return channelDrawer.open(attachedTo: window, on: side, monitor: context.monitor, serverID: context.serverID,
                                   logosOnly: context.logosOnly, takeFocus: takeFocus)
     }
@@ -196,7 +377,7 @@ final class PlaybackWindow: ObservableObject {
     private func restoreChannelDrawer() {
         waitingForVisibleWindow = false
         guard let window, channelDrawerContext != nil, let side = channelDrawer.savedSide,
-              !channelDrawer.isOpen, !fullScreen, !transitioning, !window.isMiniaturized else { return }
+              !channelDrawer.isOpen, miniPlayer == nil, !fullScreen, !transitioning, !window.isMiniaturized else { return }
         guard window.isVisible else {
             waitingForVisibleWindow = true
             return
@@ -226,26 +407,43 @@ final class PlaybackWindow: ObservableObject {
         return event
     }
 
-    private func handle(_ event: NSEvent) -> NSEvent? {
+    func handle(_ event: NSEvent, keyWindow: NSWindow?) -> NSEvent? {
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        let acceptsPlaybackKeys = window != nil && event.window === window && keyWindow === window &&
+            window?.attachedSheet == nil && !blocked && openPanels == 0 && trackingMenus == 0
+        if let window, acceptsPlaybackKeys, !transitioning, modifiers.isEmpty,
+           (window.firstResponder as? NSTextView)?.isEditable != true,
+           let livePlayback, livePlayback.teletext != nil,
+           let input = TeletextInput(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers) {
+            if !event.isARepeat {
+                switch input {
+                case .close: livePlayback.closeTeletext()
+                case .digit(let digit): livePlayback.teletextDigit(digit)
+                }
+            }
+            return nil
+        }
         if channelDrawer.isOpen, event.keyCode == 53,
            event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
            !blocked, trackingMenus == 0, event.window === window || channelDrawer.owns(event.window) {
             channelDrawer.dismiss()
             return nil
         }
-        guard let window, event.window === window, NSApp.keyWindow === window,
-              window.attachedSheet == nil, !blocked, openPanels == 0, trackingMenus == 0 else { return event }
+        guard let window, acceptsPlaybackKeys else { return event }
         if fullScreen {
             controls.activity()
             if event.keyCode == 48 { controls.useKeyboard() }
         }
-        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
         if event.keyCode == 3, modifiers == [.command, .control] {
             if !event.isARepeat { toggleFullScreen() }
             return nil
         }
         guard (window.firstResponder as? NSTextView)?.isEditable != true,
               modifiers.isEmpty else { return event }
+        if focused, !transitioning, event.charactersIgnoringModifiers == "0" {
+            if !event.isARepeat, previousChannel() { return nil }
+            return event
+        }
         if event.charactersIgnoringModifiers?.lowercased() == "m" {
             if !event.isARepeat { toggleMute() }
             return nil
@@ -286,6 +484,7 @@ struct PlaybackWindowBridge: NSViewRepresentable {
     let videoAvailable: Bool
     let blocked: Bool
     let leaveZoom: () -> Void
+    var previousChannel: () -> Bool = { false }
     let switchChannel: (Int) -> Void
     let toggleMute: () -> Void
 
@@ -312,6 +511,7 @@ struct PlaybackWindowBridge: NSViewRepresentable {
         controller.videoAvailable = videoAvailable
         controller.blocked = blocked
         controller.leaveZoom = leaveZoom
+        controller.previousChannel = previousChannel
         controller.switchChannel = switchChannel
         controller.toggleMute = toggleMute
     }

@@ -2,6 +2,7 @@ import Foundation
 
 
 struct Input: Decodable, Identifiable, Sendable {
+    static let remotePlayback = Self(uuid: "remote-live", input: "remote-live")
     let uuid: String
     let input: String
     var stream: String? = nil
@@ -16,19 +17,19 @@ struct Input: Decodable, Identifiable, Sendable {
     // The full input name stays stable when a tuner changes transponder.
     var id: String { input }
 
-    var shortName: String {
-        if input.hasPrefix("MaxLinear"), let number = input.range(of: #"#\d+"#, options: .regularExpression) {
-            return "DVB-S2 \(input[number])"
-        }
-        if input.hasPrefix("Panasonic"), let number = input.range(of: #"#\d+"#, options: .regularExpression) {
-            return "DVB-C \(input[number])"
-        }
-        return input.components(separatedBy: " (").first ?? input
+    // Linux DVB names carry the adapter number before the colon and the frontend number after it.
+    private static let linuxFrontendName = #/.+\s+#(?<adapter>[0-9]+)\s*:\s*(?<system>DVB-[A-Z0-9/]+|ATSC(?:-[A-Z]+)?|ISDB-[A-Z]+)\s+#(?<frontend>[0-9]+)/#
+
+    fileprivate var linuxFrontend: (system: Substring, adapter: Int, frontend: Int)? {
+        guard let match = input.wholeMatch(of: Self.linuxFrontendName),
+              let adapter = Int(match.adapter), let frontend = Int(match.frontend) else { return nil }
+        return (match.system, adapter, frontend)
     }
 
-    var tunerNumber: String? {
-        let name = shortName
-        return name.range(of: #"#\d+"#, options: .regularExpression).map { String(name[$0]) }
+    var shortName: String {
+        if uuid == Self.remotePlayback.uuid { return L10n.text("remoteConnection") }
+        guard let address = linuxFrontend else { return input }
+        return "\(address.system) #\(address.adapter).\(address.frontend)"
     }
 
     var signalLabel: String {
@@ -152,8 +153,24 @@ struct StreamChoice: Identifiable, Sendable {
     let name: String
     let mapped: Bool
     let multiplex: Multiplex?
+    var channelID: String? = nil
     var id: String { service.uuid }
-    var preview: Preview { Preview(id: -1, title: name, path: "stream/service/\(id)", sourceState: "", encrypted: service.encrypted == true) }
+    var preview: Preview {
+        let path = channelID.map { "stream/channel/\($0)" } ?? "stream/service/\(id)"
+        return Preview(id: -1, title: name, path: path, sourceState: "", encrypted: service.encrypted == true)
+    }
+
+    func plays(_ channel: Channel) -> Bool {
+        if let channelID { return channelID == channel.uuid }
+        return channel.services?.contains(id) == true
+    }
+
+    static func remoteCatalog(_ channels: [Channel]) -> [Self] {
+        channels.filter { $0.enabled != false }.map { channel in
+            Self(service: Service(uuid: channel.uuid), name: channel.name, mapped: true,
+                 multiplex: nil, channelID: channel.uuid)
+        }
+    }
 
     static func catalog(services: [Service], channels: [Channel], multiplexes: [Multiplex]) -> [StreamChoice] {
         let muxes = Dictionary(multiplexes.map { ($0.uuid, $0) }, uniquingKeysWith: { first, _ in first })
@@ -182,7 +199,7 @@ struct StreamChoice: Identifiable, Sendable {
         let compatible = choices.filter { $0.matches(input: input) }
         if let exact = compatible.first(where: { $0.preview.path == preview.path }) { return exact }
         guard let channel = channels.first(where: { "stream/channel/\($0.uuid)" == preview.path }) else { return nil }
-        return compatible.first { channel.services?.contains($0.id) == true }
+        return compatible.first { $0.plays(channel) }
     }
 
     static func adjacent(to currentID: String?, direction: Int, input: Input, choices: [StreamChoice]) -> StreamChoice? {
@@ -200,6 +217,24 @@ struct Tuner: Identifiable, Sendable {
     let unresolvedTV: Bool
     var hasOwnPreview: Bool = false
     var id: String { input.id }
+
+    static func sortedForDisplay(_ tuners: [Tuner]) -> [Tuner] {
+        let entries = tuners.map { (tuner: $0, address: $0.input.linuxFrontend) }
+        return entries.sorted { left, right in
+            switch (left.address, right.address) {
+            case (let a?, let b?):
+                let first = (a.adapter, a.frontend)
+                let second = (b.adapter, b.frontend)
+                if first != second { return first < second }
+            case (_?, nil): return true
+            case (nil, _?): return false
+            case (nil, nil): break
+            }
+            let a = left.tuner.id, b = right.tuner.id
+            let order = a.localizedStandardCompare(b)
+            return order == .orderedSame ? a < b : order == .orderedAscending
+        }.map(\.tuner)
+    }
 }
 
 enum Snapshot {
@@ -255,6 +290,8 @@ enum Snapshot {
 
 struct GridFit {
     static let gap = 8.0
+    private static let mosaicTileWidth = 120.0
+    private static let mosaicTileHeight = 100.0
     private var fitsCompactControls: Bool { width >= 120 && height >= 66 }
 
     private func ranksAbove(_ other: GridFit, area: Double, previousArea: Double) -> Bool {
@@ -265,6 +302,7 @@ struct GridFit {
     let rows: Int
     let width: Double
     let height: Double
+    var capacity: Int { columns * rows }
 
     static func groupedRows(counts: [Int], columns: Int) -> Int {
         guard columns > 0 else { return 0 }
@@ -310,13 +348,39 @@ struct GridFit {
         return (cellW >= 112 && cellH >= 90) || (cellW >= 120 && cellH >= 66)
     }
 
+    static func calculateMosaic(count: Int, width: Double, height: Double, preferredColumns: Int = 0) -> GridFit {
+        let columnLimit = min(count, max(0, Int((width + gap) / (mosaicTileWidth + gap))))
+        let rowLimit = min(count, max(0, Int((height + gap) / (mosaicTileHeight + gap))))
+        guard columnLimit > 0, rowLimit > 0 else {
+            return GridFit(columns: 1, rows: 0, width: max(0, width), height: 0)
+        }
+        let visible = min(count, columnLimit * rowLimit)
+        let minimumColumns = (visible + rowLimit - 1) / rowLimit
+        let preferred = min(count, preferredColumns)
+        let bounds = minimumColumns...columnLimit
+        let choices = bounds.contains(preferred) ? [preferred] : Array(bounds)
+        return calculate(count: visible, width: width, height: height, choices: choices)
+    }
+
+    static func canFitMosaic(count: Int, width: Double, height: Double, columns: Int) -> Bool {
+        guard count > 0, columns > 0 else { return false }
+        let columns = min(columns, count)
+        let rows = (count + columns - 1) / columns
+        return width >= Double(columns) * (mosaicTileWidth + gap) - gap &&
+            height >= Double(rows) * (mosaicTileHeight + gap) - gap
+    }
+
     static func calculate(count: Int, width: Double, height: Double, preferredColumns: Int = 0) -> GridFit {
         guard count > 0 else { return GridFit(columns: 1, rows: 1, width: max(0, width), height: max(0, height)) }
+        let manualFits = canFit(count: count, width: width, height: height, columns: preferredColumns)
+        let choices = manualFits ? [min(count, preferredColumns)] : Array(1...count)
+        return calculate(count: count, width: width, height: height, choices: choices)
+    }
+
+    private static func calculate(count: Int, width: Double, height: Double, choices: [Int]) -> GridFit {
         let chrome = 52.0
         var best = GridFit(columns: 1, rows: count, width: 0, height: 0)
         var bestArea = -1.0
-        let manualFits = canFit(count: count, width: width, height: height, columns: preferredColumns)
-        let choices = manualFits ? [min(count, preferredColumns)] : Array(1...count)
         for columns in choices {
             let rows = Int(ceil(Double(count) / Double(columns)))
             let cellW = max(0, (width - Double(columns - 1) * gap) / Double(columns))

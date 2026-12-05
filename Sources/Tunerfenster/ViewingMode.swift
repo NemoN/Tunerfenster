@@ -18,4 +18,5 @@ enum ViewingMode: String, Codable, CaseIterable, Identifiable {
 struct ViewingState: Codable, Equatable {
     var mode: ViewingMode = .mosaic
     var tunerID: String?
+    var audioTunerID: String?
 }

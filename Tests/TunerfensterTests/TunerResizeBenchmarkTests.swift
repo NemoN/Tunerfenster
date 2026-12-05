@@ -30,7 +30,5 @@ extension TunerResizeBenchmarkTests {
         XCTAssertEqual(monitor.headerTuner(for: first).id, first.id)
         monitor.connected = false
         XCTAssertTrue(monitor.followingPreviews(for: first).isEmpty)
-        XCTAssertEqual(first.input.tunerNumber, "#1")
-        XCTAssertNil(Input(uuid: "3", input: "USB tuner").tunerNumber)
     }
 }

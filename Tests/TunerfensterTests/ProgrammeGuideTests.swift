@@ -273,7 +273,7 @@ final class ProgrammeGuideTests: XCTestCase {
         XCTAssertEqual(nearStart, 0)
         let nearEnd = try XCTUnwrap(GuideTimelineZoom.nowOffset(now: end.addingTimeInterval(-60), start: start,
                                                                 end: end, scale: 0.1, viewportWidth: 1000))
-        XCTAssertEqual(nearEnd, 7640, accuracy: 0.001)
+        XCTAssertEqual(nearEnd, 8534, accuracy: 0.001)
         XCTAssertNil(GuideTimelineZoom.nowOffset(now: end, start: start, end: end, scale: 0.1, viewportWidth: 1000))
     }
 
@@ -287,10 +287,10 @@ final class ProgrammeGuideTests: XCTestCase {
         let timeline = GuideTimeline(day: now, events: events, channels: [], window: GuideTimelineWindow(around: now))
         let native = GuideNativeTimeline(frame: NSRect(x: 0, y: 0, width: 800, height: 400))
         let monitor = Monitor()
-        func update(_ navigation: GuideNavigation, ready: Bool) {
+        func update(_ navigation: GuideNavigation, ready: Bool, at time: Date = Date()) {
             native.update(timeline: timeline, monitor: monitor, selectedID: nil, dataReady: ready,
                           navigation: navigation, hasLiveStream: false, recordingIndex: nil,
-                          clockFormat: .twentyFourHour, language: .german, select: { _ in }, playChannel: { _ in })
+                          clockFormat: .twentyFourHour, language: .german, now: time, select: { _ in }, playChannel: { _ in })
         }
         func assertMarkerPosition(at time: Date = Date(), line: UInt = #line) {
             let marker = CGFloat(time.timeIntervalSince(timeline.start)) * native.pointsPerSecond - native.offset.x
@@ -304,6 +304,7 @@ final class ProgrammeGuideTests: XCTestCase {
 
         let scroll = try XCTUnwrap(native.subviews.compactMap { $0 as? NSScrollView }.first)
         scroll.contentView.scroll(to: NSPoint(x: native.offset.x, y: 56))
+        NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
         native.tick(at: noon)
         assertMarkerPosition(at: noon)
         let firstOffset = native.offset.x
@@ -313,19 +314,70 @@ final class ProgrammeGuideTests: XCTestCase {
         XCTAssertEqual(native.offset.x - firstOffset, 60 * native.pointsPerSecond, accuracy: 1)
         XCTAssertEqual(native.offset.y, 56, accuracy: 1)
 
+        let duringRefresh = later.addingTimeInterval(60)
+        update(opening, ready: false, at: later)
+        native.tick(at: duringRefresh)
+        assertMarkerPosition(at: duringRefresh)
+        XCTAssertEqual(native.offset.y, 56, accuracy: 1)
+
         let manualX = native.offset.x - 120
         scroll.contentView.scroll(to: NSPoint(x: manualX, y: native.offset.y))
-        update(opening, ready: true)
-        native.tick(at: later.addingTimeInterval(60))
+        NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
+        update(opening, ready: true, at: duringRefresh)
+        native.tick(at: duringRefresh.addingTimeInterval(60))
         XCTAssertEqual(native.offset.x, manualX, accuracy: 1)
 
         let filterChange = GuideNavigation(target: now, isToday: true)
-        update(filterChange, ready: false)
-        XCTAssertEqual(native.offset.x, manualX, accuracy: 1)
-        update(filterChange, ready: true)
-        assertMarkerPosition()
-        native.tick(at: later)
-        assertMarkerPosition(at: later)
+        update(filterChange, ready: false, at: duringRefresh)
+        assertMarkerPosition(at: duringRefresh)
+    }
+
+    @MainActor func testNativeTimelineReanchorsAfterOvernightWakeBeforeDataLoads() throws {
+        let calendar = Calendar.current
+        let wake = try XCTUnwrap(calendar.date(bySettingHour: 9, minute: 52, second: 0, of: Date()))
+        let beforeSleep = try XCTUnwrap(calendar.date(byAdding: .hour, value: -12, to: wake))
+        let native = GuideNativeTimeline(frame: NSRect(x: 0, y: 0, width: 590, height: 400))
+        let monitor = Monitor()
+        native.layout()
+
+        func update(_ timeline: GuideTimeline, _ navigation: GuideNavigation, at time: Date, ready: Bool,
+                    zoom: Double = 1, line: UInt = #line) {
+            native.update(timeline: timeline, monitor: monitor, selectedID: nil, dataReady: ready,
+                          navigation: navigation, hasLiveStream: false, recordingIndex: nil, zoomScale: zoom,
+                          clockFormat: .twentyFourHour, language: .german, now: time, select: { _ in }, playChannel: { _ in })
+            assertMarkerPosition(at: time, line: line)
+        }
+        func assertMarkerPosition(at time: Date, line: UInt = #line) {
+            let marker = CGFloat(time.timeIntervalSince(native.timeline.start)) * native.pointsPerSecond - native.offset.x
+            XCTAssertEqual(marker, native.viewport.width * 0.1, accuracy: 1, line: line)
+        }
+
+        let yesterday = GuideTimeline(day: beforeSleep, events: [], channels: [], now: beforeSleep)
+        update(yesterday, GuideNavigation(target: yesterday.day, isToday: true), at: beforeSleep, ready: true)
+
+        let emptyToday = GuideTimeline(day: wake, events: [], channels: [], now: wake)
+        let wakeNavigation = GuideNavigation(target: emptyToday.day, isToday: true)
+        update(emptyToday, wakeNavigation, at: wake, ready: false)
+
+        let event = Programme(eventId: 1, channelUuid: "a", start: wake.addingTimeInterval(-3600).timeIntervalSince1970,
+                              stop: wake.addingTimeInterval(1800).timeIntervalSince1970)
+        let loadedToday = GuideTimeline(day: wake, events: [event], channels: [], now: wake)
+        XCTAssertNotEqual(emptyToday.start, loadedToday.start)
+        update(loadedToday, wakeNavigation, at: wake, ready: true)
+
+        let window = NSWindow(contentRect: native.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = native
+        native.layoutSubtreeIfNeeded()
+        update(loadedToday, wakeNavigation, at: wake, ready: true)
+        window.contentView = nil
+
+        let nearMidnight = loadedToday.end.addingTimeInterval(-60)
+        native.tick(at: nearMidnight)
+        assertMarkerPosition(at: nearMidnight)
+
+        native.setFrameSize(NSSize(width: 940, height: 400))
+        native.layout()
+        update(loadedToday, wakeNavigation, at: nearMidnight, ready: true, zoom: 0.5)
     }
 
     func testNowFollowingAdvancesBeforeMarkerLeavesAndRespectsManualBrowsing() {
@@ -954,6 +1006,72 @@ private final class ManagementURLProtocol: URLProtocol {
 }
 
 final class RecordingManagementAPITests: XCTestCase {
+    @MainActor func testScheduleAnAlternativeOnAnotherChannelOnlyRecordsTheSelectedAiring() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ManagementURLProtocol.self]
+        let api = API(connection: .init(address: "http://repeats.invalid", username: "", password: ""), configuration: config)
+        defer { api.close(); ManagementURLProtocol.response = nil }
+        let start = Int(Date().timeIntervalSince1970)
+        let original = Programme(eventId: 10, channelUuid: "one", start: Double(start + 300), stop: Double(start + 900))
+        func airing(_ id: Int, _ offset: Int, channel: String = "two", duration: Int = 600) -> [String: Any] {
+            ["eventId": id, "start": start + offset, "stop": start + offset + duration,
+             "channelUuid": channel, "channelName": "Channel " + channel, "title": "The harbour"]
+        }
+        let repeatAiring = airing(21, 86_400)
+        let entries = [repeatAiring, airing(10, 300, channel: "one"), airing(12, -60), airing(19, 3600),
+                       airing(0, 3600), airing(13, 30, channel: ""), airing(22, 4000, duration: 0), repeatAiring]
+        var writes = 0
+        var timers = [[String: Any]]()
+        ManagementURLProtocol.response = { request in
+            let url = try XCTUnwrap(request.url)
+            XCTAssertEqual(url.host, "repeats.invalid")
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            func value(_ name: String) -> String? { query.first { $0.name == name }?.value }
+            switch url.path {
+            case "/api/epg/events/alternative":
+                XCTAssertEqual(request.httpMethod, "GET")
+                XCTAssertEqual(value("eventId"), "10")
+                XCTAssertEqual(value("lang"), "deu")
+                return try JSONSerialization.data(withJSONObject: ["entries": entries, "totalCount": entries.count])
+            case "/api/epg/events/load":
+                XCTAssertEqual(value("eventId"), "21")
+                return try JSONSerialization.data(withJSONObject: ["entries": [repeatAiring]])
+            case "/api/dvr/entry/grid_upcoming":
+                return try JSONSerialization.data(withJSONObject: ["entries": timers])
+            case "/api/dvr/config/grid":
+                return Data(#"{"entries":[{"uuid":"profile","name":""}]}"#.utf8)
+            case "/api/dvr/entry/create_by_event":
+                XCTAssertEqual(request.httpMethod, "POST")
+                let form = try Self.formItems(request)
+                XCTAssertEqual(form.first { $0.name == "event_id" }?.value, "21")
+                XCTAssertEqual(form.first { $0.name == "config_uuid" }?.value, "profile")
+                writes += 1
+                timers = [["uuid": "timer", "channel": "two", "broadcast": 21, "sched_status": "scheduled"]]
+                return Data(#"{"uuid":["timer"]}"#.utf8)
+            default: XCTFail("Unexpected request: " + url.path); return Data()
+            }
+        }
+        let airings = try await api.alternativeAirings(for: original, language: .german)
+        XCTAssertEqual(airings.map(\.id), [19, 21])
+        let selected = try XCTUnwrap(airings.last)
+        let guide = ProgrammeGuideModel()
+        guide.events = [original, selected]
+        let scheduled = await guide.schedule(selected, api: api, language: .german)
+        XCTAssertEqual(scheduled?.dvrUuid, "timer")
+        XCTAssertEqual(guide.events.first, original)
+        await guide.refreshRecordingIndex(api: api)
+        XCTAssertEqual(guide.recordingIndex?.status(for: selected), .scheduled)
+        XCTAssertNil(guide.recordingIndex?.status(for: original))
+        let duplicate = await guide.schedule(selected, api: api, language: .german)
+        XCTAssertNil(duplicate)
+        timers[0]["broadcast"] = 0
+        timers[0]["start"] = selected.start
+        timers[0]["stop"] = selected.stop
+        let timeBasedDuplicate = await guide.schedule(selected, api: api, language: .german)
+        XCTAssertNil(timeBasedDuplicate)
+        XCTAssertEqual(writes, 1)
+    }
+
     func testAutoTimerPreviewOnlyReadsScopedEPGAndKeepsUniqueEventsInTheHorizon() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [ManagementURLProtocol.self]

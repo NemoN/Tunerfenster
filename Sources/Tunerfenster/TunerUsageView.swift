@@ -5,6 +5,7 @@ struct TunerStatusSummary: View {
     @ObservedObject var monitor: Monitor
     @ObservedObject var fleet: ServerFleet
     var perServer = false
+    var compact = false
     @StateObject private var popover = TunerUsagePopover()
 
     var body: some View {
@@ -23,6 +24,7 @@ struct TunerStatusSummary: View {
                     Text(L10n.text("busyTunerCount", String(busyCount)))
                     Image(systemName: "chevron.up").font(.system(size: 8, weight: .semibold))
                 }
+                .fixedSize(horizontal: true, vertical: false)
             }
             .buttonStyle(.borderless)
             .accessibilityLabel(L10n.text("showTunerUsage", String(busyCount)))
@@ -31,7 +33,7 @@ struct TunerStatusSummary: View {
             .onDisappear { popover.close() }
             Text("·").accessibilityHidden(true)
             Text(L10n.text(liveCount == 1 ? "previewCountOne" : "previewCountMany", String(liveCount)))
-            if epgCount > 0 {
+            if epgCount > 0 && !compact {
                 Text("·").accessibilityHidden(true)
                 Text(L10n.text(epgCount == 1 ? "epgScanCountOne" : "epgScanCountMany", String(epgCount)))
             }
@@ -303,7 +305,7 @@ private struct TunerUsageRow: View {
                             .font(.system(size: 9, weight: .semibold)).frame(width: 9).foregroundStyle(.secondary)
                         Text(input.shortName).fontWeight(.medium)
                             .lineLimit(1).truncationMode(.middle)
-                            .help(input.input).accessibilityLabel(input.input)
+                            .help(input.input).accessibilityLabel(input.shortName)
                     }
                 } channel: {
                     if let first = item.subscriptions.first {

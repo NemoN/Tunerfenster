@@ -26,7 +26,6 @@ struct TVWorkspace: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var inlineDetailsAvailable: Bool?
     @State private var compactDetails = false
-    @State private var receptionExpanded = true
 
     private var groupBinding: Binding<String> {
         Binding(get: { group }, set: { group = $0; GuideGroupPreferences.save($0, serverID: serverID) })
@@ -40,13 +39,15 @@ struct TVWorkspace: View {
             let canShowInlineDetails = inlineDetailsAvailable ?? (width >= 930)
             let inlineDetails = canShowInlineDetails && detailsVisible
             let compactControls = width < 820
+            let narrowControls = width < 620
             VStack(spacing: 8 + 4 * layoutProgress(width, from: 800, to: 960)) {
-                HStack(spacing: compactControls ? 8 : 10) {
+                HStack(spacing: narrowControls ? 4 : compactControls ? 8 : 10) {
                     if !externalChannels {
                         WorkspaceSearch(title: L10n.text("tvChannelSearch"), text: $search)
                             .frame(minWidth: 110, maxWidth: 356)
                             .onChange(of: search) { _, value in if !value.isEmpty { listVisible = true } }
-                        ChannelGroupFilters(tags: tags, group: groupBinding, maximumWidth: 232, compact: compactControls)
+                        ChannelGroupFilters(tags: tags, group: groupBinding, maximumWidth: narrowControls ? 136 : 232,
+                                            compact: compactControls)
                             .onChange(of: group) { _, _ in listVisible = true }
                     }
                     Spacer(minLength: 0)
@@ -67,19 +68,11 @@ struct TVWorkspace: View {
                     .popover(isPresented: $compactDetails) { inspector.frame(width: 310, height: 480).padding(8) }
                 }.controlSize(.large).buttonStyle(WorkspaceButtonStyle())
                 .padding(.horizontal, contentInset)
-                Divider().padding(.horizontal, contentInset)
                 HStack(spacing: gap) {
                     listPane(on: .left, width: listWidth)
-                    VStack(spacing: 0) {
-                        TVPlayer(monitor: monitor, tuner: tuner, playback: monitor.player(for: tuner.id),
-                                 chooseChannel: { choosingChannel = true }, togglePause: togglePause)
-                        if let event = monitor.programme?.current(at: Date()) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(event.title ?? L10n.text("programmeUntitled")).font(.system(size: 16, weight: .bold))
-                                if let sub = event.subtitle, sub != event.title { Text(sub).font(.system(size: 14)).foregroundStyle(Color(nsColor: WorkspacePalette.secondary)) }
-                            }.lineLimit(1).padding(.horizontal, 16).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }.recordingPanel()
+                    TVPlayer(monitor: monitor, tuner: tuner, playback: monitor.player(for: tuner.id),
+                             chooseChannel: { choosingChannel = true }, togglePause: togglePause)
+                        .recordingPanel()
                         .overlay(alignment: listSide == .left ? .leading : .trailing) {
                             if !externalChannels && listVisible {
                                 Button { listVisible = false } label: {
@@ -243,15 +236,8 @@ struct TVWorkspace: View {
 
     private var inspector: some View {
         VStack(spacing: 9) {
-            ProgrammeView(monitor: monitor, tuner: tuner).recordingPanel()
-            VStack(alignment: .leading, spacing: 8) {
-                DisclosureGroup(isExpanded: $receptionExpanded) {
-                    TVReceptionTable(monitor: monitor, tuner: tuner)
-                } label: {
-                    Text(L10n.text("receptionDetails")).font(.system(size: 15, weight: .bold))
-                }
-            }.padding(.horizontal, 16).padding(.vertical, 12)
-                .frame(maxWidth: .infinity, alignment: .leading).recordingPanel()
+            ProgrammeView(monitor: monitor, tuner: tuner)
+            if !monitor.connection.isRemote { ReceptionInspector(monitor: monitor, tuner: tuner) }
         }
     }
 }
@@ -323,37 +309,9 @@ struct WorkspaceChannelLogo: View {
     }
 }
 
-private struct TVReceptionTable: View {
-    @ObservedObject var monitor: Monitor
-    let tuner: Tuner
-    @State private var details = false
-    var body: some View {
-        let physical = monitor.headerTuner(for: tuner)
-        let mux = monitor.displayedMultiplex(for: tuner)
-        let sources = monitor.sources(for: tuner)
-        VStack(alignment: .leading, spacing: 5) {
-            Button { details = true } label: {
-                Text(physical.input.shortName).foregroundStyle(.secondary).lineLimit(1)
-            }.buttonStyle(.plain).help(L10n.text("receptionDetails"))
-                .popover(isPresented: $details) { ReceptionDetailsView(monitor: monitor, tuner: tuner) }
-            if let frequency = mux?.frequencyLabel { row("frequency", frequency) }
-            if sources.count == 1, let input = sources.first, input.stream != nil {
-                row("signal", input.compactSignal)
-                if let snr = input.compactSNR { row("snr", snr) }
-                row("dataRate", L10n.text("bitrate", L10n.decimal((input.bps ?? 0) / 1_000_000)))
-                row("continuityErrors", input.cc.map(String.init) ?? "–")
-            } else { Text(L10n.text("noReceptionData")).foregroundStyle(.secondary) }
-        }.font(.system(size: 13))
-    }
-    private func row(_ key: String, _ value: String) -> some View {
-        VStack(spacing: 3) {
-            Divider()
-            HStack { Text(L10n.text(key)); Spacer(); Text(value).monospacedDigit() }
-        }
-    }
-}
-
 private struct TVPlayer: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
     @EnvironmentObject private var window: PlaybackWindow
     @ObservedObject var monitor: Monitor
     let tuner: Tuner
@@ -366,17 +324,25 @@ private struct TVPlayer: View {
         ZStack {
             Color.black
             if monitor.connected, !monitor.paused, preview != nil {
-                VideoSurface(playback: playback, onDoubleClick: window.toggleFullScreen).id(ObjectIdentifier(playback))
-                if !playback.isPlaying { Text(playback.status).font(.caption).padding(8).background(.black.opacity(0.7)) }
+                LiveVideoSurface(playback: playback, onDoubleClick: window.toggleFullScreen).id(ObjectIdentifier(playback))
+                if !playback.isPlaying && playback.timeshiftPausedAt == nil { Text(playback.status).font(.caption).padding(8).background(.black.opacity(0.7)) }
             } else {
                 Button(monitor.paused ? L10n.text("resume") : L10n.text("chooseChannel"),
                        action: monitor.paused ? togglePause : chooseChannel).disabled(!monitor.connected)
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .bottom) {
-            GeometryReader { geometry in
-                transport(preview: preview, width: geometry.size.width)
-            }.frame(height: 46)
+            VStack(spacing: 3) {
+                if monitor.timeshiftMode != .off, monitor.connected, !monitor.paused, preview != nil {
+                    TimeshiftTimeline(playback: playback, monitor: monitor)
+                }
+                GeometryReader { geometry in
+                    transport(preview: preview, width: geometry.size.width)
+                }.frame(height: 32)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 7)
+            .frame(maxWidth: .infinity)
+            .background(Color.black.opacity(reduceTransparency || contrast == .increased ? 1 : 0.9))
         }
         .overlay(alignment: .topLeading) {
             if statistics { StreamStatisticsOverlay(playback: playback) { statistics = false }.padding(10) }
@@ -386,27 +352,50 @@ private struct TVPlayer: View {
     }
 
     private func transport(preview: Preview?, width: CGFloat) -> some View {
-        HStack(spacing: min(23, max(4, (width - 350) / 15))) {
-            Text(preview?.title ?? tuner.input.shortName).font(.system(size: 15, weight: .semibold)).lineLimit(1)
-            if preview?.encrypted == true {
-                Image(systemName: "key.horizontal.fill").accessibilityLabel(L10n.text("encryptedStream"))
+        let centered = width >= 600
+        let physicalTuner = monitor.headerTuner(for: tuner)
+        return HStack(spacing: width < 500 ? 4 : 9) {
+            HStack(spacing: 6) {
+                Text(preview?.title ?? physicalTuner.input.shortName)
+                    .font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                if preview?.encrypted == true {
+                    Image(systemName: "key.horizontal.fill").accessibilityLabel(L10n.text("encryptedStream"))
+                }
+                if monitor.recordingInputIDs.contains(physicalTuner.id) {
+                    Image(systemName: "record.circle.fill").foregroundStyle(.red).accessibilityLabel(L10n.text("recordingActive"))
+                }
+                if playback.isPlaying && playback.watchingLive && !monitor.paused { LiveIndicator(onVideo: true) }
             }
-            if monitor.recordingInputIDs.contains(monitor.headerTuner(for: tuner).id) {
-                Image(systemName: "record.circle.fill").foregroundStyle(.red).accessibilityLabel(L10n.text("recordingActive"))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if monitor.paused {
+                Button(action: togglePause) { controlIcon("play.fill") }
+                    .buttonStyle(LiveTransportButtonStyle(prominent: true)).accessibilityLabel(L10n.text("resume"))
+            } else if monitor.timeshiftMode != .off {
+                TimeshiftControls(playback: playback, compact: width < 440)
             }
-            if playback.isPlaying && !monitor.paused { LiveIndicator(onVideo: true) }
-            Spacer(minLength: 2)
-            Button(action: togglePause) { controlIcon(monitor.paused ? "play.fill" : "pause.fill") }
-                .accessibilityLabel(L10n.text(monitor.paused ? "resume" : "pause"))
-            Rectangle().fill(.white.opacity(0.38)).frame(width: 1, height: 23)
-            Button { monitor.toggleAudio(tuner.id) } label: {
-                controlIcon(monitor.audioID == tuner.id ? "speaker.wave.2.fill" : "speaker.slash.fill")
-            }.accessibilityLabel(L10n.text(monitor.audioID == tuner.id ? "muteHelp" : "unmuteHelp"))
-            PlaybackTrackMenu(playback: playback)
-            Button { statistics.toggle() } label: { controlIcon("chart.bar.xaxis") }
-                .accessibilityLabel(L10n.text("showStreamStatistics"))
-            Button(action: window.toggleFullScreen) { controlIcon("viewfinder") }.accessibilityLabel(L10n.text("fullScreen"))
-        }.buttonStyle(.plain).padding(.horizontal, 16).padding(.vertical, 8).background { VideoControlsBackground(edge: .bottom) }
+            if !centered && (monitor.paused || monitor.timeshiftMode != .off) {
+                Rectangle().fill(.primary.opacity(0.22)).frame(width: 1, height: 17)
+                    .accessibilityHidden(true)
+            }
+            HStack(spacing: 2) {
+                Button { monitor.toggleAudio(tuner.id) } label: {
+                    controlIcon(monitor.audioID == tuner.id ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                }.help(L10n.text(monitor.audioID == tuner.id ? "muteHelp" : "unmuteHelp"))
+                    .accessibilityLabel(L10n.text(monitor.audioID == tuner.id ? "muteHelp" : "unmuteHelp"))
+                PlaybackTrackMenu(playback: playback, live: true)
+                Button { statistics.toggle() } label: { controlIcon("chart.bar.xaxis") }
+                    .help(L10n.text(statistics ? "hideStreamStatistics" : "showStreamStatistics"))
+                    .accessibilityLabel(L10n.text(statistics ? "hideStreamStatistics" : "showStreamStatistics"))
+                Button { window.openMiniPlayer(monitor: monitor, tuner: tuner) } label: { controlIcon("pip.enter") }
+                    .disabled(!monitor.connected || monitor.paused || preview == nil)
+                    .help(L10n.text("miniPlayerOpen")).accessibilityLabel(L10n.text("miniPlayerOpen"))
+                Button(action: window.toggleFullScreen) { controlIcon("viewfinder") }
+                    .help(L10n.text("fullScreen")).accessibilityLabel(L10n.text("fullScreen"))
+            }
+            .fixedSize().frame(maxWidth: centered ? .infinity : nil, alignment: .trailing)
+        }
+        .buttonStyle(LiveTransportButtonStyle())
+        .frame(maxHeight: .infinity)
     }
 
     private func controlIcon(_ symbol: String) -> some View {

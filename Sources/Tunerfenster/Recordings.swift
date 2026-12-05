@@ -35,7 +35,10 @@ struct RecordingEntry: Decodable, Sendable {
     var isFinished: Bool { ["completed", "completedError", "completedWarning", "completedRerecord"].contains(sched_status ?? "") }
 
     func refersTo(_ event: Programme) -> Bool {
-        channel == event.channelUuid && (broadcast == event.id || uuid == event.dvrUuid)
+        guard channel == event.channelUuid else { return false }
+        if broadcast == event.id || uuid == event.dvrUuid { return true }
+        // A timer can keep the channel and exact airtime after it loses its EPG link.
+        return (broadcast ?? 0) == 0 && start == event.start && stop == event.stop
     }
 
     func matches(_ event: Programme) -> Bool {

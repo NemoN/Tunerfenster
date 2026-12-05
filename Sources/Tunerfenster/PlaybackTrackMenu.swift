@@ -225,6 +225,7 @@ struct PlaybackTrackMenu: View {
     @Environment(\.colorScheme) private var colorScheme
     @StateObject private var presenter = TrackMenuPresenter()
     var compact = false
+    var live = false
     private var controlHeight: CGFloat { compact ? 18 : 28 }
 
     var body: some View {
@@ -234,7 +235,6 @@ struct PlaybackTrackMenu: View {
                     .foregroundStyle(playback.usesAlternateAudioTrack ? ThemeColors.active : Color.primary)
                     .frame(width: 24, height: controlHeight)
             }
-            .buttonStyle(.plain)
             .frame(width: 28, height: controlHeight)
             .background(WindowAnchor { presenter.audioAnchor = $0 })
             .help(L10n.text("audioTracks"))
@@ -247,19 +247,32 @@ struct PlaybackTrackMenu: View {
                     .foregroundStyle(playback.selectedSubtitleTrack >= 0 ? ThemeColors.active : Color.primary)
                     .frame(width: 24, height: controlHeight)
             }
-            .buttonStyle(.plain)
             .frame(width: 28, height: controlHeight)
             .background(WindowAnchor { presenter.subtitleAnchor = $0 })
             .help(L10n.text("subtitleTracks"))
             .accessibilityLabel(L10n.text("subtitleTracks"))
             .accessibilityValue(PlaybackTrackLabels.titles(playback.subtitleTracks, subtitles: true, language: language.language)[playback.selectedSubtitleTrack] ?? "")
-            .disabled(playback.subtitleTracks.isEmpty)
+            .disabled(playback.subtitleTracks.isEmpty || playback.teletext != nil)
+
+            if live && playback.hasTeletext {
+                Button {
+                    if playback.teletext == nil { window.focusVideoInput() }
+                    playback.toggleTeletext()
+                } label: {
+                    Text(verbatim: "TXT").font(.system(size: 11, weight: .bold, design: .rounded))
+                        .foregroundStyle(playback.teletext != nil ? ThemeColors.active : Color.primary)
+                        .frame(width: 28, height: controlHeight)
+                }
+                .help(L10n.text("trackTeletext"))
+                .accessibilityLabel(L10n.text("trackTeletext"))
+                .accessibilityAddTraits(playback.teletext != nil ? .isSelected : [])
+            }
         }
         .fixedSize()
         .task(id: playback.streamRevision) {
             presenter.close()
             while !Task.isCancelled {
-                await playback.updateTracks()
+                await playback.updateTracks(live: live)
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
             }
         }

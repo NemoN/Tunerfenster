@@ -230,6 +230,7 @@ enum RecordingPolling {
 
 @MainActor
 final class RecordingLibrary: ObservableObject {
+    private static let playbackMutedKey = "recordingPlaybackMuted"
     @Published private(set) var items = [SavedRecording]()
     @Published private(set) var localItems = [SavedRecording]()
     @Published private(set) var storageRoots = [RecordingStorage]()
@@ -257,6 +258,7 @@ final class RecordingLibrary: ObservableObject {
     private var generation = UUID()
     private var playRequest = UUID()
     private let listCache = RecordingListCache()
+    private let preferences: UserDefaults
     private let progressSync: RecordingProgressSync
     private let selectionPreferences: RecordingSelectionPreferences
     private var selectionScope: String?
@@ -280,6 +282,7 @@ final class RecordingLibrary: ObservableObject {
 
     init(commercialPreferences: CommercialPreferences? = nil, preferences: UserDefaults = .standard) {
         self.commercialPreferences = commercialPreferences ?? .shared
+        self.preferences = preferences
         self.selectionPreferences = RecordingSelectionPreferences(defaults: preferences)
         self.progressSync = RecordingProgressSync(defaults: preferences)
         progressSync.onChange = { [weak self] in self?.objectWillChange.send() }
@@ -541,7 +544,7 @@ final class RecordingLibrary: ObservableObject {
             guard FileManager.default.fileExists(atPath: localURL.path) else {
                 playbackError = .message("offlineMissing"); return
             }
-            muted = false; playback.setMuted(false)
+            restorePlaybackMute()
             let progress = progressSync.state(for: recording)
             progressSession = RecordingProgressSession(uuid: recording.id, running: false, fromBeginning: fromBeginning)
             playback.start(url: localURL, key: "offline/\(recording.id)", resumeAt: recoveryPosition ?? (fromBeginning ? 0 : Double(progress.position)))
@@ -562,8 +565,7 @@ final class RecordingLibrary: ObservableObject {
             guard request == playRequest, token == generation, active else { return }
             let url = try await api.recordingTicketURL(for: recording)
             guard request == playRequest, token == generation, active, !Task.isCancelled else { return }
-            muted = false
-            playback.setMuted(false)
+            restorePlaybackMute()
             let progress = progressSync.state(for: selected ?? recording)
             progressSession = RecordingProgressSession(uuid: recording.id, running: recording.isRunning, fromBeginning: fromBeginning)
             playback.start(url: url, key: "recording/\(recording.id)", resumeAt: recoveryPosition ?? (fromBeginning ? 0 : Double(progress.position)))
@@ -585,6 +587,12 @@ final class RecordingLibrary: ObservableObject {
     func toggleMute() {
         guard selected != nil, playbackRequested else { return }
         muted.toggle(); playback.setMuted(muted)
+        preferences.set(muted, forKey: Self.playbackMutedKey)
+    }
+
+    private func restorePlaybackMute() {
+        muted = preferences.bool(forKey: Self.playbackMutedKey)
+        playback.setMuted(muted)
     }
 
     func togglePause() {

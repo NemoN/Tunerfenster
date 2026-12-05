@@ -585,12 +585,12 @@ struct RecordingPlayerView: View {
 }
 
 extension View {
-    func recordingPanel() -> some View {
-        background { DetailPanelBackground() }
+    func recordingPanel(fill: some ShapeStyle = Color(nsColor: WorkspacePalette.panel)) -> some View {
+        background(fill, ignoresSafeAreaEdges: [])
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .overlay {
                 RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder(Color(nsColor: WorkspacePalette.border), lineWidth: 1)
+                    .strokeBorder(Color(nsColor: WorkspacePalette.panelBorder), lineWidth: 1)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }

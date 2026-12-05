@@ -317,6 +317,18 @@ extension API {
         ])
         return response.entries.first { $0.id == id }
     }
+
+    func alternativeAirings(for event: Programme, language: AppLanguage) async throws -> [Programme] {
+        let response: GridResponse<Programme> = try await read("epg/events/alternative", query: [
+            URLQueryItem(name: "eventId", value: String(event.id)),
+            URLQueryItem(name: "lang", value: language == .german ? "deu" : "eng")
+        ])
+        let now = Date().timeIntervalSince1970
+        var seen = Set([event.id])
+        return response.entries.filter {
+            $0.id > 0 && !$0.channelUuid.isEmpty && $0.start > now && $0.stop > $0.start && seen.insert($0.id).inserted
+        }.sorted { ($0.start, $0.id) < ($1.start, $1.id) }
+    }
 }
 
 @MainActor

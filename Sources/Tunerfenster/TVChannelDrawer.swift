@@ -7,11 +7,12 @@ struct TVChannelRow: Identifiable {
 
     static func rows(channels: [Channel], choices: [StreamChoice], group: String, tuners: [Tuner]) -> [Self] {
         let playableServices = Set(choices.lazy.filter { choice in
-            choice.mapped && tuners.contains { choice.matches(input: $0.input) }
+            choice.mapped && choice.channelID == nil && tuners.contains { choice.matches(input: $0.input) }
         }.map(\.id))
+        let playableChannels = Set(choices.lazy.filter { choice in tuners.contains { choice.matches(input: $0.input) } }.compactMap(\.channelID))
         return channels.compactMap { channel -> Self? in
             guard channel.enabled != false, group.isEmpty || channel.tags?.contains(group) == true,
-                  channel.services?.contains(where: playableServices.contains) == true else { return nil }
+                  playableChannels.contains(channel.uuid) || channel.services?.contains(where: playableServices.contains) == true else { return nil }
             return Self(channel: channel)
         }.sorted {
             let first = $0.channel.number.flatMap { $0 > 0 ? $0 : nil } ?? .infinity

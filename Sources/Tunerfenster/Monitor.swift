@@ -1,15 +1,42 @@
+import Network
 import SwiftUI
+
+private struct InternalStatus {
+    let inputs: [Input]
+    let subscriptions: [Subscription]
+}
+
+private struct InternalCatalog {
+    let channels: [Channel]
+    let services: [Service]
+    let multiplexes: [Multiplex]
+    let warning: AppError?
+    let fetchedAt: Date
+}
+
+@MainActor private struct PreparedPlayback {
+    let tunerID: String
+    let path: String
+    let player: Playback
+    let ticket: URL?
+}
 
 @MainActor
 final class Monitor: ObservableObject {
     @Published var connection = Connection(address: "http://tvheadend.local:9981", username: "", password: "")
-    @Published var tuners = [Tuner]() { didSet { invalidateTunerPresentation() } }
+    @Published var tuners = [Tuner]() {
+        didSet {
+            cachedDisplayTuners = nil
+            invalidateTunerPresentation()
+        }
+    }
     @Published var error: AppError?
     @Published var catalogWarning: AppError?
     @Published var connected = false { didSet { invalidateTunerPresentation() } }
     @Published var paused = false { didSet { invalidateTunerPresentation() } }
     @Published var loading = true
     @Published var lastUpdate: Date?
+    @Published private(set) var timeshiftMode: TimeshiftMode
     @Published private(set) var pollingSeconds: Int
     @Published var audioID: String?
     @Published private(set) var guidePreviewID: String?
@@ -27,15 +54,26 @@ final class Monitor: ObservableObject {
     @Published private(set) var receptionWarning: AppError?
     @Published private(set) var tunerAllocation: TunerAllocation?
     let recorder = Recorder()
-    let recordings = RecordingLibrary()
+    let recordings: RecordingLibrary
     private var multiplexes = [Multiplex]()
     private var subscriptions = [Subscription]() { didSet { invalidateTunerPresentation() } }
     private var previewsSuspended = false
     private var cachedTunerPresentation: TunerPresentation?
+    private var cachedDisplayTuners: [Tuner]?
     private var cachedTunerUsage: [TunerUsage]?
     private var players = [String: Playback]()
     private var api: API?
     var programmeAPI: API? { api }
+    private let makeAPI: (Connection) -> API
+    private var preferredConnection: Connection?
+    private(set) var externalConnection: Connection?
+    var configuredConnection: Connection { preferredConnection ?? connection }
+    private static let internalCheckInterval = 2
+    private static let internalCheckTimeout: TimeInterval = 2.5
+    private var nextInternalCheck = Date.distantPast
+    private var networkMonitor: NWPathMonitor?
+    private var internalCatalog: InternalCatalog?
+    private var playbackToRestore: (channelID: String, audible: Bool)?
     private var polling: Task<Void, Never>?
     private var pollingSleep: Task<Void, Never>?
     private let preferences: UserDefaults
@@ -43,22 +81,31 @@ final class Monitor: ObservableObject {
     private var generation = UUID()
     private var playbackRevision = UUID()
     private var lastTVTunerID: String?
+    private var guideTimeshiftTunerID: String?
     private var pendingViewingInteraction = false
+    private var pendingAudioInteraction = false
     private var suppressAutomaticAudio = false
+    private var preferredAudioID: String?
     private var services = [Service]()
-    private var channels = [Channel]()
+    private(set) var channels = [Channel]()
     private var catalogDate = Date.distantPast
+    private var profileCatalog: (api: API, profiles: [StreamingProfile], expires: Date)?
     private var tickets = [String: (url: URL, date: Date)]()
     private let selectionStore: SelectionStore
+    @Published private var watchedChannels = [String]()
     private var selectionScope: String?
     private var focusedAudioPath: String?
     private var programmeTask: Task<Void, Never>?
     private var programmeRequest: String?
     private let channelIcons = NSCache<NSURL, NSImage>()
 
-    init(selectionStore: SelectionStore = SelectionStore(), preferences: UserDefaults = .standard) {
+    init(selectionStore: SelectionStore = SelectionStore(), preferences: UserDefaults = .standard,
+         makeAPI: @escaping (Connection) -> API = { API(connection: $0) }) {
         self.selectionStore = selectionStore
         self.preferences = preferences
+        self.makeAPI = makeAPI
+        recordings = RecordingLibrary(preferences: preferences)
+        timeshiftMode = TimeshiftMode.load(from: preferences)
         pollingSeconds = PollingInterval.load(from: preferences)
         recordings.didDelete = { [weak self] uuid in self?.recorder.forgetRecording(uuid: uuid) }
         channelIcons.countLimit = 32
@@ -66,11 +113,26 @@ final class Monitor: ObservableObject {
     }
 
     var liveCount: Int { playbackTuners.filter { preview(for: $0) != nil }.count }
+    var supportedViewingModes: [ViewingMode] { connection.isRemote ? [.tv, .epg] : ViewingMode.allCases }
     var streamPlayers: [Playback] { Array(players.values) + [recordings.playback] }
     var busyTunerCount: Int { tuners.filter { ($0.input.subs ?? 0) > 0 }.count }
+    var displayTuners: [Tuner] {
+        if let cachedDisplayTuners { return cachedDisplayTuners }
+        let ordered = Tuner.sortedForDisplay(tuners)
+        cachedDisplayTuners = ordered
+        return ordered
+    }
+    var tunersByDisplayedInput: [Tuner] {
+        let ordered = displayTuners
+        let headers = tunerPresentation.headers
+        // A tile can display another physical input after TVHeadend routes a stream.
+        let tilesByHeader = Dictionary(ordered.map { (headers[$0.id] ?? $0.id, $0) },
+                                       uniquingKeysWith: { first, _ in first })
+        return ordered.map { tilesByHeader[$0.id] ?? $0 }
+    }
     var tunerUsage: [TunerUsage] {
         if let cachedTunerUsage { return cachedTunerUsage }
-        let result = TunerUsage.overview(tuners: tuners, subscriptions: subscriptions)
+        let result = TunerUsage.overview(tuners: displayTuners, subscriptions: subscriptions)
         cachedTunerUsage = result
         return result
     }
@@ -96,7 +158,12 @@ final class Monitor: ObservableObject {
         }
     }
 
-    func setViewingMode(_ mode: ViewingMode, tvTunerID: String? = nil) {
+    func setViewingMode(_ requestedMode: ViewingMode, tvTunerID: String? = nil, preservingGuidePreview: Bool = false) {
+        let mode = supportedViewingModes.contains(requestedMode) ? requestedMode : .tv
+        let previousMode = viewingMode
+        let previousGuideID = guidePreviewID
+        let leavingTV = previousMode == .tv && (mode == .mosaic || mode == .epg)
+        let previousTVPath = leavingTV ? focusedPreviewPath : nil
         if mode == .epg, viewingMode != .epg, guidePreviewID == nil {
             let candidate = viewingMode == .tv ? focusedID : audioID
             if let candidate, let tuner = tuners.first(where: { $0.id == candidate }), preview(for: tuner) != nil {
@@ -104,36 +171,51 @@ final class Monitor: ObservableObject {
             }
         }
         let retainedAudio = mode == .epg && guidePreviewID == audioID ? audioID : nil
-        if mode != .epg && viewingMode == .epg { guidePreviewID = nil }
+        if mode != .epg && previousMode == .epg && !preservingGuidePreview {
+            guidePreviewID = nil
+            guideTimeshiftTunerID = nil
+        }
         if mode != .mosaic { tunerAllocation = nil }
         recordings.setActive(mode == .recordings)
-        if mode == .tv, let tvTunerID {
-            lastTVTunerID = tvTunerID
-            suppressAutomaticAudio = audioID != tvTunerID
+        if mode == .tv, let tvTunerID { lastTVTunerID = tvTunerID }
+        if mode == .tv, previousMode == .epg, let previousGuideID, lastTVTunerID == previousGuideID {
+            suppressAutomaticAudio = audioID != previousGuideID
         } else {
             enableFocusedAudio()
         }
         viewingMode = mode
         if mode == .tv {
             ensureTVSelection()
+            if previousMode == .mosaic, let focusedID, let path = focusedPreviewPath {
+                players[focusedID]?.moveLiveStream(key: path, to: timeshiftMode)
+            }
+        } else if leavingTV, let focusedID, let previousTVPath, previousTVPath == focusedPreviewPath,
+                  mode == .mosaic || guidePreviewID == focusedID {
+            if mode == .epg { guideTimeshiftTunerID = focusedID }
+            else { players[focusedID]?.moveLiveStream(key: previousTVPath, to: nil) }
+            setFocusedID(nil, keepingAudio: true)
         } else {
-            focus(nil)
+            setFocusedID(nil)
         }
-        if let retainedAudio { setAudio(retainedAudio) }
+        if let retainedAudio, audioID != retainedAudio { setAudio(retainedAudio) }
         updateFocusedAudio()
+        updateProgramme()
         saveViewingState()
         requestReconciliation()
     }
 
     func setGuidePreview(_ id: String?) {
         guard guidePreviewID != id else { return }
+        guideTimeshiftTunerID = nil
         guidePreviewID = id
         invalidateTunerPresentation()
+        updateProgramme()
         requestReconciliation()
     }
 
     var canSelectFocusedTuner: Bool {
-        guard (viewingMode == .mosaic || viewingMode == .tv), let id = focusedID, tuners.contains(where: { $0.id == id }) else { return false }
+        guard !connection.isRemote, (viewingMode == .mosaic || viewingMode == .tv),
+              let id = focusedID, tuners.contains(where: { $0.id == id }) else { return false }
         // A saved channel remains manual while the channel catalogue is unavailable.
         return savedManual[id] == nil && manual[id] == nil
     }
@@ -240,6 +322,28 @@ final class Monitor: ObservableObject {
         choose(choice, for: tuner)
     }
 
+    func setTimeshiftMode(_ mode: TimeshiftMode) {
+        guard mode != timeshiftMode else { return }
+        timeshiftMode = mode
+        preferences.set(mode.rawValue, forKey: TimeshiftMode.preferenceKey)
+        if let timeshiftTunerID {
+            players[timeshiftTunerID]?.stop()
+            requestReconciliation()
+        } else if viewingMode == .mosaic {
+            let bufferedPlayers = players.values.filter(\.hasTimeshiftSession)
+            for player in bufferedPlayers { player.stop() }
+            if !bufferedPlayers.isEmpty { requestReconciliation() }
+        }
+    }
+
+    private var timeshiftTunerID: String? { viewingMode == .tv ? focusedID : guideTimeshiftTunerID }
+
+    func startTimeshift(for playback: Playback) {
+        guard let timeshiftTunerID, players[timeshiftTunerID] === playback, playback.canStartTimeshift else { return }
+        playback.stop()
+        requestReconciliation()
+    }
+
     func setPollingSeconds(_ seconds: Int) {
         let value = PollingInterval.validated(seconds)
         guard value != pollingSeconds else { return }
@@ -264,22 +368,29 @@ final class Monitor: ObservableObject {
         requestReconciliation()
     }
 
-    func loadSelections(for connection: Connection) {
+    func loadSelections(for connection: Connection, forceMosaic: Bool = false) {
         selectionScope = SelectionStore.scope(for: connection)
+        watchedChannels = selectionScope.map { selectionStore.watchedChannels(scope: $0) } ?? []
         savedManual = selectionScope.map { selectionStore.load(scope: $0) } ?? [:]
         manual = [:]
         let state = selectionScope.map { selectionStore.loadViewingState(scope: $0) } ?? ViewingState()
         if !pendingViewingInteraction {
             viewingMode = state.mode
             lastTVTunerID = state.tunerID
-            suppressAutomaticAudio = true
-            focusedAudioPath = nil
-            setAudio(nil)
             focusedID = nil
         } else if lastTVTunerID == nil {
             lastTVTunerID = state.tunerID
         }
+        if forceMosaic { viewingMode = .mosaic; focusedID = nil }
+        if !supportedViewingModes.contains(viewingMode) { viewingMode = .tv }
+        if !pendingAudioInteraction {
+            preferredAudioID = state.audioTunerID
+            suppressAutomaticAudio = true
+            focusedAudioPath = nil
+            setAudio(nil)
+        }
         pendingViewingInteraction = false
+        pendingAudioInteraction = false
         saveViewingState()
     }
 
@@ -289,7 +400,8 @@ final class Monitor: ObservableObject {
 
     private func saveViewingState() {
         guard let selectionScope else { pendingViewingInteraction = true; return }
-        selectionStore.saveViewingState(ViewingState(mode: viewingMode, tunerID: lastTVTunerID), scope: selectionScope)
+        selectionStore.saveViewingState(ViewingState(mode: viewingMode, tunerID: lastTVTunerID, audioTunerID: preferredAudioID),
+                                        scope: selectionScope)
     }
 
     private func enableFocusedAudio() {
@@ -308,30 +420,53 @@ final class Monitor: ObservableObject {
         guard (viewingMode != .recordings && viewingMode != .epg) || id == nil else { return }
         enableFocusedAudio()
         if let id { lastTVTunerID = id }
-        setFocusedID(id)
+        setFocusedID(id, rememberingSilence: true)
         updateFocusedAudio()
         saveViewingState()
     }
 
-    private func setFocusedID(_ id: String?) {
+    private func setFocusedID(_ id: String?, keepingAudio: Bool = false, rememberingSilence: Bool = false) {
         guard focusedID != id else { return }
         focusedID = id
-        focusedAudioPath = nil
-        setAudio(nil)
-        updateFocusedAudio()
+        focusedAudioPath = focusedPreviewPath
+        if !keepingAudio {
+            let audio = focusedAudioPath == nil || suppressAutomaticAudio ? nil : id
+            setAudio(audio, remember: audio != nil || rememberingSilence)
+        }
         updateProgramme()
     }
 
-    func updateFocusedAudio() {
-        let preview = focusedID.flatMap { id in tuners.first { $0.id == id } }.flatMap { preview(for: $0) }
-        let path = connected && !paused ? preview?.path : nil
-        guard path != focusedAudioPath else { return }
-        focusedAudioPath = path
-        setAudio(path == nil || suppressAutomaticAudio ? nil : focusedID)
+    private var focusedPreviewPath: String? {
+        guard connected, !paused, let tuner = tuners.first(where: { $0.id == focusedID }) else { return nil }
+        return preview(for: tuner)?.path
     }
 
+    func updateFocusedAudio() {
+        let path = focusedPreviewPath
+        if suppressAutomaticAudio || focusedID == nil {
+            focusedAudioPath = path
+            restorePreferredAudio()
+            return
+        }
+        guard path != focusedAudioPath else { return }
+        focusedAudioPath = path
+        let audio = path == nil ? nil : focusedID
+        setAudio(audio, remember: audio != nil)
+    }
+
+    private func restorePreferredAudio() {
+        guard connected, !paused, let id = preferredAudioID,
+              playbackTuners.contains(where: { $0.id == id && preview(for: $0) != nil }) else {
+            setAudio(nil)
+            return
+        }
+        setAudio(id)
+    }
+
+    private var programmeTunerID: String? { focusedID ?? guideTimeshiftTunerID }
+
     var programmeChannel: Channel? {
-        guard let id = focusedID, let tuner = tuners.first(where: { $0.id == id }), let preview = preview(for: tuner) else { return nil }
+        guard let id = programmeTunerID, let tuner = tuners.first(where: { $0.id == id }), let preview = preview(for: tuner) else { return nil }
         return ProgrammeSchedule.channel(for: preview, channels: channels)
     }
 
@@ -345,6 +480,18 @@ final class Monitor: ObservableObject {
 
     func tvChannelRows(group: String) -> [TVChannelRow] {
         TVChannelRow.rows(channels: channels, choices: choices, group: group, tuners: tuners)
+    }
+
+    var previousChannel: Channel? {
+        guard viewingMode == .tv, connected, !paused,
+              let id = watchedChannels.first(where: { $0 != programmeChannel?.uuid }),
+              let channel = channels.first(where: { $0.uuid == id && $0.enabled != false }),
+              ChannelPlayback.target(channel: channel, tuners: tuners, choices: choices, preferredID: focusedID) != nil else { return nil }
+        return channel
+    }
+
+    func playPreviousChannel() {
+        if let previousChannel { playTVChannel(previousChannel) }
     }
 
     func playTVChannel(_ channel: Channel) {
@@ -373,13 +520,13 @@ final class Monitor: ObservableObject {
     }
 
     func updateProgramme(force: Bool = false) {
-        guard connected, !paused, let api, let id = focusedID,
+        guard connected, !paused, let api, let id = programmeTunerID,
               let tuner = tuners.first(where: { $0.id == id }), let preview = preview(for: tuner),
               let channel = programmeChannel else { clearProgramme(); return }
         let language = L10n.language
         let request = [id, preview.path, channel.uuid, language.rawValue].joined(separator: "\n")
         guard force || request != programmeRequest else { return }
-        clearProgramme()
+        if programmeRequest == request { programmeTask?.cancel() } else { clearProgramme() }
         programmeRequest = request
         programmeLoading = true
         let token = generation
@@ -388,7 +535,14 @@ final class Monitor: ObservableObject {
                 do {
                     let schedule = try await api.programmeSchedule(channelID: channel.uuid, language: language)
                     guard let self, !Task.isCancelled, self.generation == token, self.programmeRequest == request else { return }
-                    self.programme = schedule
+                    let oldest = self.player(for: id).timeshiftRange.map {
+                        Date().timeIntervalSince1970 + $0.lowerBound - ProcessInfo.processInfo.systemUptime
+                    } ?? Date().timeIntervalSince1970
+                    let incoming = Set(schedule.events.map(\.id))
+                    let previous = self.programme?.events.filter {
+                        $0.stop >= oldest && $0.stop <= Date().timeIntervalSince1970 && !incoming.contains($0.id)
+                    } ?? []
+                    self.programme = ProgrammeSchedule(events: previous + schedule.events, channelID: channel.uuid)
                     self.programmeError = nil
                     self.programmeLoading = false
                 } catch {
@@ -464,19 +618,41 @@ final class Monitor: ObservableObject {
 
     func player(for id: String) -> Playback {
         if let player = players[id] { return player }
-        let player = Playback()
-        players[id] = player
+        let player = Playback(preferences: preferences)
+        installPlayer(player, for: id)
         return player
     }
 
-    func start(initialConnection: Connection? = nil, forceMosaic: Bool = false,
+    private func installPlayer(_ player: Playback, for id: String) {
+        player.beganWatching = { [weak self] path in
+            guard let self, self.viewingMode == .tv, self.focusedID == id, self.connected, !self.paused,
+                  let scope = self.selectionScope, let tuner = self.tuners.first(where: { $0.id == id }),
+                  self.preview(for: tuner)?.path == path, let channel = self.channel(for: tuner),
+                  self.watchedChannels.first != channel.uuid else { return }
+            self.watchedChannels = self.selectionStore.recordWatched(channel.uuid, scope: scope)
+        }
+        players[id] = player
+    }
+
+    func start(initialConnection: Connection? = nil, externalConnection: Connection? = nil, forceMosaic: Bool = false,
+               restoreProfile: ((Connection) -> ServerProfile?)? = nil,
                onInitial: ((Connection) -> Void)? = nil) {
         guard polling == nil else { return }
         polling = Task { [weak self] in
             // Reading a file in Documents can wait for macOS file-access consent.
             // Let the window appear first and keep that wait off AppKit's thread.
-            let initial = await Task.detached(priority: .userInitiated) { initialConnection ?? Connection.initial() }.value
+            var initial = await Task.detached(priority: .userInitiated) { initialConnection ?? Connection.initial() }.value
             guard !Task.isCancelled, let self else { return }
+            var fallback = externalConnection
+            if let profile = restoreProfile?(initial) {
+                if let restored = profile.streamingProfile { initial.streamingProfile = restored }
+                if let address = profile.externalAddress {
+                    fallback = await Task.detached(priority: .userInitiated) { address.connection() }.value
+                }
+            }
+            guard !Task.isCancelled else { return }
+            self.preferredConnection = initial
+            self.externalConnection = fallback
             self.connection = initial
             if initialConnection == nil && ProcessInfo.processInfo.arguments.contains("--import-connection-stdin") {
                 do { try initial.save() }
@@ -485,22 +661,33 @@ final class Monitor: ObservableObject {
                     return
                 }
             }
-            self.loadSelections(for: initial)
-            if forceMosaic { self.setViewingMode(.mosaic) }
-            self.api = API(connection: initial)
-            self.recorder.configure(self.api)
-            self.recordings.configure(self.api)
-            self.recordings.setActive(self.viewingMode == .recordings)
+            self.loadSelections(for: initial, forceMosaic: forceMosaic)
+            self.connectAPI(initial)
+            if fallback != nil { self.observeNetworkChanges() }
             onInitial?(initial)
             while !Task.isCancelled {
                 if !self.paused { await self.refresh() }
                 guard !Task.isCancelled else { return }
-                let seconds = self.pollingSeconds
+                let seconds = self.connection == self.externalConnection ?
+                    min(self.pollingSeconds, Self.internalCheckInterval) : self.pollingSeconds
                 let wait = Task<Void, Never> { try? await Task.sleep(for: .seconds(seconds)) }
                 self.pollingSleep = wait
                 await withTaskCancellationHandler(operation: { await wait.value }, onCancel: { wait.cancel() })
             }
         }
+    }
+
+    private func observeNetworkChanges() {
+        let monitor = NWPathMonitor()
+        networkMonitor = monitor
+        monitor.pathUpdateHandler = { [weak self, weak monitor] _ in
+            Task { @MainActor in
+                guard let self, let monitor, self.networkMonitor === monitor else { return }
+                self.nextInternalCheck = .distantPast
+                self.pollingSleep?.cancel()
+            }
+        }
+        monitor.start(queue: DispatchQueue.global(qos: .utility))
     }
 
     func shutdown() {
@@ -509,6 +696,10 @@ final class Monitor: ObservableObject {
         saveViewingState()
         clearProgramme()
         generation = UUID()
+        playbackToRestore = nil
+        networkMonitor?.cancel()
+        networkMonitor = nil
+        internalCatalog = nil
         recorder.configure(nil)
         recordings.configure(nil)
         polling?.cancel()
@@ -519,21 +710,86 @@ final class Monitor: ObservableObject {
         api = nil
         stopPlayers()
         focusedID = nil
+        guidePreviewID = nil
+        guideTimeshiftTunerID = nil
     }
 
-    func apply(_ connection: Connection, asCurrent: Bool = true) throws {
-        guard connection.baseURL != nil else { throw AppError.message("invalidAddressInput") }
+    func apply(_ connection: Connection, externalConnection: Connection? = nil, asCurrent: Bool = true) throws {
+        guard connection.isValid else { throw AppError.message(connection.isRemote ? "remoteConnectionRequired" : "invalidAddressInput") }
+        guard connection.acceptsExternal(externalConnection) else { throw AppError.message("invalidExternalAddress") }
+        try externalConnection?.savePassword()
         if asCurrent { try connection.save() }
-        else { try Keychain.save(password: connection.password, account: connection.address + "|" + connection.username) }
+        else { try connection.savePassword() }
         shutdown()
+        preferredConnection = connection
+        self.externalConnection = externalConnection
         self.connection = connection
+        clearServerData()
+        selectionScope = nil; pendingViewingInteraction = false; pendingAudioInteraction = false
+        paused = false
+        start(initialConnection: connection, externalConnection: externalConnection, forceMosaic: !asCurrent)
+    }
+
+    private func clearServerData() {
         services = []; channels = []; tuners = []; players = [:]; tickets = [:]
         multiplexes = []; choices = []; manual = [:]; savedManual = [:]; subscriptions = []; receptionWarning = nil
         channelIcons.removeAllObjects()
+        channelIconRevision += 1
         catalogDate = .distantPast
-        selectionScope = nil; pendingViewingInteraction = false
-        error = nil; connected = false; loading = true; refreshing = false; paused = false
-        start(initialConnection: connection, forceMosaic: !asCurrent)
+        profileCatalog = nil
+        error = nil; catalogWarning = nil; connected = false; loading = true; refreshing = false; lastUpdate = nil
+    }
+
+    private func connectAPI(_ endpoint: Connection, using preparedAPI: API? = nil) {
+        let client = preparedAPI ?? makeAPI(endpoint)
+        api = client
+        recorder.configure(endpoint.isRemote ? nil : client)
+        recordings.configure(endpoint.isRemote ? nil : client)
+        recordings.setActive(viewingMode == .recordings)
+    }
+
+    private func switchEndpoint(to endpoint: Connection, using preparedAPI: API? = nil) {
+        let mode = viewingMode
+        let currentTuner = (focusedID ?? guidePreviewID).flatMap { id in tuners.first { $0.id == id } }
+        if let currentTuner, let channel = channel(for: currentTuner) {
+            playbackToRestore = (channel.uuid, audioID == currentTuner.id)
+        }
+        saveSelections()
+        saveViewingState()
+        clearProgramme()
+        stopPlayers()
+        generation = UUID()
+        api?.close()
+        connection = endpoint
+        clearServerData()
+        focusedID = nil; guidePreviewID = nil; guideTimeshiftTunerID = nil
+        loadSelections(for: endpoint)
+        if supportedViewingModes.contains(mode) { viewingMode = mode }
+        saveViewingState()
+        connectAPI(endpoint, using: preparedAPI)
+        nextInternalCheck = Date().addingTimeInterval(TimeInterval(Self.internalCheckInterval))
+        if endpoint.isRemote { pollingSleep?.cancel() }
+    }
+
+    private func restoreChannelAfterSwitch(prepared: PreparedPlayback? = nil) {
+        var adopted = false
+        defer { if !adopted { prepared?.player.stop() } }
+        guard let playback = playbackToRestore else { return }
+        playbackToRestore = nil
+        guard viewingMode == .tv || viewingMode == .epg,
+              let channel = channels.first(where: { $0.uuid == playback.channelID }),
+              let (tuner, choice) = ChannelPlayback.target(channel: channel, tuners: tuners,
+                                                           choices: choices, preferredID: prepared?.tunerID ?? focusedID) else { return }
+        if viewingMode == .epg { setGuidePreview(tuner.id) }
+        choose(choice, for: tuner, focusInTV: viewingMode == .tv)
+        if let prepared, prepared.tunerID == tuner.id, prepared.path == choice.preview.path {
+            installPlayer(prepared.player, for: tuner.id)
+            if let ticket = prepared.ticket { tickets[prepared.path] = (ticket, Date()) }
+            adopted = true
+        }
+        if playback.audible { setAudio(tuner.id, remember: true) }
+        else if audioID == tuner.id { muteLiveAudio() }
+        if adopted { prepared?.player.setMuted(audioID != tuner.id) }
     }
 
     func togglePause() {
@@ -545,8 +801,18 @@ final class Monitor: ObservableObject {
     }
 
     func toggleAudio(_ id: String) {
-        suppressAutomaticAudio = false
-        setAudio(audioID == id ? nil : id)
+        if audioID == id {
+            muteLiveAudio()
+        } else {
+            suppressAutomaticAudio = false
+            setAudio(id, remember: true)
+        }
+    }
+
+    func muteLiveAudio() {
+        guard audioID != nil || preferredAudioID != nil else { return }
+        suppressAutomaticAudio = true
+        setAudio(nil, remember: true)
     }
 
     func toggleMute() {
@@ -558,7 +824,15 @@ final class Monitor: ObservableObject {
         if let target, preview(for: target) != nil { toggleAudio(target.id) }
     }
 
-    private func setAudio(_ id: String?) {
+    private func setAudio(_ id: String?, remember: Bool = false) {
+        if remember {
+            if selectionScope == nil { pendingAudioInteraction = true }
+            if preferredAudioID != id {
+                preferredAudioID = id
+                if selectionScope != nil { saveViewingState() }
+            }
+        }
+        guard audioID != id else { return }
         audioID = id
         for (key, player) in players { player.setMuted(key != audioID) }
     }
@@ -582,31 +856,44 @@ final class Monitor: ObservableObject {
         refreshing = true
         let token = generation
         defer { if token == generation { refreshing = false; loading = false } }
+        if let externalConnection, connection == externalConnection, let preferredConnection,
+           reloadCatalog || Date() >= nextInternalCheck {
+            if await returnToInternal(preferredConnection, generation: token) { return }
+            guard token == generation, !Task.isCancelled, !paused else { return }
+        }
         do {
+            if connection.isRemote {
+                if reloadCatalog || Date().timeIntervalSince(catalogDate) > 60 || !connected {
+                    async let upcomingProfiles: [StreamingProfile]? = playbackToRestore != nil ?
+                        try? await api.streamingProfiles() : nil
+                    let result: [Channel] = try await api.all("channel/grid")
+                    let profiles = await upcomingProfiles
+                    guard token == generation, !Task.isCancelled else { return }
+                    if let profiles { profileCatalog = (api, profiles, Date().addingTimeInterval(60)) }
+                    channels = result
+                    choices = StreamChoice.remoteCatalog(result)
+                    tuners = choices.isEmpty ? [] : [Tuner(input: .remotePlayback, previews: [], hasEPG: false, unresolvedTV: false)]
+                    channelIcons.removeAllObjects()
+                    channelIconRevision += 1
+                    catalogDate = Date()
+                    resolveSelections()
+                }
+                connected = true; error = nil; lastUpdate = Date()
+                ensureTVSelection()
+                restoreChannelAfterSwitch()
+                updateProgramme()
+                await reconcile()
+                return
+            }
             // Establish status connectivity before loading the larger catalog. A
             // temporary first-connection failure must not delay mapping for 30 s.
-            async let inputData: GridResponse<Input> = api.read("status/inputs")
-            async let subData: GridResponse<Subscription> = api.read("status/subscriptions")
-            let (inputs, subscriptions) = try await (inputData, subData)
+            let status = try await fetchInternalStatus(api)
             guard token == generation, !Task.isCancelled else { return }
             if reloadCatalog || Date().timeIntervalSince(catalogDate) > 600 {
                 do {
-                    async let serviceItems: [Service] = api.all("mpegts/service/grid")
-                    async let channelItems: [Channel] = api.all("channel/grid")
-                    let (s, c) = try await (serviceItems, channelItems)
+                    let catalog = try await fetchInternalCatalog(api, previousMultiplexes: multiplexes)
                     guard token == generation, !Task.isCancelled else { return }
-                    services = s; channels = c; catalogWarning = nil
-                    channelIcons.removeAllObjects()
-                    channelIconRevision += 1
-                    do {
-                        multiplexes = try await api.all("mpegts/mux/grid")
-                        receptionWarning = nil
-                    } catch {
-                        receptionWarning = .context("receptionUnavailable", .wrapping(error))
-                    }
-                    guard token == generation, !Task.isCancelled else { return }
-                    choices = StreamChoice.catalog(services: services, channels: channels, multiplexes: multiplexes)
-                    catalogDate = Date()
+                    installInternalCatalog(catalog)
                 } catch {
                     guard token == generation, !Task.isCancelled else { return }
                     catalogWarning = .context("catalogUnavailable", .wrapping(error))
@@ -614,21 +901,189 @@ final class Monitor: ObservableObject {
                     catalogDate = Date().addingTimeInterval(-597)
                 }
             }
-            tuners = Snapshot.tuners(inputs: inputs.entries, subscriptions: subscriptions.entries, services: services, channels: channels)
-            self.subscriptions = subscriptions.entries
-            resolveSelections()
-            if viewingMode == .tv { ensureTVSelection() }
-            else if let focusedID, !tuners.contains(where: { $0.id == focusedID }) { focus(nil) }
-            connected = true; error = nil; lastUpdate = Date()
-            updateProgramme()
-            await reconcile()
+            await finishInternalRefresh(status)
         } catch {
             guard token == generation, !Task.isCancelled else { return }
+            if !paused, let externalConnection, connection == preferredConnection, API.endpointUnreachable(error) {
+                switchEndpoint(to: externalConnection)
+                await refresh()
+                return
+            }
             self.error = .wrapping(error)
             connected = false
             stopPlayers()
             clearProgramme()
         }
+    }
+
+    private func fetchInternalStatus(_ client: API) async throws -> InternalStatus {
+        let timeout = externalConnection == nil ? nil : Self.internalCheckTimeout
+        async let inputs: GridResponse<Input> = client.read("status/inputs", timeout: timeout)
+        async let subscriptions: GridResponse<Subscription> = client.read("status/subscriptions", timeout: timeout)
+        return try await InternalStatus(inputs: inputs.entries, subscriptions: subscriptions.entries)
+    }
+
+    private func fetchInternalCatalog(_ client: API, previousMultiplexes: [Multiplex]) async throws -> InternalCatalog {
+        async let serviceItems: [Service] = client.all("mpegts/service/grid")
+        async let channelItems: [Channel] = client.all("channel/grid")
+        async let multiplexItems: [Multiplex] = client.all("mpegts/mux/grid")
+        let (services, channels) = try await (serviceItems, channelItems)
+        do {
+            return try await InternalCatalog(channels: channels, services: services, multiplexes: multiplexItems,
+                                             warning: nil, fetchedAt: Date())
+        } catch {
+            try Task.checkCancellation()
+            return InternalCatalog(channels: channels, services: services, multiplexes: previousMultiplexes,
+                                   warning: .context("receptionUnavailable", .wrapping(error)), fetchedAt: Date())
+        }
+    }
+
+    private func installInternalCatalog(_ catalog: InternalCatalog) {
+        internalCatalog = catalog
+        services = catalog.services; channels = catalog.channels; multiplexes = catalog.multiplexes
+        receptionWarning = catalog.warning; catalogWarning = nil
+        channelIcons.removeAllObjects()
+        channelIconRevision += 1
+        choices = StreamChoice.catalog(services: services, channels: channels, multiplexes: multiplexes)
+        catalogDate = catalog.fetchedAt
+    }
+
+    private func finishInternalRefresh(_ status: InternalStatus, prepared: PreparedPlayback? = nil) async {
+        tuners = Snapshot.tuners(inputs: status.inputs, subscriptions: status.subscriptions, services: services, channels: channels)
+        subscriptions = status.subscriptions
+        resolveSelections()
+        if viewingMode == .tv { ensureTVSelection() }
+        else if let focusedID, !tuners.contains(where: { $0.id == focusedID }) { setFocusedID(nil) }
+        connected = true; error = nil; lastUpdate = Date()
+        restoreChannelAfterSwitch(prepared: prepared)
+        updateProgramme()
+        await reconcile()
+    }
+
+    private func returnToInternal(_ endpoint: Connection, generation token: UUID) async -> Bool {
+        nextInternalCheck = Date().addingTimeInterval(TimeInterval(Self.internalCheckInterval))
+        let candidate = makeAPI(endpoint)
+        defer { if api !== candidate { candidate.close() } }
+        let status: InternalStatus
+        do {
+            status = try await fetchInternalStatus(candidate)
+        } catch {
+            guard token == generation, !paused, !Task.isCancelled, !API.endpointUnreachable(error) else { return false }
+            switchEndpoint(to: endpoint, using: candidate)
+            await refresh()
+            return true
+        }
+
+        let catalog: InternalCatalog?
+        if let cached = internalCatalog, Date().timeIntervalSince(cached.fetchedAt) < 600 {
+            catalog = cached
+        } else {
+            catalog = try? await fetchInternalCatalog(candidate, previousMultiplexes: internalCatalog?.multiplexes ?? [])
+        }
+        guard token == generation, !paused, !Task.isCancelled else { return false }
+        let prepared = await prepareInternalPlayback(using: candidate, status: status, catalog: catalog)
+        guard token == generation, !paused, !Task.isCancelled else {
+            prepared?.player.stop()
+            return false
+        }
+        switchEndpoint(to: endpoint, using: candidate)
+        if let catalog {
+            installInternalCatalog(catalog)
+            loading = false
+            await finishInternalRefresh(status, prepared: prepared)
+        } else {
+            await refresh()
+        }
+        return true
+    }
+
+    private func prepareInternalPlayback(using client: API, status: InternalStatus,
+                                         catalog: InternalCatalog?) async -> PreparedPlayback? {
+        guard let catalog, let oldID = focusedID ?? guidePreviewID,
+              let oldTuner = tuners.first(where: { $0.id == oldID }),
+              let channel = channel(for: oldTuner), players[oldID]?.isPlaying == true else { return nil }
+        let targetTuners = Snapshot.tuners(inputs: status.inputs, subscriptions: status.subscriptions,
+                                          services: catalog.services, channels: catalog.channels)
+        let targetChoices = StreamChoice.catalog(services: catalog.services, channels: catalog.channels,
+                                                 multiplexes: catalog.multiplexes)
+        guard let (tuner, choice) = ChannelPlayback.target(channel: channel, tuners: targetTuners,
+                                                           choices: targetChoices, preferredID: lastTVTunerID) else { return nil }
+        let revision = playbackRevision
+        let token = generation
+        let mode = viewingMode == .tv ? timeshiftMode : nil
+        let preview = choice.preview
+        do {
+            let profile: StreamingProfile?
+            if let id = client.connection.streamingProfile {
+                profile = try await client.streamingProfiles().first { $0.id == id }
+                guard profile != nil else { return nil }
+            } else {
+                profile = nil
+            }
+            let source = htspSource(api: client, profile: profile, timeshift: mode, preview: preview,
+                                    channel: channel, channels: catalog.channels)
+            let url: URL
+            if source != nil {
+                url = try client.streamURL(for: preview)
+            } else {
+                guard profile?.http != false else { return nil }
+                url = try await client.ticketURL(for: preview)
+            }
+            guard generation == token, playbackRevision == revision, !paused, !Task.isCancelled else { return nil }
+            let player = Playback(preferences: preferences)
+            if let source {
+                player.start(url: url, key: preview.path, tvTimeshift: mode, server: source,
+                             ticket: { try await client.ticketURL(for: preview) })
+            } else {
+                player.start(url: url, key: preview.path, tvTimeshift: mode)
+            }
+            let clock = ContinuousClock()
+            let deadline = clock.now.advanced(by: .seconds(2))
+            while generation == token, playbackRevision == revision, !paused, !Task.isCancelled {
+                player.updateStatus()
+                if player.failed || player.ended { break }
+                if player.isPlaying || clock.now >= deadline {
+                    return PreparedPlayback(tunerID: tuner.id, path: preview.path, player: player,
+                                            ticket: source == nil ? url : nil)
+                }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            player.stop()
+        } catch { /* The regular playback path takes over if preloading fails. */ }
+        return nil
+    }
+
+    private func htspSource(api: API, profile: StreamingProfile?, timeshift: TimeshiftMode?, preview: Preview,
+                            channel: Channel?, channels: [Channel]) -> HTSPChannel? {
+        let preferHTSP = timeshift?.prefersHTSP(profile: profile) ?? (profile?.htsp == true)
+        guard !api.connection.isRemote, preferHTSP, let channel,
+              channels.filter({ $0.name == channel.name && $0.enabled != false }).count == 1,
+              !preview.path.hasPrefix("stream/service/") || channel.services?.count == 1,
+              let endpoint = try? recordings.commercialPreferences.endpoint(for: api.connection) else { return nil }
+        return HTSPChannel(name: channel.name, endpoint: endpoint, connection: api.connection,
+                           httpFallback: profile?.http ?? true)
+    }
+
+    private func selectedProfile(api: API) async throws -> StreamingProfile? {
+        let id = api.connection.streamingProfile
+        guard id != nil || api.connection.isRemote else { return nil }
+        if profileCatalog?.api !== api || (profileCatalog?.expires ?? .distantPast) <= Date() {
+            let profiles = try await api.streamingProfiles()
+            try Task.checkCancellation()
+            guard self.api === api else { throw CancellationError() }
+            profileCatalog = (api, profiles, Date().addingTimeInterval(60))
+        }
+        let profiles = profileCatalog?.profiles ?? []
+        if api.connection.isRemote {
+            guard let profile = StreamingProfile.remoteSelection(id: id, from: profiles) else {
+                throw AppError.message("remoteProfileRequired")
+            }
+            return profile
+        }
+        guard let profile = profiles.first(where: { $0.id == id }) else {
+            throw AppError.message("streamProfileMissing")
+        }
+        return profile
     }
 
     private func reconcile() async {
@@ -643,17 +1098,35 @@ final class Monitor: ObservableObject {
             guard token == generation, revision == playbackRevision, !paused, connected, !Task.isCancelled else { return }
             guard let preview = preview(for: tuner) else { continue }
             let player = player(for: tuner.id)
+            let playbackTimeshift: TimeshiftMode = api.connection.isRemote ? (timeshiftMode.allowsClient ? .client : .off) : timeshiftMode
+            let tvMode = timeshiftTunerID == tuner.id ? playbackTimeshift : nil
+            if player.isPlayingLiveStream(key: preview.path, mode: tvMode) {
+                player.setMuted(audioID != tuner.id)
+                player.updateStatus()
+                continue
+            }
             do {
+                let profile = try await selectedProfile(api: api)
+                guard token == generation, revision == playbackRevision, !paused, connected, !Task.isCancelled else { return }
+                if let source = htspSource(api: api, profile: profile, timeshift: tvMode, preview: preview,
+                                           channel: channel(for: tuner), channels: channels) {
+                    player.start(url: try api.streamURL(for: preview), key: preview.path, tvTimeshift: tvMode, server: source,
+                                 ticket: { try await api.ticketURL(for: preview) })
+                    player.setMuted(audioID != tuner.id)
+                    player.updateStatus()
+                    continue
+                }
+                guard profile?.http != false else { throw AppError.message("streamProfileRequiresChannel") }
                 let streamURL: URL
                 if let ticket = tickets[preview.path], Date().timeIntervalSince(ticket.date) < 90 {
                     streamURL = ticket.url
                 } else {
-                    streamURL = try await api.ticketURL(for: preview)
+                    streamURL = try await api.ticketURL(for: preview, selectedProfile: profile?.id)
                     guard token == generation, revision == playbackRevision, !paused, connected, !Task.isCancelled else { return }
                     tickets[preview.path] = (streamURL, Date())
                 }
                 guard let currentTuner = tuners.first(where: { $0.id == tuner.id }), self.preview(for: currentTuner)?.path == preview.path else { continue }
-                player.start(url: streamURL, key: preview.path)
+                player.start(url: streamURL, key: preview.path, tvTimeshift: tvMode)
                 player.setMuted(audioID != tuner.id)
                 player.updateStatus()
             } catch {

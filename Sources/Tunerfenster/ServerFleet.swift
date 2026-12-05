@@ -2,16 +2,42 @@ import Combine
 import Foundation
 
 struct ServerProfile: Codable, Equatable, Identifiable, Sendable {
+    struct ExternalAddress: Codable, Equatable, Sendable {
+        let address: String
+        let username: String
+        let auth: String
+        let streamingProfile: String?
+
+        init(_ connection: Connection) {
+            address = connection.address
+            username = connection.username
+            auth = connection.auth
+            streamingProfile = connection.streamingProfile
+        }
+
+        func connection() -> Connection {
+            Connection(address: address, username: username, password: Keychain.load(account: address + "|" + username),
+                       auth: auth, streamingProfile: streamingProfile, remoteAccess: true)
+        }
+    }
+
     var id: String
     var name: String
     var address: String
     var username: String
     var auth: String
+    var streamingProfile: String?
     var timeZoneID: String?
+    var remoteAccess: Bool?
+    var externalAddress: ExternalAddress?
 
-    init(id: String = UUID().uuidString, name: String = "", connection: Connection, timeZoneID: String? = nil) {
+    init(id: String = UUID().uuidString, name: String = "", connection: Connection, timeZoneID: String? = nil,
+         externalConnection: Connection? = nil) {
         self.id = id; self.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         self.timeZoneID = timeZoneID
+        self.streamingProfile = connection.streamingProfile
+        self.remoteAccess = connection.remoteAccess
+        externalAddress = externalConnection.map(ExternalAddress.init)
         address = connection.address; username = connection.username; auth = connection.auth
     }
 
@@ -24,7 +50,12 @@ struct ServerProfile: Codable, Equatable, Identifiable, Sendable {
 
     func connection() -> Connection {
         Connection(address: address, username: username,
-                   password: Keychain.load(account: address + "|" + username), auth: auth)
+                   password: Keychain.load(account: address + "|" + username), auth: auth, streamingProfile: streamingProfile,
+                   remoteAccess: remoteAccess)
+    }
+
+    func matches(_ connection: Connection) -> Bool {
+        address == connection.address && username == connection.username
     }
 }
 
@@ -74,7 +105,11 @@ final class ServerFleet: ObservableObject {
     var active: Monitor { nodes.first { $0.id == activeID }?.monitor ?? nodes[0].monitor }
     var activeNode: Node { nodes.first { $0.id == activeID } ?? nodes[0] }
     var hasMultipleServers: Bool { nodes.count > 1 }
-    var tiles: [Tile] { nodes.flatMap { node in node.monitor.tuners.map { Tile(server: node, tuner: $0) } } }
+    var tiles: [Tile] {
+        nodes.filter { !$0.monitor.connection.isRemote }.flatMap { node in
+            node.monitor.tunersByDisplayedInput.map { Tile(server: node, tuner: $0) }
+        }
+    }
     var guideTile: Tile? {
         guard active.viewingMode == .epg else { return nil }
         return nodes.lazy.compactMap { node in
@@ -154,12 +189,14 @@ final class ServerFleet: ObservableObject {
     func start() {
         guard !started else { return }
         started = true
-        active.start { [weak self] initial in self?.loadProfiles(current: initial) }
+        active.start(restoreProfile: { [store] current in
+            store.load().first { $0.matches(current) }
+        }) { [weak self] initial in self?.loadProfiles(current: initial) }
     }
 
     private func loadProfiles(current: Connection) {
         var profiles = store.load()
-        let existing = profiles.first { $0.address == current.address && $0.username == current.username }
+        let existing = profiles.first { $0.matches(current) }
         let selected = existing ?? ServerProfile(connection: current)
         if existing == nil { profiles.insert(selected, at: 0); store.save(profiles) }
         let primary = active
@@ -172,11 +209,13 @@ final class ServerFleet: ObservableObject {
             observe(node)
             guard node.id != selected.id else { continue }
             let profile = node.profile, monitor = node.monitor
-            monitor.suspendPreviews(primary.viewingMode != .mosaic)
+            monitor.suspendPreviews(primary.viewingMode != .mosaic || profile.remoteAccess == true)
             Task { [weak self, weak monitor] in
-                let connection = await Task.detached(priority: .userInitiated) { profile.connection() }.value
+                let addresses = await Task.detached(priority: .userInitiated) {
+                    (profile.connection(), profile.externalAddress?.connection())
+                }.value
                 guard let self, let monitor, self.nodes.contains(where: { $0.id == profile.id && $0.monitor === monitor }) else { return }
-                monitor.start(initialConnection: connection, forceMosaic: true)
+                monitor.start(initialConnection: addresses.0, externalConnection: addresses.1, forceMosaic: true)
             }
         }
         ready = true
@@ -186,13 +225,16 @@ final class ServerFleet: ObservableObject {
         var subscriptions = Set<AnyCancellable>()
         let serverID = node.id
         node.monitor.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &subscriptions)
+        node.monitor.$connection.dropFirst().sink { [weak self] _ in
+            DispatchQueue.main.async { [weak self] in self?.updateInactivePreviews() }
+        }.store(in: &subscriptions)
         node.monitor.$audioID.dropFirst().sink { [weak self, weak monitor = node.monitor] id in
             guard id != nil, let self, let monitor else { return }
             self.lastAudibleServerID = serverID
             DispatchQueue.main.async { [weak self, weak monitor] in
                 guard let self, let monitor, monitor.audioID != nil else { return }
                 for other in self.nodes where other.monitor !== monitor {
-                    if let audio = other.monitor.audioID { other.monitor.toggleAudio(audio) }
+                    other.monitor.muteLiveAudio()
                 }
             }
         }.store(in: &subscriptions)
@@ -200,6 +242,7 @@ final class ServerFleet: ObservableObject {
     }
 
     func setMode(_ mode: ViewingMode, tvTunerID: String? = nil) {
+        guard active.supportedViewingModes.contains(mode) else { return }
         if mode != .tv || active.viewingMode != .tv { guideReturnServerID = nil }
         if mode == .epg && active.viewingMode != .epg {
             let audible = nodes.lazy.compactMap { node -> Tile? in
@@ -212,11 +255,11 @@ final class ServerFleet: ObservableObject {
                 active.tuners.first(where: { $0.id == id && active.preview(for: $0) != nil })
                     .map { Tile(server: activeNode, tuner: $0) }
             } : nil
-            let retained = audible ?? television
+            let retained = television ?? audible
             for node in nodes { node.monitor.setGuidePreview(node.id == retained?.server.id ? retained?.tuner.id : nil) }
         }
         active.setViewingMode(mode, tvTunerID: tvTunerID)
-        for node in nodes where node.id != activeID { node.monitor.suspendPreviews(mode != .mosaic) }
+        updateInactivePreviews()
         if mode != .epg {
             for node in nodes { node.monitor.setGuidePreview(nil) }
         }
@@ -224,17 +267,22 @@ final class ServerFleet: ObservableObject {
 
     func activate(_ id: String) {
         guard ready, id != activeID, let target = nodes.first(where: { $0.id == id }),
-              target.monitor.connection.address == target.profile.address,
-              target.monitor.connection.username == target.profile.username else { return }
+              target.profile.matches(target.monitor.configuredConnection) else { return }
         let old = active, mode = old.viewingMode
-        let retainedGuidePreview = mode == .epg ? old.guidePreviewID : nil
-        if mode == .mosaic { old.focus(nil) } else { old.setViewingMode(.mosaic) }
-        if mode == .epg { old.setGuidePreview(retainedGuidePreview) }
+        if mode == .mosaic { old.focus(nil) }
+        else { old.setViewingMode(.mosaic, preservingGuidePreview: mode == .epg) }
         activeID = id
         target.monitor.suspendPreviews(false)
         if target.monitor.viewingMode != mode { target.monitor.setViewingMode(mode) }
-        persistSelection(target.monitor.connection)
-        for node in nodes where node.id != id { node.monitor.suspendPreviews(mode != .mosaic) }
+        persistSelection(target.monitor.configuredConnection)
+        updateInactivePreviews()
+    }
+
+    private func updateInactivePreviews() {
+        for node in nodes where node.id != activeID {
+            node.monitor.suspendPreviews(active.viewingMode != .mosaic || node.profile.remoteAccess == true ||
+                                         node.monitor.connection.isRemote)
+        }
     }
 
     func focus(_ tile: Tile) {
@@ -243,7 +291,31 @@ final class ServerFleet: ObservableObject {
         active.focus(tile.tuner.id)
     }
 
+    func openInTV(_ tile: Tile) {
+        activate(tile.server.id)
+        guard activeID == tile.server.id else { return }
+        setMode(.tv, tvTunerID: tile.tuner.id)
+    }
+
+    func watch(_ reminder: ProgrammeReminder) -> Bool {
+        guard ready, let node = nodes.first(where: { $0.id == reminder.serverID }),
+              node.monitor.connected,
+              let channel = node.monitor.channels.first(where: { $0.uuid == reminder.channelID && $0.enabled != false }),
+              ChannelPlayback.target(channel: channel, tuners: node.monitor.tuners, choices: node.monitor.choices,
+                                     preferredID: node.monitor.focusedID) != nil else { return false }
+        activate(node.id)
+        guard activeID == node.id else { return false }
+        if active.paused { togglePause() }
+        setMode(.tv)
+        active.playTVChannel(channel)
+        return true
+    }
+
     func togglePause() {
+        if active.viewingMode == .tv, !active.paused {
+            if let id = active.focusedID { active.player(for: id).toggleTimeshiftPause() }
+            return
+        }
         globalPaused = !active.paused
         for node in nodes where node.monitor.paused != globalPaused { node.monitor.togglePause() }
     }
@@ -265,16 +337,19 @@ final class ServerFleet: ObservableObject {
 
     func followAll() { nodes.forEach { $0.monitor.followAll() } }
     func occupyAll() { nodes.forEach { $0.monitor.occupyAllTuners() } }
+    func setTimeshiftMode(_ mode: TimeshiftMode) { nodes.forEach { $0.monitor.setTimeshiftMode(mode) } }
     func setPollingSeconds(_ seconds: Int) { nodes.forEach { $0.monitor.setPollingSeconds(seconds) } }
     func refreshAll() {
         for node in nodes { Task { await node.monitor.refresh(reloadCatalog: true) } }
     }
 
-    func save(id: String?, name: String, connection: Connection, timeZoneID: String?) throws {
+    func save(id: String?, name: String, connection: Connection, timeZoneID: String?,
+              externalConnection: Connection? = nil) throws {
         guard ready else { throw AppError.message("serversLoading") }
-        guard connection.baseURL != nil, ["digest", "basic", "none"].contains(connection.auth) else {
-            throw AppError.message("invalidAddressInput")
+        guard connection.isValid else {
+            throw AppError.message(connection.isRemote ? "remoteConnectionRequired" : "invalidAddressInput")
         }
+        guard connection.acceptsExternal(externalConnection) else { throw AppError.message("invalidExternalAddress") }
         let scope = SelectionStore.scope(for: connection)
         guard !nodes.contains(where: { node in
             let saved = Connection(address: node.profile.address, username: node.profile.username, password: "", auth: node.profile.auth)
@@ -282,20 +357,25 @@ final class ServerFleet: ObservableObject {
         }) else {
             throw AppError.message("duplicateServer")
         }
-        if UserDefaults.standard.string(forKey: "serverAddress") == nil, active.connection.baseURL != nil {
-            try active.connection.save()
+        if UserDefaults.standard.string(forKey: "serverAddress") == nil, active.configuredConnection.baseURL != nil {
+            try active.configuredConnection.save()
         }
         if let id, let index = nodes.firstIndex(where: { $0.id == id }) {
             let node = nodes[index]
-            if connection != node.monitor.connection { try node.monitor.apply(connection, asCurrent: id == activeID) }
-            nodes[index].profile = ServerProfile(id: id, name: name, connection: connection, timeZoneID: timeZoneID)
+            if connection != node.monitor.configuredConnection || externalConnection != node.monitor.externalConnection {
+                try node.monitor.apply(connection, externalConnection: externalConnection, asCurrent: id == activeID)
+            }
+            nodes[index].profile = ServerProfile(id: id, name: name, connection: connection, timeZoneID: timeZoneID,
+                                                 externalConnection: externalConnection)
         } else {
-            try Keychain.save(password: connection.password, account: connection.address + "|" + connection.username)
-            let node = Node(profile: ServerProfile(name: name, connection: connection, timeZoneID: timeZoneID), monitor: Monitor())
+            try externalConnection?.savePassword()
+            try connection.savePassword()
+            let node = Node(profile: ServerProfile(name: name, connection: connection, timeZoneID: timeZoneID,
+                                                   externalConnection: externalConnection), monitor: Monitor())
             nodes.append(node); observe(node)
-            node.monitor.suspendPreviews(active.viewingMode != .mosaic)
+            node.monitor.suspendPreviews(active.viewingMode != .mosaic || connection.isRemote)
             if globalPaused { node.monitor.togglePause() }
-            node.monitor.start(initialConnection: connection, forceMosaic: true)
+            node.monitor.start(initialConnection: connection, externalConnection: externalConnection, forceMosaic: true)
         }
         store.save(nodes.map(\.profile))
     }
@@ -306,6 +386,7 @@ final class ServerFleet: ObservableObject {
         guard activeID != id else { return }
         let node = nodes.remove(at: index)
         observers[id] = nil
+        ProgrammeReminders.shared.removeServer(id)
         node.monitor.shutdown()
         store.save(nodes.map(\.profile))
     }
@@ -319,7 +400,7 @@ final class ServerFleet: ObservableObject {
 
 struct ChannelPlayback {
     static func target(channel: Channel, tuners: [Tuner], choices: [StreamChoice], preferredID: String?) -> (Tuner, StreamChoice)? {
-        let available = choices.filter { $0.mapped && (channel.services ?? []).contains($0.id) }
+        let available = choices.filter { $0.mapped && $0.plays(channel) }
         let ordered = tuners.sorted {
             if ($0.id == preferredID) != ($1.id == preferredID) { return $0.id == preferredID }
             return ($0.input.subs ?? 0) < ($1.input.subs ?? 0)
