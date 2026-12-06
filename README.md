@@ -28,7 +28,7 @@ Updates keep your settings. The app starts muted.
 For live TV and the programme guide away from home, add an external HTTPS
 address to your server settings. Tunerfenster tries the internal address first
 and switches automatically when connectivity changes. See the
-[remote access setup](docs/REMOTE_ACCESS.md#english) for TVHeadend and Apache.
+[remote access setup](docs/REMOTE_ACCESS.md) for TVHeadend and Apache.
 
 ## Screenshots
 
@@ -294,7 +294,7 @@ access. Tunerfenster supports Digest, Basic and connections without
 authentication.
 
 Remote access uses a separate account with live streaming and programme guide
-permissions. See the [remote access setup](docs/REMOTE_ACCESS.md#english).
+permissions. See the [remote access setup](docs/REMOTE_ACCESS.md).
 
 Recording also needs TVHeadend's **Video Recorder → Basic** permission.
 TVHeadend stores the recordings and keeps recording if you change channels or

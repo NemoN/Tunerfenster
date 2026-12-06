@@ -26,7 +26,7 @@ Deine Einstellungen bleiben bei Updates erhalten. Die App startet stumm.
 Für Live-TV und den Programmführer unterwegs kannst du in den
 Servereinstellungen eine externe HTTPS-Adresse hinterlegen. Tunerfenster
 versucht zuerst die interne Adresse und wechselt bei Bedarf automatisch.
-Die [Anleitung zum Fernzugriff](docs/REMOTE_ACCESS.md#deutsch) zeigt die
+Die [Anleitung zum Fernzugriff](docs/REMOTE_ACCESS.de.md) zeigt die
 Einrichtung mit TVHeadend und Apache.
 
 ## Screenshots
@@ -332,7 +332,7 @@ unterstützt Digest, Basic und Verbindungen ohne Anmeldung.
 
 Für den Fernzugriff kannst du ein separates Konto für Live-TV und den
 Programmführer anlegen. Die Schritte stehen in der
-[Anleitung zum Fernzugriff](docs/REMOTE_ACCESS.md#deutsch).
+[Anleitung zum Fernzugriff](docs/REMOTE_ACCESS.de.md).
 
 Für Aufnahmen ist zusätzlich **Video Recorder → Basic** nötig. TVHeadend
 speichert die Aufnahmen auf dem Server und nimmt weiter auf, wenn du den

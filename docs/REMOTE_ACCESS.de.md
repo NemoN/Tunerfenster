@@ -1,0 +1,65 @@
+# Fernzugriff
+
+[English](REMOTE_ACCESS.md)
+
+## Netzwerk und Server
+
+- Apache und TVHeadend laufen im Beispiel auf demselben Linux-Host. `tv.example.com` und die Zertifikatspfade anpassen.
+- **DNS und Firewall** – AAAA für IPv6, optional A für IPv4 oder CNAME auf einen DynDNS-Namen. TCP 8443 für Apache freigeben (alternativ 443, Portangaben entsprechend anpassen). Die TVHeadend-Ports 9981 und 9982 bleiben intern.
+- **TLS** – Vertrauenswürdiges Zertifikat für den öffentlichen Hostnamen automatisch erneuern. [HTTP-01](https://letsencrypt.org/docs/challenge-types/) benötigt zusätzlich TCP 80.
+- **TVHeadend-Konto** – Separates Konto mit Passwort und Digest anlegen. Zugriff auf die Apache-Quelladresse `127.0.0.2/32` begrenzen. Nur **Weboberfläche** und **Streaming → Basic** erlauben, auch in überlappenden Zugriffsregeln.
+- **Streamingprofil** – HTTP-Profil für das Konto freigeben. Standard in Tunerfenster ist `h264-nvenc`. Das Profil setzt einen Server mit NVENC voraus. H.264/AAC-Bitrate an den Upload anpassen. MPEG-TS unterstützt lokales Timeshift, Matroska nur Live-TV.
+- **Apache** – `ssl`, `headers`, `proxy`, `proxy_http` und `rewrite` aktivieren. `Listen 8443` setzen. Im [VirtualHost](#apache) die Platzhalter durch Profil-IDs ersetzen (`key` aus `/api/profile/list` für das Fernkonto). Bei einem Profil reicht dessen ID. Vor dem Neuladen `apachectl configtest` ausführen.
+
+## Tunerfenster
+
+1. **Einstellungen → Server** öffnen. Interne Adresse eintragen, z. B. `http://tvheadend.home.arpa:9981`.
+2. **Externe Adresse hinterlegen** aktivieren. `https://tv.example.com:8443`, Fernkonto und Passwort eintragen. **Digest** und das freigegebene Profil wählen. Speichern.
+3. Im Heimnetz einen Sender starten. Auf einen Mobilfunk-Hotspot wechseln und die externe Wiedergabe sowie den EPG prüfen. Zurück im Heimnetz muss derselbe Sender wieder über die interne Adresse laufen.
+
+Ohne gültige Anmeldung muss der EPG-Zugriff scheitern. Ungültige Streamtickets sowie Admin- und Aufnahmepfade müssen gesperrt sein.
+
+Bei rein externem Zugriff die HTTPS-URL als Serveradresse eintragen und **Fernzugriff** aktivieren.
+
+## Apache
+
+```apache
+Define TVH_REMOTE_PROFILES "(?:PROFILE_ID_1|PROFILE_ID_2)"
+<VirtualHost *:8443>
+    ServerName tv.example.com
+    SSLEngine on
+    SSLCertificateFile /etc/letsencrypt/live/tv.example.com/fullchain.pem
+    SSLCertificateKeyFile /etc/letsencrypt/live/tv.example.com/privkey.pem
+
+    CustomLog /var/log/apache2/tvheadend-access.log "%a %t \"%m %U %H\" %>s %B"
+    Header always set Cache-Control "private, no-store"
+    ProxyRequests Off
+    ProxyPreserveHost On
+    ProxyAddHeaders Off
+    ProxySourceAddress 127.0.0.2
+    ProxyTimeout 45
+    ProxyPassReverse / http://127.0.0.1:9981/
+    RequestHeader unset Forwarded
+    RequestHeader unset X-Forwarded-For
+    RequestHeader unset X-Forwarded-Host
+    RequestHeader set X-Forwarded-Proto https
+
+    RewriteEngine On
+    RewriteCond %{REQUEST_METHOD} !^(GET|HEAD)$
+    RewriteRule ^ - [F,END]
+
+    RewriteRule "^(/api/(?:channel/grid|channeltag/list|epg/events/(?:grid|load|alternative)|profile/list|serverinfo)|/imagecache/[0-9]+)$" "http://127.0.0.1:9981$1" [P,END]
+
+    RewriteCond %{QUERY_STRING} "^profile=${TVH_REMOTE_PROFILES}$"
+    RewriteRule "^(/play/ticket/stream/channel/[0-9a-f]{32})$" "http://127.0.0.1:9981$1" [P,END]
+
+    RewriteCond %{QUERY_STRING} "^ticket=[A-Za-z0-9_-]+&profile=${TVH_REMOTE_PROFILES}&weight=1$"
+    RewriteRule "^(/stream/channel/[0-9a-f]{32})$" "http://127.0.0.1:9981$1" [P,END]
+
+    RewriteRule ^ - [F,END]
+</VirtualHost>
+Undefine TVH_REMOTE_PROFILES
+```
+
+[TVHeadend-Dokumentation zum Reverse Proxy](https://docs.tvheadend.org/documentation/https-access-via-reverse-proxy) ·
+[Apache-Dokumentation zu mod_proxy](https://httpd.apache.org/docs/2.4/mod/mod_proxy.html)
