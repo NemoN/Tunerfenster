@@ -13,13 +13,23 @@
 
 ## Tunerfenster settings
 
-1. Open **Settings → Server**. Enter the internal URL, e.g. `http://tvheadend.home.arpa:9981`.
-2. Enable **Add an external address**. Enter `https://tv.example.com:8443` and the remote account’s credentials. Select **Digest** and the allowed profile. Save.
+1. Under **Settings → Server → Access**, select **Prefer internal, fall back to external**. Under **Internal address**, enter the local credentials and LAN URL, e.g. `http://tvheadend.home.arpa:9981`.
+2. Under **External address**, enter `https://tv.example.com:8443` and the remote account’s credentials. Select **Digest** and the allowed profile. Save.
 3. Play a channel on the home network. Switch to a mobile hotspot and check playback and the EPG. Reconnect to the home network and verify that the same channel switches back to the internal address.
 
 Verify that EPG access requires valid credentials and that invalid stream tickets, admin paths and DVR paths are rejected.
 
-For external-only access, enter the HTTPS URL as the server address and enable **Remote access**.
+For external-only access, select **External only** and fill in **External address**.
+
+## Adaptive bitrate with HLS (optional)
+
+- The Linux host needs Python 3.8 or later, FFmpeg with `h264_nvenc` and an NVIDIA driver. The GPU must support three simultaneous H.264 encoders in addition to the TVHeadend profile.
+- Copy [gateway.py](../server/hls/gateway.py) and [apache-hls.conf](../server/hls/apache-hls.conf) to `/usr/local/lib/tunerfenster-hls/`. Install the [systemd unit](../server/hls/tunerfenster-hls.service) in `/etc/systemd/system/`. In `/etc/tunerfenster-hls.conf`, set `TVH_PROFILE_ID=PROFILE_UUID` to the UUID of the allowed NVENC profile.
+- In the HTTPS VirtualHost, add `Define TVH_HLS_PROFILE PROFILE_UUID` and `Include /usr/local/lib/tunerfenster-hls/apache-hls.conf` immediately after `RewriteEngine On`. Use the same UUID in both configurations.
+- Run `systemctl daemon-reload` and `systemctl enable --now tunerfenster-hls`. Reload Apache after `apachectl configtest` succeeds. Keep port 18781 on loopback. Omit query strings from access logs because they contain stream tickets or session keys.
+- Under **External address → Streaming profile**, choose **Default (h264-nvenc)**. With HLS, the player switches between 240p, 360p and 576p as throughput changes. HLS carries the first audio track in stereo and supports live playback only in Tunerfenster. Selecting a TVHeadend profile explicitly uses the direct stream.
+
+Verify playback from another network. In the Apache access log, successful requests for `/hls/q0-*.ts`, `/hls/q1-*.ts` and `/hls/q2-*.ts` identify 240p, 360p and 576p respectively. On a slower connection, the player should request a lower rendition and switch back up when throughput recovers.
 
 ## Apache
 

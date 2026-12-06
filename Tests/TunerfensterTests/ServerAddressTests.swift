@@ -61,6 +61,33 @@ final class ServerAddressTests: XCTestCase {
         XCTAssertEqual(AddressURLProtocol.readInternalCatalog(), false)
     }
 
+    func testAccessModeKeepsCredentialsAndProfilesWithTheirAddress() {
+        var local = internalAddress
+        local.streamingProfile = "local-profile"
+        var remote = externalAddress
+        remote.streamingProfile = "remote-profile"
+        var draft = ServerConnectionDraft(primary: local, external: remote)
+        XCTAssertEqual(draft.mode, .automatic)
+        draft.mode = .externalOnly
+        XCTAssertEqual(draft.primary, remote)
+        XCTAssertNil(draft.fallback)
+        draft.mode = .internalOnly
+        XCTAssertEqual(draft.primary, local)
+        XCTAssertNil(draft.fallback)
+        draft.mode = .automatic
+        XCTAssertEqual(draft.primary, local)
+        XCTAssertEqual(draft.fallback, remote)
+
+        let externalOnly = ServerConnectionDraft(primary: remote)
+        XCTAssertEqual(externalOnly.mode, .externalOnly)
+        XCTAssertEqual(externalOnly.primary, remote)
+        XCTAssertTrue(externalOnly.local.password.isEmpty)
+        let internalOnly = ServerConnectionDraft(primary: local)
+        XCTAssertEqual(internalOnly.mode, .internalOnly)
+        XCTAssertTrue(internalOnly.remote.password.isEmpty)
+        XCTAssertTrue(internalOnly.remote.isRemote)
+    }
+
     func testExternalAddressRequiresHTTPSCredentialsAndAnotherAddress() {
         XCTAssertTrue(internalAddress.acceptsExternal(externalAddress))
         var invalid = externalAddress

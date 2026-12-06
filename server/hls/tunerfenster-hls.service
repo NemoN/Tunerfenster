@@ -1,0 +1,19 @@
+[Unit]
+Description=Tunerfenster adaptive live streaming
+After=network.target tvheadend.service
+
+[Service]
+DynamicUser=yes
+RuntimeDirectory=tunerfenster-hls
+Environment=TMPDIR=/run/tunerfenster-hls
+EnvironmentFile=/etc/tunerfenster-hls.conf
+ExecStart=/usr/bin/python3 /usr/local/lib/tunerfenster-hls/gateway.py
+Restart=on-failure
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

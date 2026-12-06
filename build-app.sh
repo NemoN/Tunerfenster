@@ -25,6 +25,10 @@ trap 'rm -rf "$staging_dir"' EXIT
 staged_app="$staging_dir/Tunerfenster.app"
 mkdir -p "$staged_app/Contents/MacOS" "$staged_app/Contents/Resources"
 cp "$bin_dir/Tunerfenster" "$staged_app/Contents/MacOS/Tunerfenster"
+if [ "$SIGNING_MODE" = release ]; then
+    # Local debug symbols contain absolute checkout paths. Strip the distribution copy before signing.
+    /usr/bin/strip -S -x "$staged_app/Contents/MacOS/Tunerfenster"
+fi
 ditto "$bin_dir/Tunerfenster_Tunerfenster.bundle" "$staged_app/Contents/Resources/Tunerfenster_Tunerfenster.bundle"
 for language in en de; do
     ditto "Sources/Tunerfenster/Resources/$language.lproj" "$staged_app/Contents/Resources/$language.lproj"
@@ -36,10 +40,10 @@ app = pathlib.Path(sys.argv[1])
 info = {
     'CFBundleName': 'Tunerfenster', 'CFBundleDisplayName': 'Tunerfenster',
     'CFBundleIdentifier': 'de.local.Tunerfenster', 'CFBundleExecutable': 'Tunerfenster',
-    'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '3.1.0',
+    'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '3.2.0',
     'CFBundleDevelopmentRegion': 'en', 'CFBundleLocalizations': ['en', 'de'],
     'CFBundleIconFile': 'AppIcon',
-    'CFBundleVersion': '18', 'LSMinimumSystemVersion': '14.0',
+    'CFBundleVersion': '19', 'LSMinimumSystemVersion': '14.0',
     'NSPrincipalClass': 'NSApplication', 'NSHighResolutionCapable': True,
     'NSLocalNetworkUsageDescription': 'Tunerfenster liest den Status deines TVHeadend-Servers und zeigt laufende TV-Streams im lokalen Netzwerk.',
     'NSAppTransportSecurity': {'NSAllowsArbitraryLoads': True},

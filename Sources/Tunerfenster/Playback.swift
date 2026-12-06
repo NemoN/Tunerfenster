@@ -98,6 +98,9 @@ final class VLC: @unchecked Sendable {
         selectAudioTrack = try bind("libvlc_audio_set_track", (@convention(c) (VLCRef?, Int32) -> Int32).self)
         selectSubtitleTrack = try bind("libvlc_video_set_spu", (@convention(c) (VLCRef?, Int32) -> Int32).self)
         var arguments = ["--quiet", "--no-interact", "--keystore=memory", "--no-video-title-show", "--no-video-on-top", "--no-osd", "--avcodec-hw=videotoolbox", "--no-media-library", "--no-sub-autodetect-file"]
+        // A live playlist has a short window. Select the rendition by measured throughput
+        // before a slow connection falls behind the oldest available segment.
+        arguments.append("--adaptive-logic=rate")
         // VLCKit also auto-saves when a player stops. The read-only config
         // target makes that path return before taking a nested config lock.
         arguments += ["--ignore-config", "--config=/dev/fd"]
@@ -107,7 +110,7 @@ final class VLC: @unchecked Sendable {
         // keeping hardware video decoding and native DVB subtitles first.
         arguments.append("--codec=ffmpeghw,videotoolbox,dvbsub,ffmpeg,any")
         #endif
-        if ProcessInfo.processInfo.arguments.contains("--check-playback") {
+        if ProcessInfo.processInfo.arguments.contains("--check-playback") || ProcessInfo.processInfo.arguments.contains("--check-remote-hls") {
             arguments += ["--vout=dummy", "--aout=dummy", "--avcodec-hw=none"]
         }
         let strings = arguments.map { strdup($0) }
@@ -299,6 +302,16 @@ final class Playback: ObservableObject, LiveTeletextTarget {
         guard let defaultAudioTrack else { return false }
         return selectedAudioTrack != defaultAudioTrack
     }
+    private var adaptiveMaster: URL?
+
+    private func closeAdaptiveStream() {
+        guard let master = adaptiveMaster else { return }
+        adaptiveMaster = nil
+        var request = URLRequest(url: master, timeoutInterval: 4)
+        request.httpMethod = "DELETE"
+        URLSession.shared.dataTask(with: request).resume()
+    }
+
     private var timeshiftStream: TimeshiftStream?
     private var timeshiftReader: (any LiveInputReader)?
     private var serverTimeshift: HTSPTimeshift?
@@ -367,6 +380,7 @@ final class Playback: ObservableObject, LiveTeletextTarget {
     private var networkSample: (revision: UUID, counter: StreamThroughputSampler.Counter)?
     private var lastStart = Date.distantPast
     private var muted = true
+    private var bufferingWatch = PlaybackBufferingWatch()
     private var retryDelay: TimeInterval = 6
     private let preferences: UserDefaults
 
@@ -381,15 +395,23 @@ final class Playback: ObservableObject, LiveTeletextTarget {
         } catch { statusMessage = .wrapping(error) }
     }
 
+    func needsStart(key: String, mode: TimeshiftMode?) -> Bool {
+        guard let handle else { return false }
+        if current != key || tvTimeshiftMode != mode { return true }
+        if seekingTimeshift || timeshiftPausedAt != nil || serverTimeshift != nil && timeshiftReader == nil { return false }
+        let state = handle.api.state(handle.pointer)
+        let stalled = bufferingWatch.observe(state: state, now: ProcessInfo.processInfo.systemUptime)
+        return (stalled || [0, 5, 6, 7].contains(state)) && Date().timeIntervalSince(lastStart) > retryDelay
+    }
+
     func start(url: URL, key: String, resumeAt: Double = 0, tvTimeshift: TimeshiftMode? = nil,
                server: HTSPChannel? = nil, ticket: (@MainActor () async throws -> URL)? = nil) {
         guard let handle else { return }
+        guard needsStart(key: key, mode: tvTimeshift) else { updateStatus(); return }
         let changed = current != key || tvTimeshift != tvTimeshiftMode
-        if !changed, seekingTimeshift || serverTimeshift != nil && timeshiftReader == nil { return }
-        let state = handle.api.state(handle.pointer)
-        let stalled = [0, 5, 6, 7].contains(state) || Date().timeIntervalSince(lastStart) > 20 && [1, 2].contains(state)
-        guard changed || stalled && Date().timeIntervalSince(lastStart) > retryDelay else { updateStatus(); return }
+        bufferingWatch = PlaybackBufferingWatch()
         retryDelay = changed ? 6 : min(60, retryDelay * 2)
+        closeAdaptiveStream()
         resetTimeshift()
         tvTimeshiftMode = tvTimeshift
         streamTimeshiftMode = tvTimeshift
@@ -470,6 +492,13 @@ final class Playback: ObservableObject, LiveTeletextTarget {
 
     private func startHTTP(url: URL, mode: TimeshiftMode?, localLimits: LocalTimeshiftLimits,
                            ticket: (@MainActor () async throws -> URL)?) {
+        if url.lastPathComponent == "master.m3u8", url.scheme == "https",
+           url.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent == "hls" {
+            adaptiveMaster = url
+            liveOnly = true
+            playMedia(url: url, reader: nil)
+            return
+        }
         let bufferLocally = mode?.allowsClient == true
         liveOnly = mode == .server
         guard bufferLocally || ticket != nil else { playMedia(url: url, reader: nil); return }
@@ -677,6 +706,7 @@ final class Playback: ObservableObject, LiveTeletextTarget {
 
     func stop() {
         guard current != nil else { return }
+        closeAdaptiveStream()
         resetTimeshift()
         resetTeletext()
         current = nil
@@ -892,6 +922,8 @@ final class Playback: ObservableObject, LiveTeletextTarget {
     func updateStatus() {
         guard current != nil, let handle else { return }
         let state = handle.api.state(handle.pointer)
+        bufferingWatch.observe(state: state, now: ProcessInfo.processInfo.systemUptime)
+        if state == 3 { retryDelay = 6 }
         var width: UInt32 = 0, height: UInt32 = 0
         _ = handle.api.videoSize(handle.pointer, 0, &width, &height)
         hasVideo = width > 0 && height > 0
@@ -912,6 +944,22 @@ final class Playback: ObservableObject, LiveTeletextTarget {
         case 7: statusMessage = .message("playbackFailed")
         default: statusMessage = .message("playbackBuffering")
         }
+    }
+}
+
+/// A short rebuffer can happen at any point in a healthy live stream.
+struct PlaybackBufferingWatch {
+    private var began: TimeInterval?
+
+    @discardableResult
+    mutating func observe(state: Int32, now: TimeInterval) -> Bool {
+        guard state == 1 || state == 2 else { // libVLC Opening / Buffering
+            began = nil
+            return false
+        }
+        let start = began ?? now
+        began = start
+        return now - start >= 20
     }
 }
 

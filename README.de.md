@@ -26,6 +26,8 @@ Deine Einstellungen bleiben bei Updates erhalten. Die App startet stumm.
 Für Live-TV und den Programmführer unterwegs kannst du in den
 Servereinstellungen eine externe HTTPS-Adresse hinterlegen. Tunerfenster
 versucht zuerst die interne Adresse und wechselt bei Bedarf automatisch.
+Mit dem optionalen HLS-Gateway passt **Standard (h264-nvenc)** das Livebild
+zwischen 240p, 360p und 576p an die verfügbare Bandbreite an.
 Die [Anleitung zum Fernzugriff](docs/REMOTE_ACCESS.de.md) zeigt die
 Einrichtung mit TVHeadend und Apache.
 
@@ -346,7 +348,7 @@ App ein; ein MCP-Server ist dafür nicht nötig.
 ## Selbst bauen
 
 Zum Bauen brauchst du Xcode oder die Command Line Tools mit dem macOS-26-SDK
-oder neuer. Version 3.1.0 wurde mit Xcode 27.2 gebaut. Die DMG-Skripte
+oder neuer. Version 3.2.0 wurde mit Xcode 27.2 gebaut. Die DMG-Skripte
 benötigen die `diskutil image`-Befehle von macOS 27.
 
 ```bash

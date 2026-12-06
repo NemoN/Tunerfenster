@@ -259,6 +259,17 @@ final class MonitorTests: XCTestCase {
         XCTAssertThrowsError(try insecureAPI.url(path: "api/channel/grid"))
     }
 
+    func testAdaptiveMasterUsesChannelTicketAndPreservesProxyPrefix() throws {
+        let channel = String(repeating: "a", count: 32)
+        let endpoint = "https://tv.example:8443/tvh/stream/channel/" + channel
+        let expected = try XCTUnwrap(URL(string: endpoint + "?profile=nvenc&weight=1"))
+        let stream = try XCTUnwrap(URL(string: endpoint + "?ticket=TEST&profile=nvenc&weight=1"))
+        XCTAssertEqual(API.adaptiveMasterURL(stream: stream, expected: expected)?.absoluteString,
+                       "https://tv.example:8443/tvh/hls/" + channel + "/master.m3u8?ticket=TEST&profile=nvenc")
+        XCTAssertNil(API.adaptiveMasterURL(stream: expected, expected: expected))
+        XCTAssertNil(API.adaptiveMasterURL(stream: stream, expected: expected.appendingPathComponent("other")))
+    }
+
     func testRemoteStreamingProfileSelectionKeepsExplicitChoiceAndNeverFallsBackToPass() {
         let nvenc = StreamingProfile(id: "nvenc", name: "h264-nvenc", http: true, htsp: false)
         let alternate = StreamingProfile(id: "alternate", name: "H.264", http: true, htsp: false)

@@ -300,7 +300,7 @@ final class API: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         return data
     }
 
-    func ticketURL(for preview: Preview, selectedProfile: String? = nil) async throws -> URL {
+    func ticketURL(for preview: Preview, selectedProfile: String? = nil, preferAdaptive: Bool = false) async throws -> URL {
         let expected = try streamURL(for: preview, selectedProfile: selectedProfile)
         let profile = try profile(for: preview, selected: selectedProfile)
         let requestURL = try url(path: "play/ticket/" + preview.path, query: [URLQueryItem(name: "profile", value: profile)])
@@ -309,7 +309,27 @@ final class API: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
               let playlist = String(data: data, encoding: .utf8) else {
             throw AppError.message("streamNotAuthorized")
         }
-        return try Self.authorizedStreamURL(playlist: playlist, expected: expected)
+        let stream = try Self.authorizedStreamURL(playlist: playlist, expected: expected)
+        if preferAdaptive, connection.isRemote, connection.streamingProfile == nil,
+           response.value(forHTTPHeaderField: "X-Tunerfenster-HLS") == "1",
+           let master = Self.adaptiveMasterURL(stream: stream, expected: expected) {
+            return master
+        }
+        return stream
+    }
+
+    static func adaptiveMasterURL(stream: URL, expected: URL) -> URL? {
+        let channel = expected.lastPathComponent
+        guard channel.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil,
+              stream.scheme == "https", stream.path == expected.path,
+              expected.path.hasSuffix("/stream/channel/" + channel),
+              var parts = URLComponents(url: expected, resolvingAgainstBaseURL: false),
+              let query = URLComponents(url: stream, resolvingAgainstBaseURL: false)?.queryItems,
+              let ticket = query.first(where: { $0.name == "ticket" })?.value,
+              let profile = query.first(where: { $0.name == "profile" })?.value else { return nil }
+        parts.path = String(parts.path.dropLast(("/stream/channel/" + channel).count)) + "/hls/" + channel + "/master.m3u8"
+        parts.queryItems = [.init(name: "ticket", value: ticket), .init(name: "profile", value: profile)]
+        return parts.url
     }
 
     static func authorizedStreamURL(playlist: String, expected: URL) throws -> URL {

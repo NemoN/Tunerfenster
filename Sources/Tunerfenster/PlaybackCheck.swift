@@ -4,6 +4,35 @@ import Darwin
 // An end-to-end release check: use the shipped libVLC, demux a local clip and
 // require decoded audio/video frames. It never reads server credentials or prefs.
 enum PlaybackCheck {
+    /// Reads the remote connection from stdin. Never put credentials or tickets in argv or output.
+    @MainActor static func runAdaptive(channel: String, connection: Connection) async throws {
+        guard connection.isRemote, channel.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil
+        else { throw AppError.message("invalidAddressInput") }
+        let api = API(connection: connection)
+        defer { api.close() }
+        let profiles = try await api.streamingProfiles()
+        guard let profile = StreamingProfile.remoteSelection(id: nil, from: profiles)
+        else { throw AppError.message("remoteProfileRequired") }
+        let preview = Preview(id: 0, title: "", path: "stream/channel/" + channel, sourceState: "")
+        let url = try await api.ticketURL(for: preview, selectedProfile: profile.id, preferAdaptive: true)
+        guard url.lastPathComponent == "master.m3u8" else { throw AppError.message("invalidResponse") }
+        let player = Playback()
+        defer { player.stop() }
+        player.start(url: url, key: preview.path, tvTimeshift: .client)
+        var pictures: UInt32 = 0
+        for second in 1...180 {
+            try await Task.sleep(for: .seconds(1))
+            player.updateStatus()
+            if player.failed || player.ended { throw AppError.message("playbackFailed") }
+            if second.isMultiple(of: 5), let stats = await player.statisticsSnapshot() {
+                print("\(second)s \(stats.width)x\(stats.height) displayed=\(stats.displayedPictures) lost=\(stats.lostPictures) audio=\(stats.playedAudioBuffers)")
+                fflush(stdout)
+                pictures = stats.displayedPictures
+            }
+        }
+        guard pictures > 0 else { throw AppError.message("playbackFailed") }
+    }
+
     static func run(api: VLC, file: URL) throws {
         guard FileManager.default.fileExists(atPath: file.path),
               let media = file.absoluteString.withCString({ api.mediaNew(api.instance, $0) }) else {

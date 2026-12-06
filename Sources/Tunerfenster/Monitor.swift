@@ -18,7 +18,6 @@ private struct InternalCatalog {
     let tunerID: String
     let path: String
     let player: Playback
-    let ticket: URL?
 }
 
 @MainActor
@@ -90,7 +89,6 @@ final class Monitor: ObservableObject {
     private(set) var channels = [Channel]()
     private var catalogDate = Date.distantPast
     private var profileCatalog: (api: API, profiles: [StreamingProfile], expires: Date)?
-    private var tickets = [String: (url: URL, date: Date)]()
     private let selectionStore: SelectionStore
     @Published private var watchedChannels = [String]()
     private var selectionScope: String?
@@ -731,7 +729,7 @@ final class Monitor: ObservableObject {
     }
 
     private func clearServerData() {
-        services = []; channels = []; tuners = []; players = [:]; tickets = [:]
+        services = []; channels = []; tuners = []; players = [:]
         multiplexes = []; choices = []; manual = [:]; savedManual = [:]; subscriptions = []; receptionWarning = nil
         channelIcons.removeAllObjects()
         channelIconRevision += 1
@@ -784,7 +782,6 @@ final class Monitor: ObservableObject {
         choose(choice, for: tuner, focusInTV: viewingMode == .tv)
         if let prepared, prepared.tunerID == tuner.id, prepared.path == choice.preview.path {
             installPlayer(prepared.player, for: tuner.id)
-            if let ticket = prepared.ticket { tickets[prepared.path] = (ticket, Date()) }
             adopted = true
         }
         if playback.audible { setAudio(tuner.id, remember: true) }
@@ -1043,8 +1040,7 @@ final class Monitor: ObservableObject {
                 player.updateStatus()
                 if player.failed || player.ended { break }
                 if player.isPlaying || clock.now >= deadline {
-                    return PreparedPlayback(tunerID: tuner.id, path: preview.path, player: player,
-                                            ticket: source == nil ? url : nil)
+                    return PreparedPlayback(tunerID: tuner.id, path: preview.path, player: player)
                 }
                 try? await Task.sleep(for: .milliseconds(100))
             }
@@ -1117,14 +1113,13 @@ final class Monitor: ObservableObject {
                     continue
                 }
                 guard profile?.http != false else { throw AppError.message("streamProfileRequiresChannel") }
-                let streamURL: URL
-                if let ticket = tickets[preview.path], Date().timeIntervalSince(ticket.date) < 90 {
-                    streamURL = ticket.url
-                } else {
-                    streamURL = try await api.ticketURL(for: preview, selectedProfile: profile?.id)
-                    guard token == generation, revision == playbackRevision, !paused, connected, !Task.isCancelled else { return }
-                    tickets[preview.path] = (streamURL, Date())
+                guard player.needsStart(key: preview.path, mode: tvMode) else {
+                    player.setMuted(audioID != tuner.id)
+                    player.updateStatus()
+                    continue
                 }
+                let streamURL = try await api.ticketURL(for: preview, selectedProfile: profile?.id, preferAdaptive: true)
+                guard token == generation, revision == playbackRevision, !paused, connected, !Task.isCancelled else { return }
                 guard let currentTuner = tuners.first(where: { $0.id == tuner.id }), self.preview(for: currentTuner)?.path == preview.path else { continue }
                 player.start(url: streamURL, key: preview.path, tvTimeshift: tvMode)
                 player.setMuted(audioID != tuner.id)

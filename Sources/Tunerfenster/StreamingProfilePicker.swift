@@ -15,6 +15,22 @@ struct StreamingProfilePicker: View {
         return result
     }
 
+    private var profileNote: String {
+        if let id = draft.streamingProfile {
+            guard let selected = profiles.first(where: { $0.id == id }) else {
+                return L10n.text(loaded ? "profileNoteUnavailable" : "profileNoteReload")
+            }
+            return selected.explanation
+        }
+        if draft.isRemote {
+            if loaded && StreamingProfile.remoteSelection(id: nil, from: profiles) == nil {
+                return L10n.text("profileNoteDefaultMissing", StreamingProfile.remoteDefaultName)
+            }
+            return L10n.text("profileNoteAdaptiveDefault")
+        }
+        return L10n.text("profileNoteAutomatic")
+    }
+
     var body: some View {
         VStack(alignment: .leading) {
             HStack {
@@ -30,6 +46,9 @@ struct StreamingProfilePicker: View {
                     .disabled(loading || draft.baseURL == nil)
                     .help(L10n.text("streamProfilesLoad")).accessibilityLabel(L10n.text("streamProfilesLoad"))
             }
+            Text(profileNote)
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             if let error { Text(error).font(.caption).foregroundStyle(ThemeColors.warning) }
         }
         .task(id: account(draft)) {

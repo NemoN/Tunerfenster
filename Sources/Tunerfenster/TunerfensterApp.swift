@@ -69,6 +69,21 @@ struct TunerfensterApp: App {
         // Release verification runs the exact signed executable under its hardened
         // runtime, without opening streams or reading the TVHeadend password.
         let arguments = ProcessInfo.processInfo.arguments
+        if let index = arguments.firstIndex(of: "--check-remote-hls") {
+            guard arguments.indices.contains(index + 1) else { exit(EXIT_FAILURE) }
+            Task { @MainActor in
+                do {
+                    let remote = try Connection.fromImportData(FileHandle.standardInput.readDataToEndOfFile())
+                    try await PlaybackCheck.runAdaptive(channel: arguments[index + 1], connection: remote)
+                    exit(EXIT_SUCCESS)
+                } catch {
+                    fputs("HLS playback check failed.\n", stderr)
+                    exit(EXIT_FAILURE)
+                }
+            }
+            RunLoop.main.run()
+            exit(EXIT_FAILURE)
+        }
         if arguments.contains("--check-updater") {
             do {
                 try UpdateInstaller.checkConfiguration()

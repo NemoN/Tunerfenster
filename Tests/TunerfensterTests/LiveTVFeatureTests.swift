@@ -109,6 +109,18 @@ final class LiveTVFeatureTests: XCTestCase {
         XCTAssertTrue(ProgrammeReminders(defaults: defaults, notifications: center).saved.isEmpty)
     }
 
+    func testBriefRebufferAfterLongPlaybackDoesNotRestartStream() {
+        var watch = PlaybackBufferingWatch()
+        XCTAssertFalse(watch.observe(state: 3, now: 0))
+        XCTAssertFalse(watch.observe(state: 2, now: 90))
+        XCTAssertFalse(watch.observe(state: 3, now: 91))
+        XCTAssertFalse(watch.observe(state: 1, now: 180))
+        XCTAssertFalse(watch.observe(state: 2, now: 199))
+        XCTAssertTrue(watch.observe(state: 2, now: 200))
+        XCTAssertFalse(watch.observe(state: 3, now: 201))
+        XCTAssertFalse(watch.observe(state: 2, now: 220))
+    }
+
     func testTransportCapabilitiesTicketProfileAndLegacyServer() throws {
         let profiles = StreamingProfile.merge(http: [.init(key: "p", val: "pass"), .init(key: "b", val: "both")],
                                              htsp: [.init(key: "h", val: "htsp"), .init(key: "b", val: "both")])

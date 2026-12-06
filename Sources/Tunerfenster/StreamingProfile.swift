@@ -14,6 +14,22 @@ struct StreamingProfile: Equatable, Identifiable {
 
     var availableForRemote: Bool { http && name.caseInsensitiveCompare("pass") != .orderedSame }
 
+    // The account-scoped list exposes profile names, not encoder settings.
+    var explanation: String {
+        switch name.lowercased() {
+        case Self.remoteDefaultName: return L10n.text("profileNoteNVENC")
+        case "pass": return L10n.text("profileNotePass")
+        case "htsp": return L10n.text("profileNoteHTSP")
+        case "matroska": return L10n.text("profileNoteMatroska")
+        case "webtv-h264-aac-matroska": return L10n.text("profileNoteWebMatroska")
+        case "webtv-h264-aac-mpegts": return L10n.text("profileNoteWebMPEGTS")
+        case "webtv-h264-vorbis-mp4": return L10n.text("profileNoteWebMP4")
+        case "webtv-vp8-vorbis-webm": return L10n.text("profileNoteWebM")
+        case "audio": return L10n.text("profileNoteAudio")
+        default: return L10n.text("profileNoteCustom")
+        }
+    }
+
     static func remoteSelection(id: String?, from profiles: [Self]) -> Self? {
         let available = profiles.filter(\.availableForRemote)
         if let id { return available.first { $0.id == id } }
