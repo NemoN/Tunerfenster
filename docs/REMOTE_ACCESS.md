@@ -1,114 +1,50 @@
-# Remote access / Fernzugriff
+# Fernzugriff / Remote access
 
-[English](#english) · [Deutsch](#deutsch)
-
-## English
-
-Tunerfenster can play live TV and show the programme guide over HTTPS. This
-example uses Apache on the same Linux host as TVHeadend. Replace
-`tv.example.com` and the certificate paths with your own values.
-
-### DNS and TVHeadend
-
-1. Point a DNS name at the public address of your reverse proxy. Publish an
-   AAAA record for IPv6 and an A record if you also support IPv4. A CNAME to a
-   dynamic DNS name works too. Allow incoming TCP traffic to the Apache HTTPS
-   port through your router. Use port 8443 as shown here, or 443 if available.
-   Keep TVHeadend’s HTTP (9981) and HTSP (9982) ports private.
-2. Obtain a trusted certificate for the public name and set up automatic
-   renewal. If you use Let’s Encrypt with HTTP-01, its validation endpoint
-   must be reachable on TCP port 80. [Let’s Encrypt challenge types](https://letsencrypt.org/docs/challenge-types/)
-3. Create a dedicated TVHeadend account with **Web interface** and
-   **Streaming → Basic** permissions. Leave administrator, DVR and HTSP
-   permissions off. Set the allowed source to `127.0.0.2/32` to match
-   Apache’s outgoing address in this example. Check that other access entries
-   grant no additional permissions from that address. Choose Digest
-   authentication in TVHeadend and Tunerfenster.
-4. Allow the account to use one or more HTTP transcoding profiles. Choose
-   H.264 and AAC at a bitrate your home upload can sustain. If your server
-   supports NVIDIA encoding, you can name that profile `h264-nvenc`.
-   Tunerfenster selects this name by default for remote access. Select another
-   authorised profile in the app if you use a different name. The local
-   timeshift timeline requires MPEG-TS. A Matroska profile plays live without
-   the local timeshift timeline.
-
-### Tunerfenster settings
-
-1. Open **Settings → Server** and enter the normal internal TVHeadend address,
-   for example `http://tvheadend.home.arpa:9981`.
-2. Turn on **Add an external address**. Enter the HTTPS address, for example
-   `https://tv.example.com:8443`, and the dedicated account’s username,
-   password and streaming profile.
-3. Save and try a channel in TV or EPG. When Tunerfenster cannot reach the
-   internal address, it starts the same channel through the external address.
-   It prefers the internal address again as soon as it becomes reachable.
-   An authentication error is shown in the app.
-
-To use only a public address, enter it as the server address and turn on
-**Remote access**.
+[Deutsch](#deutsch) · [English](#english) · [Apache](#apache)
 
 ## Deutsch
 
-Tunerfenster kann Live-TV und den Programmführer über HTTPS laden. In diesem
-Beispiel laufen Apache und TVHeadend auf demselben Linux-Rechner. Ersetze
-`tv.example.com` und die Zertifikatspfade durch deine eigenen Werte.
+### Netzwerk und Server
 
-### DNS und TVHeadend
+- Apache und TVHeadend laufen im Beispiel auf demselben Linux-Host. `tv.example.com` und die Zertifikatspfade anpassen.
+- **DNS und Firewall** – AAAA für IPv6, optional A für IPv4 oder CNAME auf einen DynDNS-Namen. TCP 8443 für Apache freigeben (alternativ 443, Portangaben entsprechend anpassen). Die TVHeadend-Ports 9981 und 9982 bleiben intern.
+- **TLS** – Vertrauenswürdiges Zertifikat für den öffentlichen Hostnamen automatisch erneuern. [HTTP-01](https://letsencrypt.org/docs/challenge-types/) benötigt zusätzlich TCP 80.
+- **TVHeadend-Konto** – Separates Konto mit Passwort und Digest anlegen. Zugriff auf die Apache-Quelladresse `127.0.0.2/32` begrenzen. Nur **Weboberfläche** und **Streaming → Basic** erlauben, auch in überlappenden Zugriffsregeln.
+- **Streamingprofil** – HTTP-Profil für das Konto freigeben. Standard in Tunerfenster ist `h264-nvenc`. Das Profil setzt einen Server mit NVENC voraus. H.264/AAC-Bitrate an den Upload anpassen. MPEG-TS unterstützt lokales Timeshift, Matroska nur Live-TV.
+- **Apache** – `ssl`, `headers`, `proxy`, `proxy_http` und `rewrite` aktivieren. `Listen 8443` setzen. Im [VirtualHost](#apache) die Platzhalter durch Profil-IDs ersetzen (`key` aus `/api/profile/list` für das Fernkonto). Bei einem Profil reicht dessen ID. Vor dem Neuladen `apachectl configtest` ausführen.
 
-1. Lege einen DNS-Namen für die öffentliche Adresse deines Reverse Proxys an.
-   Verwende einen AAAA-Eintrag für IPv6 und bei Bedarf einen A-Eintrag für
-   IPv4. Ein CNAME auf einen DynDNS-Namen funktioniert ebenfalls. Gib am
-   Router den HTTPS-Port von Apache für TCP frei. Das Beispiel nutzt 8443.
-   Wenn 443 verfügbar ist, kannst du diesen Port nehmen. Die TVHeadend-Ports
-   für HTTP (9981) und HTSP (9982) bleiben intern.
-2. Richte ein vertrauenswürdiges Zertifikat für den öffentlichen Namen ein
-   und lass es automatisch erneuern. Wenn du HTTP-01 von Let’s Encrypt nutzt,
-   muss die Prüfstelle den HTTP-Endpunkt über TCP-Port 80 erreichen.
-   [Let’s Encrypt zur Zertifikatsprüfung](https://letsencrypt.org/docs/challenge-types/)
-3. Lege ein separates TVHeadend-Konto mit **Weboberfläche** und
-   **Streaming → Basic** an. Lass Admin-, Aufnahme- und HTSP-Rechte aus.
-   Beschränke das Konto auf `127.0.0.2/32`. Das ist im Beispiel die
-   Quelladresse von Apache. Prüfe, dass andere Regeln für diese Adresse
-   keine zusätzlichen Rechte vergeben. Wähle in TVHeadend und Tunerfenster
-   **Digest**.
-4. Erlaube dem Konto ein oder mehrere HTTP-Transcodingprofile. Wähle H.264
-   und AAC mit einer Bitrate, die dein Upload schafft. Unterstützt der
-   Server NVIDIA-Encoding, kannst du das Profil `h264-nvenc` nennen.
-   Tunerfenster verwendet diesen Namen als Voreinstellung. Wenn dein
-   Profil anders heißt, wähle es in der App aus. Für lokales Timeshift
-   braucht Tunerfenster MPEG-TS. Mit Matroska läuft das Livebild ohne lokale
-   Timeshift-Zeitleiste.
+### Tunerfenster
 
-### Tunerfenster einstellen
+1. **Einstellungen → Server** öffnen. Interne Adresse eintragen, z. B. `http://tvheadend.home.arpa:9981`.
+2. **Externe Adresse hinterlegen** aktivieren. `https://tv.example.com:8443`, Fernkonto und Passwort eintragen. **Digest** und das freigegebene Profil wählen. Speichern.
+3. Im Heimnetz einen Sender starten. Auf einen Mobilfunk-Hotspot wechseln und die externe Wiedergabe sowie den EPG prüfen. Zurück im Heimnetz muss derselbe Sender wieder über die interne Adresse laufen.
 
-1. Öffne **Einstellungen → Server** und trage die normale interne
-   TVHeadend-Adresse ein, zum Beispiel `http://tvheadend.home.arpa:9981`.
-2. Schalte **Externe Adresse hinterlegen** ein. Trage die HTTPS-Adresse ein,
-   zum Beispiel `https://tv.example.com:8443`, sowie Benutzernamen,
-   Passwort und Streamingprofil für das Fernkonto.
-3. Speichere und starte einen Sender unter **TV** oder **EPG**. Wenn
-   Tunerfenster die interne Adresse nicht erreicht, startet es denselben
-   Sender über die externe Adresse. Sobald die interne Adresse erreichbar ist,
-   hat sie wieder Vorrang. Einen Anmeldefehler zeigt die App an.
+Ohne gültige Anmeldung muss der EPG-Zugriff scheitern. Ungültige Streamtickets sowie Admin- und Aufnahmepfade müssen gesperrt sein.
 
-Für eine Verbindung mit nur einer öffentlichen Adresse trägst du diese als
-Serveradresse ein und schaltest **Fernzugriff** ein.
+Bei rein externem Zugriff die HTTPS-URL als Serveradresse eintragen und **Fernzugriff** aktivieren.
 
-## Apache example / Apache-Beispiel
+## English
 
-Enable `ssl`, `headers`, `proxy`, `proxy_http` and `rewrite`. Set the
-HTTPS port in Apache’s listen configuration. Replace `PROFILE_ID_1` and
-`PROFILE_ID_2` with the profile IDs returned as `key` by TVHeadend’s
-`/api/profile/list` endpoint when logged in as the remote account. For one
-profile, remove the second alternative from the pattern. Check the
-configuration with `apachectl configtest` before reloading Apache.
+### Network and server
 
-Aktiviere `ssl`, `headers`, `proxy`, `proxy_http` und `rewrite`. Trage
-den HTTPS-Port in der Apache-Listen-Konfiguration ein. Ersetze
-`PROFILE_ID_1` und `PROFILE_ID_2` durch die Profil-IDs, die
-`/api/profile/list` für das Fernkonto als `key` zurückgibt. Bei nur einem
-Profil streichst du die zweite Alternative aus dem Muster. Prüfe die
-Konfiguration mit `apachectl configtest`, bevor du Apache neu lädst.
+- The example runs Apache and TVHeadend on the same Linux host. Replace `tv.example.com` and the certificate paths.
+- **DNS and firewall** – Publish an AAAA record for IPv6, optionally an A record for IPv4, or a CNAME to a dynamic DNS name. Allow TCP 8443 to Apache (or use 443 throughout). Keep TVHeadend ports 9981 and 9982 private.
+- **TLS** – Use a trusted certificate for the public hostname and enable automatic renewal. [HTTP-01](https://letsencrypt.org/docs/challenge-types/) also requires TCP 80.
+- **TVHeadend account** – Create a separate account with a password and Digest authentication. Restrict it to Apache’s source address, `127.0.0.2/32`. Grant only **Web interface** and **Streaming → Basic** across all matching access rules.
+- **Streaming profile** – Allow the account to use an HTTP profile. Tunerfenster defaults to `h264-nvenc`, which requires NVENC on the server. Size the H.264/AAC bitrate for your upload bandwidth. MPEG-TS supports local timeshift. Matroska supports live playback only.
+- **Apache** – Enable `ssl`, `headers`, `proxy`, `proxy_http` and `rewrite`. Set `Listen 8443`. In the [VirtualHost](#apache), replace the placeholders with profile IDs (the `key` values from `/api/profile/list` for the remote account). For a single profile, use its ID alone. Run `apachectl configtest` before reloading.
+
+### Tunerfenster settings
+
+1. Open **Settings → Server**. Enter the internal URL, e.g. `http://tvheadend.home.arpa:9981`.
+2. Enable **Add an external address**. Enter `https://tv.example.com:8443` and the remote account’s credentials. Select **Digest** and the allowed profile. Save.
+3. Play a channel on the home network. Switch to a mobile hotspot and check playback and the EPG. Reconnect to the home network and verify that the same channel switches back to the internal address.
+
+Verify that EPG access requires valid credentials and that invalid stream tickets, admin paths and DVR paths are rejected.
+
+For external-only access, enter the HTTPS URL as the server address and enable **Remote access**.
+
+## Apache
 
 ```apache
 Define TVH_REMOTE_PROFILES "(?:PROFILE_ID_1|PROFILE_ID_2)"
@@ -147,21 +83,6 @@ Define TVH_REMOTE_PROFILES "(?:PROFILE_ID_1|PROFILE_ID_2)"
 </VirtualHost>
 Undefine TVH_REMOTE_PROFILES
 ```
-
-The proxy preserves the public host and sends `X-Forwarded-Proto: https` so
-TVHeadend puts the public HTTPS address in its playback URLs. The access log
-omits the query string, which contains the playback ticket. Test from another
-network. Live TV and the guide should work with the remote account. Requests
-with missing or incorrect credentials, invalid tickets, or for administrative
-and recording paths should fail.
-
-Apache reicht den öffentlichen Host und `X-Forwarded-Proto: https` weiter.
-Dadurch verwendet TVHeadend die öffentliche HTTPS-Adresse in den
-Wiedergabe-URLs. Das Zugriffsprotokoll lässt den Query-String mit dem
-Wiedergabeticket weg. Teste aus einem anderen Netz. Live-TV und Programmführer
-sollen mit dem Fernkonto funktionieren. Fehlende oder falsche Zugangsdaten,
-ungültige Tickets und Aufrufe von Admin- oder Aufnahmepfaden müssen abgewiesen
-werden.
 
 [TVHeadend reverse proxy documentation](https://docs.tvheadend.org/documentation/https-access-via-reverse-proxy) ·
 [Apache mod_proxy documentation](https://httpd.apache.org/docs/2.4/mod/mod_proxy.html)
