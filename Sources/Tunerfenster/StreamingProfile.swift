@@ -1,5 +1,11 @@
 import Foundation
 
+enum HLSQuality: String, Codable, CaseIterable, Sendable {
+    case low = "240", medium = "360", standard = "576", source
+
+    var title: String { self == .source ? L10n.text("hlsSourceResolution") : rawValue + "p" }
+}
+
 struct StreamingProfile: Equatable, Identifiable {
     static let remoteDefaultName = "h264-nvenc"
     struct Entry: Decodable {

@@ -25,7 +25,11 @@ enum PlaybackCheck {
             player.updateStatus()
             if player.failed || player.ended { throw AppError.message("playbackFailed") }
             if second.isMultiple(of: 5), let stats = await player.statisticsSnapshot() {
-                print("\(second)s \(stats.width)x\(stats.height) displayed=\(stats.displayedPictures) lost=\(stats.lostPictures) audio=\(stats.playedAudioBuffers)")
+                let input = String(format: "%.2f", stats.inputMbps)
+                let footer = player.hlsInputMbps.map { String(format: "%.2f", $0) } ?? "-"
+                print("\(second)s \(stats.width)x\(stats.height) hls=\(player.hlsSegmentSize ?? "-") " +
+                      "bytes=\(stats.readBytes) mbps=\(input) footer=\(footer) " +
+                      "displayed=\(stats.displayedPictures) lost=\(stats.lostPictures) audio=\(stats.playedAudioBuffers)")
                 fflush(stdout)
                 pictures = stats.displayedPictures
             }

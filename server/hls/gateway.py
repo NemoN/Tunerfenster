@@ -18,19 +18,28 @@ PROFILE = os.environ["TVH_PROFILE_ID"]
 if not re.fullmatch(r"[a-f0-9]{32}", PROFILE):
     raise ValueError("Invalid TVH_PROFILE_ID")
 
-# All three variants share frame cadence, keyframes, audio format and segment boundaries.
-LADDER = [(240, 320), (360, 750), (576, 1550)]
+# All variants share frame cadence, keyframes, audio format and segment boundaries.
+LADDER = [("240", 320), ("360", 750), ("576", 1550), ("source", 5200)]
+QUALITIES = {"auto", *(name for name, _ in LADDER)}
 IDLE_SECONDS = 40
 MAX_SESSIONS = 3
 sessions = {}
 lock = threading.Lock()
 
 
-def encoder():
+def encoder(quality):
     command = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-i", "pipe:0"]
-    for i, (height, rate) in enumerate(LADDER):
+    variants = []
+    for index, (height, rate) in enumerate(LADDER):
+        if quality not in ("auto", height):
+            continue
+        i = len(variants)
+        variants.append(f"v:{i},a:{i},name:{index}")
+        filters = "bwdif=mode=send_frame:deint=interlaced,fps=25"
+        if height != "source":
+            filters += f",scale=trunc(oh*dar/2)*2:'min(ih,{height})',setsar=1"
         command += ["-map", "0:v:0", "-map", "0:a:0",
-                    f"-filter:v:{i}", f"fps=25,scale=trunc(oh*dar/2)*2:{height},setsar=1",
+                    f"-filter:v:{i}", filters,
                     f"-b:v:{i}", f"{rate}k", f"-maxrate:v:{i}", f"{rate}k",
                     f"-bufsize:v:{i}", f"{rate}k"]
     return command + ["-c:v", "h264_nvenc", "-profile:v", "main", "-rc", "cbr",
@@ -41,12 +50,32 @@ def encoder():
                       "-f", "hls", "-hls_time", "2", "-hls_list_size", "15",
                       "-hls_flags", "delete_segments+independent_segments+temp_file",
                       "-hls_delete_threshold", "6", "-master_pl_name", "master.m3u8",
-                      "-var_stream_map", " ".join(f"v:{i},a:{i}" for i in range(len(LADDER))),
+                      "-var_stream_map", " ".join(variants),
                       "-hls_segment_filename", "q%v-%09d.ts", "q%v.m3u8"]
 
 
+def master_variants(lines):
+    result = []
+    heights = set()
+    sizes = {}
+    entries = iter(lines)
+    for line in entries:
+        if line.startswith("#EXT-X-STREAM-INF:"):
+            uri = next(entries)
+            size = re.search(r"RESOLUTION=([0-9]+x([0-9]+))", line)
+            if size:
+                if size[2] in heights:
+                    continue
+                heights.add(size[2])
+                sizes[uri.split(".")[0]] = size[1]
+            result.extend((line, uri))
+        else:
+            result.append(line)
+    return result, sizes
+
+
 class Stream:
-    def __init__(self, channel, ticket):
+    def __init__(self, channel, ticket, quality):
         # TVH checks the ticket against the channel and account before an encoder starts.
         self.origin = http.client.HTTPConnection("127.0.0.1", 9981, timeout=8,
                                                  source_address=("127.0.0.2", 0))
@@ -63,9 +92,11 @@ class Stream:
             raise
         self.directory = Path(tempfile.mkdtemp())
         self.token = secrets.token_hex(32)
+        self.sizes = {}
+        self.last_size = ""
         self.last = time.monotonic()
         try:
-            self.proc = subprocess.Popen(encoder(), cwd=self.directory, stdin=subprocess.PIPE)
+            self.proc = subprocess.Popen(encoder(quality), cwd=self.directory, stdin=subprocess.PIPE)
         except OSError:
             self.response.close()
             self.origin.close()
@@ -133,14 +164,22 @@ class Handler(BaseHTTPRequestHandler):
     def serve(self, stop=False):
         url = urlsplit(self.path)
         args = parse_qs(url.query)
-        start = re.fullmatch(r"/hls/([a-f0-9]{32})/master\.m3u8", url.path)
-        part = re.fullmatch(r"/hls/(q[0-2](?:\.m3u8|-[0-9]{9}\.ts))", url.path)
+        start = re.fullmatch(r"/hls/([a-f0-9]{32})/(master\.m3u8|quality)", url.path)
+        part = re.fullmatch(r"/hls/(q[0-3](?:\.m3u8|-[0-9]{9}\.ts))", url.path)
         if start:
             ticket = args.get("ticket", [""])[0]
             if args.get("profile") != [PROFILE] or not re.fullmatch(r"[A-Za-z0-9_-]{16,128}", ticket):
                 return self.reply(403)
-            key = hashlib.sha256((start[1] + ticket).encode()).digest()
+            quality = args.get("quality", ["auto"])
+            if len(quality) != 1 or quality[0] not in QUALITIES:
+                return self.reply(400)
+            key = (hashlib.sha256((start[1] + ticket).encode()).digest(), quality[0])
             with lock:
+                if start[2] == "quality":
+                    stream = sessions.get(key)
+                    if stop or stream is None:
+                        return self.reply(404)
+                    return self.reply(200, stream.last_size.encode("ascii"))
                 if stop:
                     stream = sessions.pop(key, None)
                     if stream:
@@ -151,7 +190,7 @@ class Handler(BaseHTTPRequestHandler):
                     if len(sessions) >= MAX_SESSIONS:
                         return self.reply(503)
                     try:
-                        stream = Stream(start[1], ticket)
+                        stream = Stream(start[1], ticket, quality[0])
                     except PermissionError as error:
                         return self.reply(403 if error.args[0] in (401, 403) else 503)
                     except (OSError, http.client.HTTPException):
@@ -195,8 +234,16 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
         if name.endswith(".ts"):
+            with lock:
+                stream.last_size = stream.sizes.get(name.split("-")[0], "")
             return self.reply(200, data, "video/mp2t")
         lines = data.decode().splitlines()
+        if start:
+            # At SD resolutions two rungs can have the same height. Advertise the
+            # lower bandwidth one so adaptive playback does not waste data.
+            lines, sizes = master_variants(lines)
+            with lock:
+                stream.sizes = sizes
         # Keep credentials in query strings, including on nested playlists and segments.
         prefix = "../" if start else ""
         lines = [(prefix + line + "?s=" + stream.token) if line and not line.startswith("#") else line

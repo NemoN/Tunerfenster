@@ -266,6 +266,14 @@ final class MonitorTests: XCTestCase {
         let stream = try XCTUnwrap(URL(string: endpoint + "?ticket=TEST&profile=nvenc&weight=1"))
         XCTAssertEqual(API.adaptiveMasterURL(stream: stream, expected: expected)?.absoluteString,
                        "https://tv.example:8443/tvh/hls/" + channel + "/master.m3u8?ticket=TEST&profile=nvenc")
+        let auto = try XCTUnwrap(API.adaptiveMasterURL(stream: stream, expected: expected, reportsQuality: true))
+        XCTAssertEqual(URLComponents(url: auto, resolvingAgainstBaseURL: false)?.queryItems?.last,
+                       URLQueryItem(name: "quality", value: "auto"))
+        for quality in HLSQuality.allCases {
+            let url = try XCTUnwrap(API.adaptiveMasterURL(stream: stream, expected: expected, quality: quality))
+            XCTAssertEqual(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.last,
+                           URLQueryItem(name: "quality", value: quality.rawValue))
+        }
         XCTAssertNil(API.adaptiveMasterURL(stream: expected, expected: expected))
         XCTAssertNil(API.adaptiveMasterURL(stream: stream, expected: expected.appendingPathComponent("other")))
     }

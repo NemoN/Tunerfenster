@@ -28,7 +28,7 @@ Updates keep your settings. The app starts muted.
 For live TV and the programme guide away from home, add an external HTTPS
 address to your server settings. Tunerfenster tries the internal address first
 and switches automatically when connectivity changes. With the optional HLS gateway,
-**Default (h264-nvenc)** adjusts live video between 240p, 360p and 576p as bandwidth changes. See the
+**Default (h264-nvenc)** adjusts live video to the available bandwidth, up to the source resolution. You can also choose a fixed HLS quality. See the
 [remote access setup](docs/REMOTE_ACCESS.md) for TVHeadend and Apache.
 
 ## Screenshots
@@ -308,7 +308,7 @@ Enter your connection details in the app; an MCP server is not required.
 ## Build from source
 
 Build with Xcode or Command Line Tools that include the macOS 26 SDK or later.
-Version 3.2.0 was built with Xcode 27.2.
+Version 3.3.0 was built with Xcode 27.2.
 The DMG scripts require the macOS 27 `diskutil image` commands.
 
 ```bash

@@ -23,13 +23,13 @@ Bei rein externem Zugriff **Nur extern** wählen und den Abschnitt **Externe Adr
 
 ## Adaptive Bitrate mit HLS (optional)
 
-- Auf dem Linux-Host werden Python ab Version 3.8, FFmpeg mit `h264_nvenc` und ein NVIDIA-Treiber benötigt. Die GPU muss neben dem TVHeadend-Profil drei H.264-Encoder gleichzeitig betreiben können.
+- Auf dem Linux-Host werden Python ab Version 3.8, FFmpeg mit `h264_nvenc` und ein NVIDIA-Treiber benötigt. Die GPU muss neben dem TVHeadend-Profil für die Automatik vier H.264-Encoder gleichzeitig betreiben können. Eine feste Stufe braucht einen Encoder. Für HD im TVHeadend-Videocodec die Höhe auf 0 (Eingangsauflösung) stellen und die Zielbitrate passend zur Quelle wählen.
 - [gateway.py](../server/hls/gateway.py) und [apache-hls.conf](../server/hls/apache-hls.conf) nach `/usr/local/lib/tunerfenster-hls/` kopieren. Die [systemd-Unit](../server/hls/tunerfenster-hls.service) unter `/etc/systemd/system/` installieren. In `/etc/tunerfenster-hls.conf` die Zeile `TVH_PROFILE_ID=PROFIL_UUID` mit der UUID des freigegebenen NVENC-Profils eintragen.
 - Im HTTPS-VirtualHost direkt nach `RewriteEngine On` die Direktiven `Define TVH_HLS_PROFILE PROFIL_UUID` und `Include /usr/local/lib/tunerfenster-hls/apache-hls.conf` ergänzen. Für beide Einstellungen dieselbe UUID verwenden.
 - `systemctl daemon-reload` und `systemctl enable --now tunerfenster-hls` ausführen. Nach erfolgreichem `apachectl configtest` Apache neu laden. Port 18781 bleibt auf Loopback. Das Zugriffslog darf keine Query-Strings mit Streamtickets oder Sitzungsschlüsseln enthalten.
-- In Tunerfenster unter **Externe Adresse → Streamingprofil** die Voreinstellung **Standard (h264-nvenc)** wählen. Bei HLS wechselt der Player je nach Durchsatz zwischen 240p, 360p und 576p. HLS überträgt die erste Tonspur in Stereo und unterstützt in Tunerfenster nur Live-TV. Ein ausdrücklich gewähltes TVHeadend-Profil nutzt weiterhin den direkten Stream.
+- In Tunerfenster unter **Externe Adresse → Streamingprofil** die Voreinstellung **Standard (h264-nvenc)** wählen. Unter **HLS-Bildqualität** wechselt **Automatisch** je nach Bandbreite zwischen 240p, 360p, 576p und der Quellauflösung. Eine feste Stufe bleibt auf der gewählten Höhe, höchstens auf der Eingangsauflösung. Das Gateway codiert H.264 mit 25 Bildern pro Sekunde. HLS überträgt die erste Tonspur in Stereo und unterstützt in Tunerfenster nur Live-TV. Ein ausdrücklich gewähltes TVHeadend-Profil nutzt weiterhin den direkten Stream.
 
-Zur Kontrolle einen Sender von außerhalb des Heimnetzes starten. Im Apache-Zugriffslog stehen erfolgreiche Abrufe von `/hls/q0-*.ts`, `/hls/q1-*.ts` und `/hls/q2-*.ts` für 240p, 360p und 576p. Sinkt der Durchsatz, sollte der Player eine kleinere Stufe abrufen. Erholt sich die Verbindung, sollte er wieder hochschalten.
+Zur Kontrolle einen Sender von außerhalb des Heimnetzes starten. In der Streamstatistik zeigt **HLS-Segment** die Auflösung des zuletzt abgerufenen Segments. Im Apache-Zugriffslog stehen erfolgreiche Abrufe von `/hls/q0-*.ts`, `/hls/q1-*.ts`, `/hls/q2-*.ts` und `/hls/q3-*.ts` für die Stufen 240p, 360p, 576p und Quellauflösung. Sinkt der Durchsatz, sollte der Player eine kleinere Stufe abrufen. Erholt sich die Verbindung, sollte er wieder hochschalten.
 
 ## Apache
 

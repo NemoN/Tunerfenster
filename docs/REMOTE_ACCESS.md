@@ -23,13 +23,13 @@ For external-only access, select **External only** and fill in **External addres
 
 ## Adaptive bitrate with HLS (optional)
 
-- The Linux host needs Python 3.8 or later, FFmpeg with `h264_nvenc` and an NVIDIA driver. The GPU must support three simultaneous H.264 encoders in addition to the TVHeadend profile.
+- The Linux host needs Python 3.8 or later, FFmpeg with `h264_nvenc` and an NVIDIA driver. The GPU must support four simultaneous H.264 encoders for automatic quality, or one for fixed quality, in addition to the TVHeadend profile. For HD, set the TVHeadend video codec height to 0 (input resolution) and allow enough bitrate for the source.
 - Copy [gateway.py](../server/hls/gateway.py) and [apache-hls.conf](../server/hls/apache-hls.conf) to `/usr/local/lib/tunerfenster-hls/`. Install the [systemd unit](../server/hls/tunerfenster-hls.service) in `/etc/systemd/system/`. In `/etc/tunerfenster-hls.conf`, set `TVH_PROFILE_ID=PROFILE_UUID` to the UUID of the allowed NVENC profile.
 - In the HTTPS VirtualHost, add `Define TVH_HLS_PROFILE PROFILE_UUID` and `Include /usr/local/lib/tunerfenster-hls/apache-hls.conf` immediately after `RewriteEngine On`. Use the same UUID in both configurations.
 - Run `systemctl daemon-reload` and `systemctl enable --now tunerfenster-hls`. Reload Apache after `apachectl configtest` succeeds. Keep port 18781 on loopback. Omit query strings from access logs because they contain stream tickets or session keys.
-- Under **External address → Streaming profile**, choose **Default (h264-nvenc)**. With HLS, the player switches between 240p, 360p and 576p as throughput changes. HLS carries the first audio track in stereo and supports live playback only in Tunerfenster. Selecting a TVHeadend profile explicitly uses the direct stream.
+- Under **External address → Streaming profile**, choose **Default (h264-nvenc)**. Under **HLS picture quality**, choose **Automatic** to switch between 240p, 360p, 576p and the source resolution as bandwidth allows. A fixed setting keeps that quality up to the input resolution. The gateway encodes H.264 at 25 fps. HLS carries the first audio track in stereo and supports live playback only in Tunerfenster. Selecting a TVHeadend profile explicitly uses the direct stream.
 
-Verify playback from another network. In the Apache access log, successful requests for `/hls/q0-*.ts`, `/hls/q1-*.ts` and `/hls/q2-*.ts` identify 240p, 360p and 576p respectively. On a slower connection, the player should request a lower rendition and switch back up when throughput recovers.
+Start a channel from another network. In Tunerfenster’s stream statistics, **HLS segment** shows the resolution of the most recently requested segment. In the Apache access log, successful requests for `/hls/q0-*.ts`, `/hls/q1-*.ts`, `/hls/q2-*.ts` and `/hls/q3-*.ts` identify the 240p, 360p, 576p and source renditions respectively. On a slower connection, the player should request a lower rendition and switch back up when throughput recovers.
 
 ## Apache
 

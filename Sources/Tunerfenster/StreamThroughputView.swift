@@ -32,14 +32,17 @@ struct StreamThroughputView: View {
                 var sampler = StreamThroughputSampler()
                 while !Task.isCancelled {
                     var counters = [UUID: StreamThroughputSampler.Counter]()
+                    var hlsMbps = 0.0
                     for node in fleet.nodes {
                         for player in node.monitor.streamPlayers {
-                            if let sample = player.sampleNetworkThroughput() {
+                            if let rate = player.hlsInputMbps {
+                                hlsMbps += rate
+                            } else if let sample = player.sampleNetworkThroughput() {
                                 counters[sample.revision] = sample.counter
                             }
                         }
                     }
-                    megabitsPerSecond = sampler.update(counters)
+                    megabitsPerSecond = hlsMbps + sampler.update(counters)
                     do { try await Task.sleep(for: .seconds(1)) } catch { return }
                 }
             }

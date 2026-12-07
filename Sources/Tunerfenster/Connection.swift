@@ -9,6 +9,7 @@ struct Connection: Codable, Equatable, Sendable {
     var auth: String = "digest"
     var streamingProfile: String?
     var remoteAccess: Bool?
+    var hlsQuality: HLSQuality?
 
     var isRemote: Bool { remoteAccess == true }
     var isValid: Bool {
@@ -311,14 +312,21 @@ final class API: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         }
         let stream = try Self.authorizedStreamURL(playlist: playlist, expected: expected)
         if preferAdaptive, connection.isRemote, connection.streamingProfile == nil,
+           let quality = connection.hlsQuality,
+           response.value(forHTTPHeaderField: "X-Tunerfenster-HLS-Quality") != "1" {
+            throw AppError.message("hlsQualityUnavailable", [quality.title])
+        }
+        if preferAdaptive, connection.isRemote, connection.streamingProfile == nil,
            response.value(forHTTPHeaderField: "X-Tunerfenster-HLS") == "1",
-           let master = Self.adaptiveMasterURL(stream: stream, expected: expected) {
+           let master = Self.adaptiveMasterURL(stream: stream, expected: expected,
+                                               quality: connection.hlsQuality,
+                                               reportsQuality: response.value(forHTTPHeaderField: "X-Tunerfenster-HLS-Quality") == "1") {
             return master
         }
         return stream
     }
 
-    static func adaptiveMasterURL(stream: URL, expected: URL) -> URL? {
+    static func adaptiveMasterURL(stream: URL, expected: URL, quality: HLSQuality? = nil, reportsQuality: Bool = false) -> URL? {
         let channel = expected.lastPathComponent
         guard channel.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil,
               stream.scheme == "https", stream.path == expected.path,
@@ -329,6 +337,9 @@ final class API: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
               let profile = query.first(where: { $0.name == "profile" })?.value else { return nil }
         parts.path = String(parts.path.dropLast(("/stream/channel/" + channel).count)) + "/hls/" + channel + "/master.m3u8"
         parts.queryItems = [.init(name: "ticket", value: ticket), .init(name: "profile", value: profile)]
+        if reportsQuality || quality != nil {
+            parts.queryItems?.append(.init(name: "quality", value: quality?.rawValue ?? "auto"))
+        }
         return parts.url
     }
 

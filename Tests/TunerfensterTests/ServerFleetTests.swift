@@ -224,7 +224,7 @@ final class ServerFleetTests: XCTestCase {
         let node = ServerFleet.Node(profile: .init(id: "a", connection: connection), monitor: monitor)
         let fleet = ServerFleet(store: .init(defaults: defaults), nodes: [node], activeID: "a", persistSelection: { _ in })
         let duplicate = Connection(address: "http://tv.example:9981", username: "alice", password: "different")
-        XCTAssertThrowsError(try fleet.save(id: nil, name: "", connection: duplicate, timeZoneID: nil))
+        XCTAssertThrowsError(try fleet.save(id: nil, name: "", addresses: ServerConnectionDraft(primary: duplicate), timeZoneID: nil))
         XCTAssertEqual(fleet.nodes.count, 1)
     }
 

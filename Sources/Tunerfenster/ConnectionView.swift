@@ -37,7 +37,8 @@ struct ConnectionView: View {
     @Environment(\.dismiss) private var dismiss
     @Binding private var requestedPage: SettingsPage?
     @State private var page: SettingsPage = .general
-    @State private var addresses: ServerConnectionDraft
+    @State private var addresses = ServerConnectionDraft()
+    @State private var savedAddresses: ServerConnectionDraft?
     @State private var timeZoneID: String?
     @State private var serverName: String
     @State private var selectedServer: String?
@@ -53,8 +54,6 @@ struct ConnectionView: View {
         self.fleet = fleet
         self.updater = updater
         _requestedPage = requestedPage
-        _addresses = State(initialValue: ServerConnectionDraft(primary: fleet.active.configuredConnection,
-                                                               external: fleet.active.externalConnection))
         _timeZoneID = State(initialValue: fleet.activeNode.profile.timeZoneID)
         _serverName = State(initialValue: fleet.activeNode.profile.name)
         _selectedServer = State(initialValue: fleet.activeID)
@@ -100,8 +99,7 @@ struct ConnectionView: View {
                     .buttonStyle(WorkspaceButtonStyle()).keyboardShortcut(.cancelAction)
                 Button(L10n.text("connect")) {
                     do {
-                        try fleet.save(id: selectedServer, name: serverName, connection: addresses.primary, timeZoneID: timeZoneID,
-                                       externalConnection: addresses.fallback)
+                        try fleet.save(id: selectedServer, name: serverName, addresses: addresses, timeZoneID: timeZoneID)
                         dismiss()
                     }
                     catch { self.error = .wrapping(error) }
@@ -233,11 +231,10 @@ struct ConnectionView: View {
         .disabled(!fleet.ready || loadingCredentials)
 
         if addresses.mode != .externalOnly {
-            addressPanel($addresses.local, saved: selectedMonitor?.configuredConnection)
+            addressPanel($addresses.local, saved: savedAddresses?.local)
         }
         if addresses.mode != .internalOnly {
-            let saved = selectedMonitor?.configuredConnection
-            addressPanel($addresses.remote, saved: saved?.isRemote == true ? saved : selectedMonitor?.externalConnection)
+            addressPanel($addresses.remote, saved: savedAddresses?.remote)
         }
         Text(L10n.text("credentialsNote")).font(.caption).foregroundStyle(.secondary)
     }
@@ -268,6 +265,14 @@ struct ConnectionView: View {
                     if !remote { Text(L10n.text("noAuthentication")).tag("none") }
                 }
                 StreamingProfilePicker(draft: connection, savedConnection: saved)
+                if remote && connection.wrappedValue.streamingProfile == nil {
+                    Picker(L10n.text("hlsQuality"), selection: connection.hlsQuality) {
+                        Text(L10n.text("streamProfileAutomatic")).tag(nil as HLSQuality?)
+                        ForEach(HLSQuality.allCases, id: \.self) { quality in
+                            Text(quality.title).tag(Optional(quality))
+                        }
+                    }
+                }
             }.textFieldStyle(.roundedBorder)
             if remote && !connection.wrappedValue.isValid {
                 Text(L10n.text("remoteConnectionRequired")).font(.caption).foregroundStyle(.secondary)
@@ -308,6 +313,7 @@ struct ConnectionView: View {
         timeZoneID = nil
         serverName = ""
         addresses = ServerConnectionDraft()
+        savedAddresses = nil
         loadingCredentials = false
         error = nil
     }
@@ -318,22 +324,21 @@ struct ConnectionView: View {
         timeZoneID = node.profile.timeZoneID
         serverName = node.profile.name
         error = nil
-        if node.profile.matches(node.monitor.configuredConnection) {
-            addresses = ServerConnectionDraft(primary: node.monitor.configuredConnection, external: node.monitor.externalConnection)
+        let profile = node.profile
+        let current = node.monitor.configuredConnection
+        let primary = profile.matches(current) ? current : nil
+        let fallback = primary == nil ? nil : node.monitor.externalConnection
+        loadingCredentials = true
+        savedAddresses = nil
+        addresses = ServerConnectionDraft()
+        Task {
+            let draft = await Task.detached(priority: .userInitiated) {
+                profile.settingsDraft(primary: primary, fallback: fallback)
+            }.value
+            guard selectedServer == id else { return }
+            addresses = draft
+            savedAddresses = draft
             loadingCredentials = false
-        } else {
-            let profile = node.profile
-            addresses = ServerConnectionDraft()
-            loadingCredentials = true
-            Task {
-                let connections = await Task.detached(priority: .userInitiated) {
-                    (profile.connection(), profile.externalAddress?.connection())
-                }.value
-                guard selectedServer == id else { return }
-                addresses = ServerConnectionDraft(primary: connections.0, external: connections.1)
-                loadingCredentials = false
-            }
         }
     }
-
 }

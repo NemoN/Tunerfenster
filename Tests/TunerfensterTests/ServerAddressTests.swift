@@ -88,6 +88,47 @@ final class ServerAddressTests: XCTestCase {
         XCTAssertTrue(internalOnly.remote.isRemote)
     }
 
+    func testStoredAccessModeRetainsBothAccountsWhenReopened() throws {
+        let suite = "Tunerfenster.AccessMode.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = ServerProfileStore(defaults: defaults)
+        var local = internalAddress
+        local.streamingProfile = "pass"
+        var remote = externalAddress
+        remote.auth = "basic"
+        remote.hlsQuality = .source
+        let passwords = [local.keychainAccount: local.password, remote.keychainAccount: remote.password]
+        var draft = ServerConnectionDraft(primary: local, external: remote)
+        for mode in [ServerConnectionDraft.Mode.externalOnly, .automatic, .internalOnly, .externalOnly, .automatic] {
+            draft.mode = mode
+            store.save([ServerProfile(id: "server", name: "TV", addresses: draft, timeZoneID: nil)])
+            let saved = try XCTUnwrap(store.load().first)
+            let data = try XCTUnwrap(defaults.data(forKey: ServerProfileStore.key))
+            for password in passwords.values {
+                XCTAssertFalse(String(decoding: data, as: UTF8.self).contains(password))
+            }
+            draft = saved.settingsDraft { passwords[$0] ?? "" }
+            XCTAssertEqual(draft.mode, mode)
+            XCTAssertEqual(draft.local, local)
+            XCTAssertEqual(draft.remote, remote)
+            XCTAssertEqual(draft.primary, mode == .externalOnly ? remote : local)
+            XCTAssertEqual(draft.fallback, mode == .automatic ? remote : nil)
+            XCTAssertEqual(saved.externalAddress != nil, mode == .automatic)
+        }
+    }
+
+    func testHLSQualityPersistsForEitherRemoteAccessMode() throws {
+        var remote = externalAddress
+        remote.hlsQuality = .source
+        for profile in [ServerProfile(connection: remote),
+                        ServerProfile(connection: internalAddress, externalConnection: remote)] {
+            let data = try JSONEncoder().encode(profile)
+            let saved = try JSONDecoder().decode(ServerProfile.self, from: data)
+            XCTAssertEqual(saved.externalAddress?.hlsQuality ?? saved.hlsQuality, .source)
+        }
+    }
+
     func testExternalAddressRequiresHTTPSCredentialsAndAnotherAddress() {
         XCTAssertTrue(internalAddress.acceptsExternal(externalAddress))
         var invalid = externalAddress

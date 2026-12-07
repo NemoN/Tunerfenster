@@ -12,6 +12,7 @@ struct StreamingProfilePicker: View {
     private func account(_ connection: Connection) -> Connection {
         var result = connection
         result.streamingProfile = nil
+        result.hlsQuality = nil
         return result
     }
 
@@ -26,7 +27,7 @@ struct StreamingProfilePicker: View {
             if loaded && StreamingProfile.remoteSelection(id: nil, from: profiles) == nil {
                 return L10n.text("profileNoteDefaultMissing", StreamingProfile.remoteDefaultName)
             }
-            return L10n.text("profileNoteAdaptiveDefault")
+            return L10n.text(draft.hlsQuality == nil ? "profileNoteAdaptiveDefault" : "profileNoteFixedHLS")
         }
         return L10n.text("profileNoteAutomatic")
     }

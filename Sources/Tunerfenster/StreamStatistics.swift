@@ -4,8 +4,8 @@ import Foundation
 struct StreamStatistics: Sendable {
     // Fifteen four-byte int/float fields in the public libVLC 3.x ABI.
     static let byteCount = 60
-    let readBytes: UInt32
-    let inputMbps: Double
+    var readBytes: UInt64
+    var inputMbps: Double
     let demuxBytes: UInt32
     let demuxMbps: Double
     let corrupted: UInt32
@@ -27,7 +27,7 @@ struct StreamStatistics: Sendable {
             // VLC reports decimal MB/s; eight bits per byte gives Mbit/s.
             return value.isFinite && value >= 0 ? Double(value) * 8 : 0
         }
-        readBytes = counter(0); inputMbps = rate(1)
+        readBytes = UInt64(counter(0)); inputMbps = rate(1)
         demuxBytes = counter(2); demuxMbps = rate(3)
         corrupted = counter(4); discontinuities = counter(5)
         decodedVideo = counter(6); decodedAudio = counter(7)

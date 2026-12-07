@@ -182,6 +182,7 @@ private final class PlayerHandle: @unchecked Sendable {
     // change the same non-atomic libVLC 3 media reference count.
     private var media: VLCRef?
     private var reader: (any LiveInputReader)?
+    private var gatewayVideo: GatewayVideoOutput?
 
     init(api: VLC, pointer: VLCRef, canvas: VideoCanvas) {
         self.api = api; self.pointer = pointer; self.canvas = canvas
@@ -201,9 +202,20 @@ private final class PlayerHandle: @unchecked Sendable {
     func stopMedia() {
         dispatchPrecondition(condition: .onQueue(queue))
         api.stop(pointer)
+        configureVideo(nil)
         api.setMedia(pointer, nil)
         if let media { api.mediaRelease(media) }
         media = nil; reader = nil
+    }
+
+    func configureVideo(_ output: GatewayVideoOutput?) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        if let output, output.install(api: api, player: pointer) {
+            gatewayVideo = output
+        } else if gatewayVideo != nil {
+            api.setView(pointer, Unmanaged.passUnretained(canvas).toOpaque())
+            gatewayVideo = nil
+        }
     }
 
     func hasTeletext() -> Bool {
@@ -226,7 +238,7 @@ private final class PlayerHandle: @unchecked Sendable {
     }
 
     deinit {
-        let api = api, pointer = pointer, canvas = canvas, media = media, reader = reader
+        let api = api, pointer = pointer, canvas = canvas, media = media, reader = reader, output = gatewayVideo
         reader?.cancel()
         // VLC's stop can wait for its main-thread video teardown. Never block AppKit.
         queue.async {
@@ -234,13 +246,36 @@ private final class PlayerHandle: @unchecked Sendable {
             api.setView(pointer, nil)
             api.playerRelease(pointer)
             if let media { api.mediaRelease(media) }
-            withExtendedLifetime(reader) {}
+            withExtendedLifetime((reader, output)) {}
             DispatchQueue.main.async { withExtendedLifetime(canvas) {} }
         }
     }
 }
 
 final class VideoCanvas: NSView {
+    private var gatewayPicture: CALayer?
+
+    func present(_ image: CGImage) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if gatewayPicture == nil {
+            wantsLayer = true
+            let picture = CALayer()
+            picture.frame = bounds
+            picture.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+            picture.contentsGravity = .resizeAspect
+            layer?.addSublayer(picture)
+            gatewayPicture = picture
+        }
+        gatewayPicture?.contents = image
+        CATransaction.commit()
+    }
+
+    func clearGatewayPicture() {
+        gatewayPicture?.removeFromSuperlayer()
+        gatewayPicture = nil
+    }
+
     private weak var workspaceHost: VideoHost?
     private weak var miniPlayerHost: NSView?
     override var isOpaque: Bool { true }
@@ -303,9 +338,45 @@ final class Playback: ObservableObject, LiveTeletextTarget {
         return selectedAudioTrack != defaultAudioTrack
     }
     private var adaptiveMaster: URL?
+    private var gateway: GatewayHLS?
+    private var segmentTask: Task<Void, Never>?
+    private var hlsTransfer: GatewayHLS.Transfer?
+    var hlsInputMbps: Double? { hlsTransfer?.megabits(at: ProcessInfo.processInfo.systemUptime) }
+    private var qualityPoll: Task<Void, Never>?
+    @Published private(set) var hlsSegmentSize: String?
+
+    private func observeHLSQuality(_ master: URL) {
+        guard var parts = URLComponents(url: master, resolvingAgainstBaseURL: false),
+              parts.queryItems?.contains(where: { $0.name == "quality" }) == true else { return }
+        parts.path = master.deletingLastPathComponent().appendingPathComponent("quality").path
+        guard let url = parts.url else { return }
+        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 3)
+        qualityPoll = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(4))
+                guard !Task.isCancelled, self?.adaptiveMaster == master else { return }
+                guard let (data, reply) = try? await URLSession.shared.data(for: request),
+                      !Task.isCancelled, self?.adaptiveMaster == master else { continue }
+                if let response = reply as? HTTPURLResponse, response.statusCode == 200,
+                   let size = String(data: data, encoding: .ascii),
+                   size.range(of: #"^[1-9][0-9]{0,4}x[1-9][0-9]{0,4}$"#, options: .regularExpression) != nil {
+                    self?.hlsSegmentSize = size.replacingOccurrences(of: "x", with: " × ")
+                }
+            }
+        }
+    }
 
     private func closeAdaptiveStream() {
         guard let master = adaptiveMaster else { return }
+        canvas.clearGatewayPicture()
+        segmentTask?.cancel()
+        segmentTask = nil
+        gateway?.cancel()
+        gateway = nil
+        hlsTransfer = nil
+        qualityPoll?.cancel()
+        qualityPoll = nil
+        hlsSegmentSize = nil
         adaptiveMaster = nil
         var request = URLRequest(url: master, timeoutInterval: 4)
         request.httpMethod = "DELETE"
@@ -361,6 +432,9 @@ final class Playback: ObservableObject, LiveTeletextTarget {
     }
 
     deinit {
+        segmentTask?.cancel()
+        gateway?.cancel()
+        qualityPoll?.cancel()
         timeshiftReader?.cancel()
         serverTimeshift?.stop()
         timeshiftStream?.stop()
@@ -398,6 +472,7 @@ final class Playback: ObservableObject, LiveTeletextTarget {
     func needsStart(key: String, mode: TimeshiftMode?) -> Bool {
         guard let handle else { return false }
         if current != key || tvTimeshiftMode != mode { return true }
+        if gateway != nil, hlsSegmentSize == nil, Date().timeIntervalSince(lastStart) < 20 { return false }
         if seekingTimeshift || timeshiftPausedAt != nil || serverTimeshift != nil && timeshiftReader == nil { return false }
         let state = handle.api.state(handle.pointer)
         let stalled = bufferingWatch.observe(state: state, now: ProcessInfo.processInfo.systemUptime)
@@ -496,7 +571,48 @@ final class Playback: ObservableObject, LiveTeletextTarget {
            url.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent == "hls" {
             adaptiveMaster = url
             liveOnly = true
-            playMedia(url: url, reader: nil)
+            let source = GatewayHLS(master: url)
+            gateway = source
+            hlsTransfer = GatewayHLS.Transfer()
+            if let handle { handle.queue.async { handle.stopMedia() } }
+            let revision = streamRevision
+            segmentTask = Task { [weak self] in
+                do {
+                    try await source.run(ready: { [weak self] aspect in
+                        guard let self, self.streamRevision == revision, !Task.isCancelled else { return }
+                        let output = aspect.map { aspect in
+                            GatewayVideoOutput(aspect: aspect) { [weak self] image in
+                                guard let self, self.streamRevision == revision, self.gateway != nil else { return }
+                                self.canvas.present(image)
+                            }
+                        }
+                        self.playMedia(reader: source.input, output: output)
+                    }) { [weak self] count, size in
+                        guard let self, self.streamRevision == revision else { return }
+                        self.hlsTransfer?.record(count, at: ProcessInfo.processInfo.systemUptime)
+                        if self.hlsSegmentSize != size { self.hlsSegmentSize = size }
+                    }
+                } catch {
+                    source.cancel()
+                    guard let self, self.streamRevision == revision, !Task.isCancelled else { return }
+                    self.gateway = nil
+                    self.canvas.clearGatewayPicture()
+                    self.hlsTransfer = nil
+                    self.hlsSegmentSize = nil
+                    if case GatewayHLS.Handoff.direct(let direct) = error {
+                        self.playMedia(url: direct, reader: nil)
+                    } else if error is URLError {
+                        // Leave the failed input stopped so the monitor retries with a
+                        // fresh ticket and retains segment accounting on reconnect.
+                        self.failed = true
+                        self.statusMessage = .wrapping(error)
+                        if let handle = self.handle { handle.queue.async { handle.stopMedia() } }
+                    } else {
+                        self.observeHLSQuality(url)
+                        self.playMedia(url: url, reader: nil)
+                    }
+                }
+            }
             return
         }
         let bufferLocally = mode?.allowsClient == true
@@ -522,7 +638,7 @@ final class Playback: ObservableObject, LiveTeletextTarget {
         }
     }
 
-    private func playMedia(url: URL? = nil, reader: (any LiveInputReader)?) {
+    private func playMedia(url: URL? = nil, reader: (any LiveInputReader)?, output: GatewayVideoOutput? = nil) {
         guard let handle else { return }
         let muted = muted
         let revision = streamRevision
@@ -530,6 +646,7 @@ final class Playback: ObservableObject, LiveTeletextTarget {
         handle.queue.async { [weak self] in
             let api = handle.api, player = handle.pointer
             api.stop(player)
+            handle.configureVideo(output)
             let newMedia: VLCRef?
             if let reader { newMedia = api.media(for: reader) }
             else { newMedia = url?.absoluteString.withCString { api.mediaNew(api.instance, $0) } }
@@ -820,12 +937,16 @@ final class Playback: ObservableObject, LiveTeletextTarget {
     func statisticsSnapshot() async -> StreamStatistics? {
         guard current != nil, let handle, !Task.isCancelled else { return nil }
         let revision = streamRevision
-        let result: StreamStatistics? = await withCheckedContinuation { continuation in
+        var result: StreamStatistics? = await withCheckedContinuation { continuation in
             handle.queue.async {
                 continuation.resume(returning: handle.statistics())
             }
         }
         guard !Task.isCancelled, revision == streamRevision, current != nil else { return nil }
+        if let hlsTransfer, let rate = hlsInputMbps {
+            result?.readBytes = hlsTransfer.bytes
+            result?.inputMbps = rate
+        }
         return result
     }
 
@@ -841,7 +962,7 @@ final class Playback: ObservableObject, LiveTeletextTarget {
             handle.queue.async { [weak self] in
                 let stats = handle.statistics(includeVideoSize: false)
                 let sample = stats.map {
-                    StreamThroughputSampler.Counter(bytes: $0.readBytes, time: ProcessInfo.processInfo.systemUptime)
+                    StreamThroughputSampler.Counter(bytes: UInt32(truncatingIfNeeded: $0.readBytes), time: ProcessInfo.processInfo.systemUptime)
                 }
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
@@ -938,6 +1059,7 @@ final class Playback: ObservableObject, LiveTeletextTarget {
         ended = state == 6
         failed = state == 7
         switch state {
+        case 3 where hlsSegmentSize != nil: statusMessage = .message("hlsSegmentSize", [hlsSegmentSize ?? ""])
         case 3: statusMessage = width > 0 ? .message("videoResolution", [String(width), String(height)]) : .message("playbackNoVideo")
         case 4: statusMessage = .message("paused")
         case 5, 6: statusMessage = .message("playbackEnded")

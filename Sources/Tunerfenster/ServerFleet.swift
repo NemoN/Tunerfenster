@@ -2,22 +2,24 @@ import Combine
 import Foundation
 
 struct ServerProfile: Codable, Equatable, Identifiable, Sendable {
-    struct ExternalAddress: Codable, Equatable, Sendable {
+    struct SavedAddress: Codable, Equatable, Sendable {
         let address: String
         let username: String
         let auth: String
         let streamingProfile: String?
+        let hlsQuality: HLSQuality?
 
         init(_ connection: Connection) {
             address = connection.address
             username = connection.username
             auth = connection.auth
             streamingProfile = connection.streamingProfile
+            hlsQuality = connection.hlsQuality
         }
 
-        func connection() -> Connection {
-            Connection(address: address, username: username, password: Keychain.load(account: address + "|" + username),
-                       auth: auth, streamingProfile: streamingProfile, remoteAccess: true)
+        func connection(remote: Bool = true, passwordFor: (String) -> String = Keychain.load(account:)) -> Connection {
+            Connection(address: address, username: username, password: passwordFor(address + "|" + username),
+                       auth: auth, streamingProfile: streamingProfile, remoteAccess: remote ? true : nil, hlsQuality: hlsQuality)
         }
     }
 
@@ -29,7 +31,9 @@ struct ServerProfile: Codable, Equatable, Identifiable, Sendable {
     var streamingProfile: String?
     var timeZoneID: String?
     var remoteAccess: Bool?
-    var externalAddress: ExternalAddress?
+    var hlsQuality: HLSQuality?
+    var externalAddress: SavedAddress?
+    var inactiveAddress: SavedAddress?
 
     init(id: String = UUID().uuidString, name: String = "", connection: Connection, timeZoneID: String? = nil,
          externalConnection: Connection? = nil) {
@@ -37,8 +41,15 @@ struct ServerProfile: Codable, Equatable, Identifiable, Sendable {
         self.timeZoneID = timeZoneID
         self.streamingProfile = connection.streamingProfile
         self.remoteAccess = connection.remoteAccess
-        externalAddress = externalConnection.map(ExternalAddress.init)
+        self.hlsQuality = connection.hlsQuality
+        externalAddress = externalConnection.map(SavedAddress.init)
         address = connection.address; username = connection.username; auth = connection.auth
+    }
+
+    init(id: String, name: String, addresses: ServerConnectionDraft, timeZoneID: String?) {
+        self.init(id: id, name: name, connection: addresses.primary, timeZoneID: timeZoneID,
+                  externalConnection: addresses.fallback)
+        inactiveAddress = addresses.inactive.map(SavedAddress.init)
     }
 
     var label: String {
@@ -48,10 +59,17 @@ struct ServerProfile: Codable, Equatable, Identifiable, Sendable {
 
     var timerTimeZone: TimeZone { timeZoneID.flatMap(TimeZone.init(identifier:)) ?? .autoupdatingCurrent }
 
-    func connection() -> Connection {
+    func connection(passwordFor: (String) -> String = Keychain.load(account:)) -> Connection {
         Connection(address: address, username: username,
-                   password: Keychain.load(account: address + "|" + username), auth: auth, streamingProfile: streamingProfile,
-                   remoteAccess: remoteAccess)
+                   password: passwordFor(address + "|" + username), auth: auth, streamingProfile: streamingProfile,
+                   remoteAccess: remoteAccess, hlsQuality: hlsQuality)
+    }
+
+    func settingsDraft(primary: Connection? = nil, fallback: Connection? = nil,
+                       passwordFor: (String) -> String = Keychain.load(account:)) -> ServerConnectionDraft {
+        ServerConnectionDraft(primary: primary ?? connection(passwordFor: passwordFor),
+                              external: fallback ?? externalAddress?.connection(passwordFor: passwordFor),
+                              inactive: inactiveAddress?.connection(remote: remoteAccess != true, passwordFor: passwordFor))
     }
 
     func matches(_ connection: Connection) -> Bool {
@@ -343,8 +361,9 @@ final class ServerFleet: ObservableObject {
         for node in nodes { Task { await node.monitor.refresh(reloadCatalog: true) } }
     }
 
-    func save(id: String?, name: String, connection: Connection, timeZoneID: String?,
-              externalConnection: Connection? = nil) throws {
+    func save(id: String?, name: String, addresses: ServerConnectionDraft, timeZoneID: String?) throws {
+        let connection = addresses.primary
+        let externalConnection = addresses.fallback
         guard ready else { throw AppError.message("serversLoading") }
         guard connection.isValid else {
             throw AppError.message(connection.isRemote ? "remoteConnectionRequired" : "invalidAddressInput")
@@ -360,18 +379,20 @@ final class ServerFleet: ObservableObject {
         if UserDefaults.standard.string(forKey: "serverAddress") == nil, active.configuredConnection.baseURL != nil {
             try active.configuredConnection.save()
         }
+        let profile = ServerProfile(id: id ?? UUID().uuidString, name: name, addresses: addresses, timeZoneID: timeZoneID)
+        if let inactive = addresses.inactive, !inactive.password.isEmpty {
+            try inactive.savePassword()
+        }
         if let id, let index = nodes.firstIndex(where: { $0.id == id }) {
             let node = nodes[index]
             if connection != node.monitor.configuredConnection || externalConnection != node.monitor.externalConnection {
                 try node.monitor.apply(connection, externalConnection: externalConnection, asCurrent: id == activeID)
             }
-            nodes[index].profile = ServerProfile(id: id, name: name, connection: connection, timeZoneID: timeZoneID,
-                                                 externalConnection: externalConnection)
+            nodes[index].profile = profile
         } else {
             try externalConnection?.savePassword()
             try connection.savePassword()
-            let node = Node(profile: ServerProfile(name: name, connection: connection, timeZoneID: timeZoneID,
-                                                   externalConnection: externalConnection), monitor: Monitor())
+            let node = Node(profile: profile, monitor: Monitor())
             nodes.append(node); observe(node)
             node.monitor.suspendPreviews(active.viewingMode != .mosaic || connection.isRemote)
             if globalPaused { node.monitor.togglePause() }

@@ -643,6 +643,7 @@ final class Monitor: ObservableObject {
             guard !Task.isCancelled, let self else { return }
             var fallback = externalConnection
             if let profile = restoreProfile?(initial) {
+                initial.hlsQuality = profile.hlsQuality
                 if let restored = profile.streamingProfile { initial.streamingProfile = restored }
                 if let address = profile.externalAddress {
                     fallback = await Task.detached(priority: .userInitiated) { address.connection() }.value

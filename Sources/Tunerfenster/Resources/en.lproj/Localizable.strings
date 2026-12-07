@@ -733,3 +733,9 @@
 "externalServerAddressHelp" = "Tunerfenster uses the external address when it can’t reach the internal address.";
 "activeServerAddress" = "Active: %@";
 "invalidExternalAddress" = "Enter a different HTTPS address with a username and password.";
+"hlsQuality" = "HLS picture quality";
+"hlsSourceResolution" = "Source resolution";
+"hlsQualityUnavailable" = "This gateway does not support the fixed setting “%@” yet. Choose Automatic or update the gateway.";
+"profileNoteFixedHLS" = "HLS keeps the selected quality. The picture size is limited by the TVHeadend stream.";
+"hlsSegment" = "HLS segment";
+"hlsSegmentSize" = "HLS %@";

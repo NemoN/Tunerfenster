@@ -20,7 +20,9 @@ struct StreamStatisticsOverlay: View {
                 ScrollView {
                     if let stats = snapshot {
                         Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 5) {
-                            if stats.width > 0 {
+                            if let size = playback.hlsSegmentSize {
+                                row("hlsSegment", size)
+                            } else if stats.width > 0 {
                                 row("statsResolution", "\(stats.width) × \(stats.height)")
                             }
                             row("statsInputRead", "\(L10n.decimal(Double(stats.readBytes) / 1_000_000)) MB")
