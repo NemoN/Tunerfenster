@@ -1,1 +1,1 @@
-"NSLocalNetworkUsageDescription" = "Tunerfenster liest den Status deines TVHeadend-Servers und zeigt laufende TV-Streams im lokalen Netzwerk.";
+"NSLocalNetworkUsageDescription" = "Tunerfenster sucht TVHeadend-Server in deinem lokalen Netzwerk und ruft dort Sender, Aufnahmen und Live-Streams ab.";

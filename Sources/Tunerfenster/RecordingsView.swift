@@ -26,53 +26,35 @@ struct RecordingsView: View {
     @Binding var section: RecordingWorkspaceSection
     @Binding var serverFilter: RecordingServerFilter
     @Binding var totalCount: Int
-    var managementRefreshID: UUID
+    @Binding var managementRefreshID: UUID
     @AppStorage(RecordingSort.preferenceKey) private var sort = RecordingSort.dateNewest
     @State private var filters = RecordingFilters()
+    @AppStorage(RecordingGrouping.preferenceKey) private var grouping = RecordingGrouping.folders
     @ObservedObject private var offline = OfflineRecordings.shared
     @State private var localDeletionCandidate: OfflineRecording?
     @State private var expandedFolders = RecordingListPreferences().expandedFolders
+    @State private var expandedSeries = Set<RecordingSeriesIndex.Key>()
 
     private var sources: [RecordingServerSource] {
-        fleet.nodes.filter { !fleet.hasMultipleServers || serverFilter.includes($0.id) }.map { node in
-            RecordingServerSource(id: node.id, name: node.profile.label, api: node.monitor.connected ? node.monitor.programmeAPI : nil,
-                                  localScope: SelectionStore.scope(for: Connection(address: node.profile.address, username: node.profile.username, password: "")),
-                                  timeZone: node.profile.timerTimeZone)
-        }
+        fleet.recordingSources.filter { !fleet.hasMultipleServers || serverFilter.includes($0.id) }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 12) {
-                WorkspaceSegmentedPicker(title: L10n.text("recordingsMode"), values: RecordingWorkspaceSection.allCases,
-                                         selection: $section) { item in
-                    item == .recordings ? item.title + " " + String(totalCount) : item.title
-                }.frame(minWidth: 400, idealWidth: 490, maxWidth: 500)
-                Spacer(minLength: 0)
-                if fleet.hasMultipleServers {
-                    Picker(L10n.text("serverList"), selection: Binding(get: { serverFilter }, set: { filter in
-                        serverFilter = filter
-                        if case .server(let id) = filter { fleet.activate(id) }
-                    })) {
-                        Text(L10n.text("allServers")).tag(RecordingServerFilter.all)
-                        ForEach(fleet.nodes) { node in
-                            Text(node.profile.label).tag(RecordingServerFilter.server(node.id))
-                                .disabled(node.monitor.connection.address != node.profile.address || node.monitor.connection.username != node.profile.username)
-                        }
-                    }
-                    .labelsHidden().frame(maxWidth: 180)
-                    .help(L10n.text("selectServerHelp"))
-                }
-            }.padding(.horizontal, 16)
+        Group {
             if let management = section.managementSection {
                 RecordingManagementView(sources: sources, preferredServerID: fleet.activeID,
                                         showServerNames: fleet.hasMultipleServers,
-                                        section: management, refreshID: managementRefreshID, openSection: { section = $0 })
+                                        section: management, refreshID: managementRefreshID,
+                                        openSection: { section = $0 }, sections: sectionBar)
             } else if fleet.hasMultipleServers && serverFilter == .all {
-                FleetRecordingsView(fleet: fleet, library: library, sources: sources, refreshID: managementRefreshID, totalCount: $totalCount)
+                FleetRecordingsView(fleet: fleet, library: library, sources: sources,
+                                    refreshID: managementRefreshID, totalCount: $totalCount, filters: $filters, sections: sectionBar)
             } else {
                 recordingsContent
             }
+        }
+        .onChange(of: library.restoredSelectionID, initial: true) { _, id in
+            if id != nil && filters.active { filters = RecordingFilters() }
         }
         .onChange(of: section) { _, section in
             if section != .recordings {
@@ -102,26 +84,67 @@ struct RecordingsView: View {
         .onChange(of: serverFilter) { _, _ in syncLocalRecordings() }
     }
 
+    private var sectionBar: some View {
+        WorkspaceHeaderRow {
+            WorkspaceSegmentedPicker(title: L10n.text("recordingsMode"), values: RecordingWorkspaceSection.allCases,
+                                     selection: $section) { item in
+                item == .recordings ? item.title + " " + String(totalCount) : item.title
+            }.frame(minWidth: 400, idealWidth: 490, maxWidth: 500)
+            Spacer(minLength: 0)
+            ManualRecordingButton(monitor: monitor, iconOnly: fleet.hasMultipleServers) {
+                managementRefreshID = UUID()
+                section = .planned
+            }
+            if fleet.hasMultipleServers {
+                let serverName = switch serverFilter {
+                case .all: L10n.text("allServers")
+                case .server(let id): fleet.nodes.first { $0.id == id }?.profile.label ?? L10n.text("allServers")
+                }
+                WorkspaceMenu(title: serverName, symbol: "server.rack") {
+                    Picker(L10n.text("serverList"), selection: Binding(get: { serverFilter }, set: { filter in
+                        serverFilter = filter
+                        if case .server(let id) = filter { fleet.activate(id) }
+                    })) {
+                        Text(L10n.text("allServers")).tag(RecordingServerFilter.all)
+                        ForEach(fleet.nodes) { node in
+                            Text(node.profile.label).tag(RecordingServerFilter.server(node.id))
+                                .disabled(node.monitor.connection.address != node.profile.address || node.monitor.connection.username != node.profile.username)
+                        }
+                    }.pickerStyle(.inline)
+                }
+                .frame(minWidth: 110, idealWidth: 160, maxWidth: 180)
+                .accessibilityLabel(L10n.text("serverList"))
+                .accessibilityValue(serverName)
+                .help(L10n.text("selectServerHelp"))
+            }
+        }
+    }
+
     @ViewBuilder private var recordingsContent: some View {
         let snapshot = library.listSnapshot(sort: sort, search: filters.search)
+        let filtered = filters.results(in: snapshot, local: library.hasLocalFile, progress: library.progress(for:))
+        let series = grouping == .series ? snapshot.catalogue.series.visibleGroups(for: filtered) : []
+        let visibleCount = grouping == .series ? series.reduce(0) { $0 + $1.episodes.count } : filtered.count
+        VStack(spacing: 0) {
+            RecordingFilterBar(filters: $filters, sort: $sort, channels: snapshot.channelNames, count: visibleCount) {
+                Task { await library.refresh() }
+            }
+            .onChange(of: snapshot.rows.count, initial: true) { _, count in totalCount = count }
+            sectionBar
+            recordingSplit(snapshot: snapshot, filtered: filtered, series: series, visibleCount: visibleCount)
+                .recordingWorkspaceInsets()
+        }
+    }
+
+    private func recordingSplit(snapshot: RecordingListSnapshot, filtered: [SavedRecording],
+                                series: [RecordingSeriesIndex.Group], visibleCount: Int) -> some View {
         let term = snapshot.term
-        let filtered = filters.results(in: snapshot, progress: library.progress(for:))
         let selectedFolders = snapshot.tree.ancestors[library.selected?.id ?? ""] ?? []
         let columns = snapshot.columns
         let localScope = SelectionStore.scope(for: monitor.connection)
-        RecordingFilterBar(filters: $filters, sort: $sort, channels: snapshot.channelNames, count: filtered.count) {
-            Task { await library.refresh() }
-        }
-        .onChange(of: snapshot.rows.count, initial: true) { _, count in totalCount = count }
-        Divider()
-        RecordingSplitView(name: "TunerfensterRecordingWorkspaceList", isVertical: true, minimumFirst: 255, minimumSecond: 330, initialFraction: 0.27, initialLength: 600) {
+        return RecordingSplitView(name: "TunerfensterRecordingWorkspaceList", isVertical: true, minimumFirst: 255, minimumSecond: 330, initialFraction: 0.27, initialLength: 600) {
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text(L10n.text("myRecordings")).font(.system(size: 15, weight: .bold))
-                    Spacer()
-                    if library.loading { ProgressView().controlSize(.small) }
-                }.padding(.horizontal, 22).padding(.top, 13)
-                Divider().padding(.horizontal, 20)
+                RecordingLibraryHeader(grouping: $grouping, loading: library.loading)
                 if offline.downloadingID != nil {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
@@ -171,17 +194,26 @@ struct RecordingsView: View {
                 }
                 if (!library.configured || library.loading) && library.displayItems.isEmpty {
                     empty("loadingRecordings", symbol: "rectangle.stack")
-                } else if filtered.isEmpty {
-                    empty(filters.active ? "noMatchingRecordings" : "noRecordings", symbol: "rectangle.stack")
+                } else if visibleCount == 0 {
+                    if grouping == .series {
+                        empty(filters.active ? "noMatchingRecordingSeries" : "noRecordingSeries", symbol: "rectangle.stack")
+                    } else {
+                        empty(filters.active ? "noMatchingRecordings" : "noRecordings", symbol: "folder")
+                    }
                 } else {
                     GeometryReader { geometry in
-                        let visibility = columns.visibility(inListWidth: geometry.size.width)
+                        let visibility = columns.visibility(inListWidth: geometry.size.width - 2 * RecordingWorkspaceLayout.listInset)
                         ScrollViewReader { proxy in
                         List(selection: Binding<String?>(get: { library.selected?.id }, set: { id in
                             guard let item = library.displayItems.first(where: { $0.id == id }) else { return }
                             library.select(item)
                         })) {
-                            if filters.active {
+                            if grouping == .series {
+                                RecordingSeriesRows(index: snapshot.catalogue.series, groups: series, selectedID: library.selected?.id,
+                                                    progress: library.progress(for:), expanded: $expandedSeries) { item in
+                                    recordingRow(snapshot.rows[item.id]!, columns: columns, visibility: visibility, inFolder: false, localScope: localScope, inSeries: true)
+                                }
+                            } else if filters.active {
                                 ForEach(filtered) { item in
                                     recordingRow(snapshot.rows[item.id]!, columns: columns, visibility: visibility, inFolder: false, localScope: localScope)
                                 }
@@ -197,7 +229,10 @@ struct RecordingsView: View {
                                     }
                                 }
                             }
-                        }.listStyle(.inset).padding(.horizontal, 8).scrollContentBackground(.hidden).accessibilityLabel(L10n.text("recordingsMode"))
+                        }.listStyle(.inset)
+                            .padding(.horizontal, RecordingWorkspaceLayout.listInset)
+                            .scrollContentBackground(.hidden)
+                            .accessibilityLabel(L10n.text(grouping == .series ? "librarySeries" : "libraryFolders"))
                             .contextMenu(forSelectionType: String.self) { _ in } primaryAction: { ids in
                                 guard ids.count == 1, let id = ids.first,
                                       let item = library.displayItems.first(where: { $0.id == id }), item.canPlay || library.hasLocalFile(item) else { return }
@@ -206,20 +241,11 @@ struct RecordingsView: View {
                             .onDeleteCommand {
                                 if let selected = library.selected { requestDeletion(selected) }
                             }
-                            .onChange(of: library.restoredSelectionID, initial: true) { _, id in
-                                if let id, selectedFolders.allSatisfy(expandedFolders.contains) {
-                                    DispatchQueue.main.async {
-                                        proxy.scrollTo(id, anchor: .center)
-                                        library.didRevealRestoredSelection(id)
-                                    }
-                                }
-                            }
-                            .onChange(of: expandedFolders) { _, _ in
-                                if let id = library.restoredSelectionID, selectedFolders.allSatisfy(expandedFolders.contains) {
-                                    DispatchQueue.main.async {
-                                        proxy.scrollTo(id, anchor: .center)
-                                        library.didRevealRestoredSelection(id)
-                                    }
+                            .onChange(of: restoredRowID(filtered: filtered, series: series, selectedFolders: selectedFolders), initial: true) { _, id in
+                                guard let id else { return }
+                                DispatchQueue.main.async {
+                                    proxy.scrollTo(id, anchor: .center)
+                                    library.didRevealRestoredSelection(id)
                                 }
                             }
                         }
@@ -275,7 +301,7 @@ struct RecordingsView: View {
         localDeletionCandidate = nil
     }
 
-    private func recordingRow(_ row: RecordingListRow, columns: RecordingMetadataColumns, visibility: RecordingMetadataColumns.Visibility, inFolder: Bool, localScope: String?) -> some View {
+    private func recordingRow(_ row: RecordingListRow, columns: RecordingMetadataColumns, visibility: RecordingMetadataColumns.Visibility, inFolder: Bool, localScope: String?, inSeries: Bool = false) -> some View {
         let item = row.item
         let duration = row.duration
         let progress = library.progress(for: item)
@@ -288,7 +314,7 @@ struct RecordingsView: View {
             Image(systemName: progressUnknown ? "questionmark.circle" : progress.symbol).foregroundStyle(Color(nsColor: WorkspacePalette.secondary))
                 .frame(width: 14).help(progressLabel).accessibilityLabel(progressLabel)
             HStack(spacing: 5) {
-                RecordingRowTitle(title: inFolder ? row.folderTitle : row.fullName, item: item, date: row.date,
+                RecordingRowTitle(title: inSeries ? row.episodeTitle : inFolder ? row.folderTitle : row.fullName, item: item, date: row.date,
                                   selected: library.selected?.id == item.id, progress: progress)
                 if local { LocalRecordingBadge() }
                 if item.isRunning {
@@ -324,6 +350,8 @@ struct RecordingsView: View {
                 Menu { recordingActions(item: item, progress: progress, local: local, localScope: localScope) } label: {
                     Image(systemName: "ellipsis").foregroundStyle(Color(nsColor: WorkspacePalette.secondary)).frame(width: 18, height: 22)
                 }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().accessibilityLabel(L10n.text("moreActions"))
+            } else {
+                Color.clear.frame(width: 18, height: 22).accessibilityHidden(true)
             }
         }
         .font(.caption).lineLimit(1)
@@ -375,11 +403,21 @@ struct RecordingsView: View {
         }.disabled(!library.canDelete(item))
     }
 
+    private func restoredRowID(filtered: [SavedRecording], series: [RecordingSeriesIndex.Group], selectedFolders: [String]) -> String? {
+        guard let id = library.restoredSelectionID else { return nil }
+        if grouping == .series {
+            return series.contains { expandedSeries.contains($0.id) && $0.episodes.contains { $0.id == id } } ? id : nil
+        }
+        guard filters.active || selectedFolders.allSatisfy(expandedFolders.contains) else { return nil }
+        return filtered.contains { $0.id == id } ? id : nil
+    }
+
     private func empty(_ key: String, symbol: String) -> some View {
         VStack(spacing: 10) {
             Image(systemName: symbol).font(.title2)
             Text(L10n.text(key)).multilineTextAlignment(.center).font(.callout)
-        }.foregroundStyle(.secondary).padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
+        }.foregroundStyle(.secondary).multilineTextAlignment(.center)
+            .padding(RecordingWorkspaceLayout.panelInset).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -439,15 +477,8 @@ struct RecordingFolderGroup<Row: View>: View {
                 }
             }
         } label: {
-            HStack(spacing: 8) {
-                Label { Text(folder.name) } icon: { Image(systemName: "folder").foregroundStyle(Color(nsColor: WorkspacePalette.blue)) }
-                    .font(.system(size: 14, weight: .medium)).lineLimit(1).help(folder.name)
-                Spacer(minLength: 4)
-                Text(String(folder.count)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(folder.name)
-            .accessibilityValue(L10n.text("recordingFolderCount", String(folder.count)))
+            RecordingGroupLabel(title: folder.name, symbol: "folder", count: String(folder.count),
+                                countDescription: recordingCountLabel(folder.count))
         }
         .accessibilityIdentifier("recordingFolder/\(folder.id)")
     }
@@ -503,7 +534,7 @@ struct RecordingPlayerView: View {
 
     private func playbackPanel(_ item: SavedRecording, headerExpansion: CGFloat) -> some View {
         let metadata = [item.subtitleText, item.channelname, item.dateLabel].compactMap { $0 }.joined(separator: " · ")
-        return VStack(alignment: .leading, spacing: 0) {
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8 + 4 * headerExpansion) {
                 if let channel = monitor.recordingChannel(for: item), channel.hasLogoReference {
                     WorkspaceChannelLogo(monitor: monitor, channel: channel).frame(width: 40 + 24 * headerExpansion, height: 34)
@@ -524,22 +555,32 @@ struct RecordingPlayerView: View {
                     Button(L10n.text("fullScreen")) { playbackWindow.toggleFullScreen() }.disabled(needsStart)
                     Button(L10n.text("deleteRecording"), role: .destructive) { library.requestDeletion(item) }.disabled(!library.canDelete(item))
                 } label: { Image(systemName: "ellipsis") }.menuIndicator(.hidden).fixedSize().accessibilityLabel(L10n.text("moreActions"))
-            }.padding(.horizontal, 10 + 6 * headerExpansion).padding(.vertical, 6 + 4 * headerExpansion)
+            }
+            if item.hasError, let status = item.status, !status.isEmpty {
+                Label(status, systemImage: "exclamationmark.triangle")
+                    .font(.callout).foregroundStyle(ThemeColors.warning)
+            }
+            if item.isRunning, monitor.connected, let api = monitor.programmeAPI, !api.connection.isRemote {
+                RecordingExtensionControl(api: api, uuid: item.id, stop: item.stop_real) {
+                    Task { await library.refresh(background: true) }
+                }
+                .id(item.id).id(ObjectIdentifier(api))
+            }
             player(item)
-                .padding(.horizontal, 12).padding(.bottom, 2)
         }
+        .padding(RecordingWorkspaceLayout.panelInset)
         .recordingPanel()
     }
 
     private func player(_ item: SavedRecording) -> some View {
-        return VStack(alignment: .leading, spacing: 0) {
+        return VStack(alignment: .leading, spacing: 4) {
             ZStack {
                 Color.black
                 if !item.canPlay && !library.hasLocalFile(item) {
                     Text(item.statusLabel).foregroundStyle(.white).padding(20)
                 } else if needsStart {
                     Button { Task { await library.play(item) } } label: {
-                        Label(L10n.text("recordingStartPlayback"), systemImage: "play.fill")
+                        Label(library.progress(for: item).playLabel, systemImage: "play.fill")
                     }.controlSize(.large).accessibilityIdentifier("startSelectedRecording")
                 } else {
                     VideoSurface(playback: playback, cornerRadius: 8, onDoubleClick: playbackWindow.toggleFullScreen)
@@ -548,6 +589,7 @@ struct RecordingPlayerView: View {
                         VStack(spacing: 8) {
                             if library.opening { ProgressView().controlSize(.small) }
                             Text(playerMessage).font(.callout).multilineTextAlignment(.center)
+                            RecordingEpisodeEndView(library: library, playback: playback)
                         }.padding(20).foregroundStyle(.white)
                             .background(.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 6))
                     }
@@ -557,12 +599,9 @@ struct RecordingPlayerView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipShape(RoundedRectangle(cornerRadius: 8))
             RecordingTransportView(library: library, playback: playback, item: item)
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .background { DetailPanelBackground(cornerRadius: 0) }
-                .overlay(alignment: .top) { Divider().opacity(0.6) }
             if !needsStart && playback.resumeFailed {
                 Label(L10n.text("recordingResumeFailed"), systemImage: "exclamationmark.triangle")
-                    .font(.callout).foregroundStyle(ThemeColors.warning).padding(.horizontal, 12).padding(.bottom, 8)
+                    .font(.callout).foregroundStyle(ThemeColors.warning)
             }
         }
     }
@@ -570,13 +609,17 @@ struct RecordingPlayerView: View {
     private func programmeDetails(_ item: SavedRecording) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 7) {
-                Text(L10n.text("recordingProgrammeDetails")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Text(L10n.text("recordingProgrammeDetails")).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                    .accessibilityAddTraits(.isHeader)
                 if let subtitle = item.subtitleText {
                     Text(subtitle).font(.system(size: 15, weight: .bold)).textSelection(.enabled)
                 }
                 ProgrammeArtwork(api: monitor.connected ? monitor.programmeAPI : nil,
                                  references: item.imageReferences, detail: item.detail)
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(18)
+            }
+                .frame(maxWidth: 760, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(RecordingWorkspaceLayout.panelInset)
                 .background(AutomaticScrollIndicators())
         }
         .accessibilityLabel(L10n.text("recordingProgrammeDetails"))

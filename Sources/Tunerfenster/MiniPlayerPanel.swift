@@ -25,7 +25,7 @@ final class MiniPlayerPanel: NSPanel, NSWindowDelegate {
     var isVideoFullScreen: Bool { videoFullScreen != nil }
     var windowedFrame: NSRect { videoFullScreen?.frame ?? frame }
 
-    init(monitor: Monitor, tuner: Tuner, screen: NSScreen, returnToTV: @escaping () -> Void,
+    init(monitor: Monitor, tuner: Tuner, screen: NSScreen, numberEntry: ChannelNumberEntry, returnToTV: @escaping () -> Void,
          toggleFullScreen: @escaping () -> Void) {
         self.monitor = monitor
         tunerID = tuner.id
@@ -78,7 +78,13 @@ final class MiniPlayerPanel: NSPanel, NSWindowDelegate {
         status.textColor = .white
         status.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(status)
+        let numberBadge = NSHostingView(rootView: ChannelNumberBadge(entry: numberEntry))
+        numberBadge.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(numberBadge)
         NSLayoutConstraint.activate([
+            numberBadge.topAnchor.constraint(equalTo: video.topAnchor),
+            numberBadge.trailingAnchor.constraint(equalTo: video.trailingAnchor),
+            numberBadge.widthAnchor.constraint(lessThanOrEqualTo: video.widthAnchor),
             chrome.topAnchor.constraint(equalTo: content.topAnchor),
             chrome.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             chrome.trailingAnchor.constraint(equalTo: content.trailingAnchor),

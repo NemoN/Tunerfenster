@@ -181,6 +181,24 @@ final class TVChannelDrawerTests: XCTestCase {
         XCTAssertFalse(reopened.channelDrawer.isOpen)
     }
 
+    func testChannelNumbersInTitlesAndSearch() {
+        let german = AppLanguage.german.locale
+        let english = AppLanguage.english.locale
+        let rows = [
+            TVChannelRow(channel: Channel(uuid: "a", name: "arte", number: 123)),
+            TVChannelRow(channel: Channel(uuid: "b", name: "Regional", number: 1234.5)),
+            TVChannelRow(channel: Channel(uuid: "c", name: "Kanal 12")),
+            TVChannelRow(channel: Channel(uuid: "d", name: "Radio", number: 0))
+        ]
+        XCTAssertEqual(rows.map { $0.title(locale: german) }, ["123 · arte", "1234,5 · Regional", "Kanal 12", "Radio"])
+        XCTAssertEqual(rows[1].title(locale: english), "1234.5 · Regional")
+        XCTAssertEqual(TVChannelRow.matching("12", in: rows, locale: german).map(\.id), ["a", "b", "c"])
+        XCTAssertEqual(TVChannelRow.matching("1234,5", in: rows, locale: german).map(\.id), ["b"])
+        XCTAssertEqual(TVChannelRow.matching("1234.5", in: rows, locale: english).map(\.id), ["b"])
+        XCTAssertEqual(TVChannelRow.matching("ART", in: rows, locale: german).map(\.id), ["a"])
+        XCTAssertTrue(TVChannelRow.matching("0", in: rows, locale: german).isEmpty)
+    }
+
     func testRowsCombineReceptionTypesAndKeepOneRowPerChannel() throws {
         let data = Data("""
         [
@@ -204,6 +222,9 @@ final class TVChannelDrawerTests: XCTestCase {
         let cable = tuner("DVB-C #1"), satellite = tuner("DVB-S2 #1")
         let favorites = TVChannelRow.rows(channels: channels, choices: choices, group: "favorites", tuners: [cable, satellite])
         XCTAssertEqual(favorites.map(\.id), ["b", "a", "e", "f"])
+        XCTAssertEqual(TVChannelRow.matching("NEWS", in: favorites).map(\.id), ["a"])
+        XCTAssertTrue(TVChannelRow.matching("weather", in: favorites).isEmpty)
+        XCTAssertEqual(TVChannelRow.matching("", in: favorites).map(\.id), favorites.map(\.id))
         XCTAssertEqual(TVChannelRow.rows(channels: channels, choices: choices, group: "", tuners: [cable, satellite]).map(\.id),
                        ["c", "b", "a", "e", "f"])
         XCTAssertEqual(TVChannelRow.rows(channels: channels, choices: choices, group: "", tuners: [cable]).map(\.id),

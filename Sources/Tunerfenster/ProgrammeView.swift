@@ -161,7 +161,7 @@ struct ProgrammeView: View {
     }
 
     private func recordingControls(_ event: Programme) -> some View {
-        ProgrammeRecordingControls(recorder: monitor.recorder, event: event,
+        ProgrammeRecordingControls(recorder: monitor.recorder, api: monitor.programmeAPI, event: event,
                                    connected: monitor.connected && !monitor.paused,
                                    startedAt: monitor.recordingStartedAt(for: event), expands: true) {
             monitor.updateProgramme(force: true)
@@ -211,13 +211,13 @@ struct ProgrammeSummary: View {
 
 struct ProgrammeRecordingControls: View {
     @ObservedObject var recorder: Recorder
+    let api: API?
     let event: Programme
     let connected: Bool
     let startedAt: Date?
     var compact = false
     var expands = false
     let refreshProgramme: () -> Void
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @FocusState private var buttonFocused: Bool
@@ -229,6 +229,10 @@ struct ProgrammeRecordingControls: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
+            if connected, let api {
+                RunningRecordingButton(api: api, target: .programme(current))
+                    .buttonStyle(WorkspaceButtonStyle(expands: expands))
+            }
             if recording {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     HStack(spacing: 8) {
@@ -248,9 +252,16 @@ struct ProgrammeRecordingControls: View {
                         }
                     }
                 }
+                if let api, let uuid = current.dvrUuid {
+                    RecordingExtensionControl(api: api, uuid: uuid, event: current,
+                                              stop: recorder.entries[key]?.stop_real,
+                                              didExtend: refreshProgramme)
+                        .id(uuid).id(ObjectIdentifier(api))
+                        .disabled(!connected || busy)
+                }
                 if !compact { Text(L10n.text("recordingActive")).font(.caption).foregroundStyle(.secondary) }
             } else if restart {
-                recordingButton()
+                startControls
                 if !compact {
                     Text(L10n.text("recordingKept")).font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -266,7 +277,7 @@ struct ProgrammeRecordingControls: View {
                 Label(L10n.text(recorder.submitted.contains(key) ? "recordingRequested" : "recordingExists"), systemImage: "checkmark.circle")
                     .font(.callout).foregroundStyle(.secondary)
             } else {
-                recordingButton()
+                startControls
                 availability
             }
             if current.recordingHasError {
@@ -286,6 +297,28 @@ struct ProgrammeRecordingControls: View {
                 do { try await Task.sleep(for: .seconds(5)) }
                 catch { return }
             }
+        }
+    }
+
+    private var startControls: some View {
+        HStack(spacing: 6) {
+            recordingButton()
+            RecordingOptionsButton(request: optionsRequest) {
+                Label(L10n.text("recordingOptionsAction"), systemImage: "slider.horizontal.3").labelStyle(.iconOnly)
+            }
+            .buttonStyle(WorkspaceButtonStyle())
+            .help(L10n.text("recordingOptionsAction"))
+        }
+    }
+
+    private var optionsRequest: RecordingOptionsView.Request? {
+        guard connected, recorder.canRecord(event), let api, !api.connection.isRemote else { return nil }
+        return .init(api: api, target: .programme(title: event.title ?? L10n.text("globalSearchUntitledProgramme"),
+                                                 channel: event.channelName, startsNow: true)) { options, _ in
+            guard await recorder.record(event, options: options, expectedAPI: api) else {
+                throw recorder.errors[key] ?? AppError.message("recordingChanged")
+            }
+            refreshProgramme()
         }
     }
 
@@ -313,11 +346,7 @@ struct ProgrammeRecordingControls: View {
             if recording {
                 Text(title)
             } else {
-                Label {
-                    Text(title).foregroundStyle(colorScheme == .dark ? Color.white : tint)
-                } icon: {
-                    Image(systemName: "record.circle")
-                }
+                RecordingStartLabel(title: title)
             }
         }
         .buttonStyle(RecordingButtonStyle(color: tint, compact: compact, expands: expands && !recording))
@@ -327,6 +356,20 @@ struct ProgrammeRecordingControls: View {
         .disabled(!connected || (recording ? !recorder.canStop(event) : !recorder.canRecord(event)))
         .help(L10n.text(recording ? "stopRecordingHelp" : (restart ? "recordAgainHelp" : "recordUntilEndHelp")))
         .accessibilityValue(recording ? L10n.text("recordingActive") : "")
+    }
+}
+
+struct RecordingStartLabel: View {
+    let title: String
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let red = Color(nsColor: WorkspacePalette.programmeLive)
+        Label {
+            Text(title).foregroundStyle(colorScheme == .dark ? Color.white : red)
+        } icon: {
+            Image(systemName: "record.circle").foregroundStyle(red)
+        }
     }
 }
 

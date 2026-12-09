@@ -9,19 +9,22 @@ final class RecordingListCatalogue {
     let rootEntries: [RecordingListEntry]
     let folderEntries: [String: [RecordingListEntry]]
     let ordered: [SavedRecording]
+    lazy var series = RecordingSeriesIndex(ordered) { rows[$0.id]?.seriesTitle }
 
     init(items: [SavedRecording], storageRoots: [RecordingStorage], sort: RecordingSort) {
         channelNames = Set(items.compactMap(\.channelname).filter { !$0.isEmpty }).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-        let tree = RecordingFolderTree(items: items, storageRoots: storageRoots).flatteningSingleRecordingFolders()
+        let folders = RecordingFolderTree(items: items, storageRoots: storageRoots)
+        let tree = folders.flatteningSingleRecordingFolders()
         self.tree = tree
         var folderNames = [String: String]()
         func collect(_ folders: [RecordingFolder]) {
             for folder in folders { folderNames[folder.id] = folder.name; collect(folder.folders) }
         }
-        collect(tree.folders)
+        collect(folders.folders)
         let rows = Dictionary(uniqueKeysWithValues: items.map { item in
             (item.id, RecordingListRow(item: item, folder: tree.paths[item.id],
-                                      ancestors: (tree.ancestors[item.id] ?? []).compactMap { folderNames[$0] }))
+                                      ancestors: (tree.ancestors[item.id] ?? []).compactMap { folderNames[$0] },
+                                      seriesFolders: (folders.ancestors[item.id] ?? []).compactMap { folderNames[$0] }))
         })
         self.rows = rows
         columns = RecordingMetadataColumns(rows: Array(rows.values))
@@ -68,6 +71,8 @@ struct RecordingListRow {
     let item: SavedRecording
     let fullName: String
     let folderTitle: String
+    let seriesTitle: String?
+    let episodeTitle: String
     let fullDate: String?
     let date: String?
     let duration: String?
@@ -79,10 +84,15 @@ struct RecordingListRow {
     let deletingLabel: String
     private let searchable: [String]
 
-    init(item: SavedRecording, folder: String?, ancestors: [String]) {
+    init(item: SavedRecording, folder: String?, ancestors: [String], seriesFolders: [String]) {
         self.item = item
         let name = item.name, date = item.compactDateLabel, fullDate = item.dateLabel, duration = item.compactDurationLabel
         fullName = name
+        let episode = RecordingEpisodeNumber(item.episode_disp)
+        let seriesTitle = item.seriesTitle(in: seriesFolders)
+        self.seriesTitle = seriesTitle
+        let shortTitle = RecordingTitle.withoutFolderPrefix(name, folders: [seriesTitle ?? ""])
+        episodeTitle = episode.map { $0.label + " · " + shortTitle } ?? shortTitle
         folderTitle = RecordingTitle.withoutFolderPrefix(name, folders: ancestors)
         self.date = date; self.fullDate = fullDate; self.duration = duration
         statusLabel = item.statusLabel
@@ -93,7 +103,7 @@ struct RecordingListRow {
         deleteHelp = L10n.text(item.isRunning ? "recordingDeleteRunning" : "deleteRecordingNamed", name)
         deleteLabel = L10n.text("deleteRecordingNamed", name)
         deletingLabel = L10n.text("deletingRecording", name)
-        searchable = [name, item.channelname, item.subtitleText, item.detail, folder].compactMap { $0 }
+        searchable = [name, item.channelname, item.subtitleText, item.detail, item.episode_disp, episode?.label, seriesTitle, folder].compactMap { $0 }
     }
 
     func matches(_ term: String) -> Bool { searchable.contains { $0.localizedStandardContains(term) } }

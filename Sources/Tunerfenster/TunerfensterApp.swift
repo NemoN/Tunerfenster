@@ -21,8 +21,10 @@ private final class GridResizeState: ObservableObject {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    weak var fleet: ServerFleet?
-    weak var updater: UpdateChecker?
+    lazy var fleet = ServerFleet()
+    lazy var updater = UpdateChecker()
+    lazy var playbackWindow = PlaybackWindow()
+    var tvMenu: TVMenuController?
     private var terminating = false
     func applicationWillFinishLaunching(_ notification: Notification) {
         if Bundle.main.bundleURL.pathExtension == "app" { ProgrammeReminders.shared.install() }
@@ -31,7 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !terminating else { return .terminateLater }
-        let libraries = fleet?.nodes.map { $0.monitor.recordings }.filter { $0.needsTerminationSync } ?? []
+        let libraries = fleet.nodes.map { $0.monitor.recordings }.filter { $0.needsTerminationSync }
         guard !libraries.isEmpty else { return .terminateNow }
         terminating = true
         Task {
@@ -44,26 +46,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         return .terminateLater
     }
-    func applicationWillTerminate(_ notification: Notification) { fleet?.shutdown() }
+    func applicationWillTerminate(_ notification: Notification) { fleet.shutdown() }
     func applicationDidBecomeActive(_ notification: Notification) {
         LanguageStore.shared.localizeNativeMenus()
-        Task { await updater?.check(automatically: true) }
+        Task { await updater.check(automatically: true) }
     }
 }
 
 @main
 struct TunerfensterApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @ObservedObject private var reminders = ProgrammeReminders.shared
-    @StateObject private var fleet = ServerFleet()
-    @StateObject private var updater = UpdateChecker()
+    private var fleet: ServerFleet { delegate.fleet }
+    private var updater: UpdateChecker { delegate.updater }
+    private var playbackWindow: PlaybackWindow { delegate.playbackWindow }
     @ObservedObject private var language = LanguageStore.shared
-    @AppStorage(AppAppearance.preferenceKey) private var appearance = AppAppearance.system
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
-    @Environment(\.openURL) private var openURL
     @State private var requestedSettingsPage: SettingsPage?
-    private var monitor: Monitor { fleet.active }
+    @State private var recordingSection: RecordingWorkspaceSection = .recordings
+    @State private var recordingServerFilter: RecordingServerFilter = .all
 
     init() {
         // Release verification runs the exact signed executable under its hardened
@@ -119,111 +120,221 @@ struct TunerfensterApp: App {
         openSettings()
     }
 
+    @State private var searchKind: GlobalSearchHit.Kind?
+
+    private func showSearch() {
+        searchKind = nil
+        openWindow(id: GlobalSearchView.windowID)
+    }
+
+    private func playSearchHit(_ hit: GlobalSearchHit, inMiniPlayer: Bool) -> Bool {
+        if let channel = hit.liveChannelID(at: Date()), let source = hit.source {
+            return watchChannel(channel, on: source.id, inMiniPlayer: inMiniPlayer)
+        }
+        guard !inMiniPlayer, case .recording(let recording) = hit.value,
+              playRecording(recording, source: hit.source, offline: hit.isOfflineCopy) else { return false }
+        showMainWindow()
+        return true
+    }
+
+    private func watchChannel(_ channel: String, on server: String, inMiniPlayer: Bool) -> Bool {
+        guard !inMiniPlayer || playbackWindow.canOpenMenuMiniPlayer else { return false }
+        let current = fleet.active
+        let reuseLiveStream = inMiniPlayer && server == fleet.activeID && current.connected && !current.paused &&
+            current.viewingMode == .tv && current.programmeChannel?.uuid == channel &&
+            current.focusedID.map {
+                let player = current.player(for: $0)
+                return player.isPlaying || player.timeshiftPausedAt != nil
+            } == true
+        guard reuseLiveStream || fleet.watchChannel(channel, on: server) else { return false }
+        if inMiniPlayer { return playbackWindow.openMenuMiniPlayer(on: fleet.active) }
+        playbackWindow.closeMenuMiniPlayer()
+        NSApp.activate()
+        showMainWindow()
+        return true
+    }
+
+    private func showMainWindow() {
+        openWindow(id: "main")
+        let window = NSApp.windows.first { $0.identifier?.rawValue == "main" }
+        window?.deminiaturize(nil)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    private func playRunningRecording(_ recording: SavedRecording, on api: API) -> Bool {
+        guard let source = fleet.recordingSources.first(where: { $0.api === api }),
+              playRecording(recording, source: source, offline: false, fromBeginning: true) else { return false }
+        showMainWindow()
+        return true
+    }
+
+    private func playRecording(_ recording: SavedRecording, source: RecordingServerSource?, offline: Bool,
+                               fromBeginning: Bool = false) -> Bool {
+        let sources = fleet.recordingSources
+        let fallback = fleet.active.supportedViewingModes.contains(.recordings) ? fleet.activeID :
+            fleet.nodes.first { $0.monitor.supportedViewingModes.contains(.recordings) }?.id
+        guard let id = source?.id ?? fallback else { return false }
+        guard let current = sources.first(where: { $0.id == id }),
+              let node = fleet.nodes.first(where: { $0.id == id }),
+              node.monitor.supportedViewingModes.contains(.recordings),
+              source == nil || source?.localScope == current.localScope else { return false }
+        let downloads = OfflineRecordings.shared
+        let local = downloads.localRecordings(scope: current.localScope) +
+            downloads.unmatchedRecordings(knownScopes: Set(sources.compactMap(\.localScope)))
+        let hasLocal = local.contains { item, url in item.id == recording.id && url != nil }
+        let canStream = !offline && recording.canPlay && current.api != nil && current.api === source?.api
+        guard canStream || hasLocal else { return false }
+        fleet.activate(id)
+        guard fleet.activeID == id else { return false }
+        recordingSection = .recordings
+        recordingServerFilter = .all
+        fleet.setMode(.recordings)
+        let library = node.monitor.recordings
+        library.setLocalRecordings(local, scope: current.localScope)
+        Task { await library.play(recording, fromBeginning: fromBeginning, local: !canStream) }
+        return true
+    }
+
     var body: some Scene {
         Window("Tunerfenster \(AppInfo.version)", id: "main") {
-            MonitorView(monitor: monitor, recordings: monitor.recordings, fleet: fleet, updater: updater, showSettings: showSettings)
+            MainWorkspace(fleet: fleet, updater: updater, playbackWindow: playbackWindow,
+                          showSettings: showSettings, showSearch: showSearch,
+                          recordingSection: $recordingSection, recordingServerFilter: $recordingServerFilter)
+                .environment(\.playRunningRecording, playRunningRecording)
                 .environment(\.locale, language.language.locale)
-                .preferredColorScheme(appearance.colorScheme)
-                .frame(minWidth: monitor.viewingMode == .tv || monitor.viewingMode == .mosaic ? 580 : 700, minHeight: 460)
+                .modifier(WindowAppearance())
                 .onAppear {
-                    appearance.apply(); delegate.fleet = fleet; delegate.updater = updater
                     fleet.start()
+                    if delegate.tvMenu == nil {
+                        delegate.tvMenu = TVMenuController(fleet: fleet, watch: watchChannel)
+                    }
+                    RecordingNotifications.shared.showMainWindow = {
+                        showMainWindow()
+                        NSApp.activate()
+                    }
+                    RecordingNotifications.shared.start(fleet: fleet)
                 }
                 .onChange(of: language.language) { _, _ in
-                    if Bundle.main.bundleURL.pathExtension == "app" { reminders.install() }
+                    delegate.tvMenu?.localize()
+                    if Bundle.main.bundleURL.pathExtension == "app" { ProgrammeReminders.shared.install() }
                 }
-                .onChange(of: appearance) { _, value in value.apply() }
-                .task(id: reminders.watchRequest) {
-                    guard let reminder = reminders.watchRequest else { return }
-                    defer { if reminders.watchRequest == reminder { reminders.watchRequest = nil } }
-                    for _ in 0..<120 {
-                        if fleet.watch(reminder) {
-                            openWindow(id: "main")
-                            NSApp.activate()
-                            let window = NSApp.windows.first { $0.identifier?.rawValue == "main" }
-                            window?.deminiaturize(nil)
-                            window?.makeKeyAndOrderFront(nil)
-                            return
-                        }
-                        if fleet.ready && !fleet.nodes.contains(where: { $0.id == reminder.serverID }) { break }
-                        do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
-                    }
-                    monitor.error = .message("reminderChannelUnavailable")
-                }
-                .task {
-                    while !Task.isCancelled {
-                        for node in fleet.nodes where node.monitor.connected {
-                            if let api = node.monitor.programmeAPI { await reminders.refresh(serverID: node.id, api: api) }
-                        }
-                        do { try await Task.sleep(for: .seconds(60)) } catch { return }
-                    }
-                }
-                .task { await updater.runAutomaticChecks() }
         }
         .windowStyle(.hiddenTitleBar)
         .windowToolbarStyle(.unified(showsTitle: false))
         .defaultSize(width: 1320, height: 820)
         .windowResizability(.contentMinSize)
-        .commands {
-            CommandGroup(replacing: .newItem) {}
-            CommandGroup(replacing: .appInfo) {
-                Button(L10n.text("menuAbout")) { openWindow(id: "about") }
-            }
-            CommandGroup(replacing: .help) {
-                Button(L10n.text("menuAppHelp")) { openURL(AppInfo.repositoryURL) }
-                    .keyboardShortcut("?", modifiers: .command)
-            }
-            CommandGroup(after: .appInfo) {
-                Button(L10n.text("checkForUpdates")) {
-                    openWindow(id: "updates")
-                    Task { await updater.check() }
-                }.disabled(updater.isChecking)
-            }
-            CommandMenu(L10n.text("playbackMenu")) {
-                Button((monitor.viewingMode == .recordings || monitor.viewingMode == .tv && !monitor.paused) ? L10n.text("recordingTogglePause") : monitor.paused ? L10n.text("resume") : L10n.text("pauseAll")) {
-                    if monitor.viewingMode == .recordings { monitor.recordings.togglePause() } else { fleet.togglePause() }
-                }.keyboardShortcut("p")
-                    .disabled(monitor.viewingMode == .epg || monitor.viewingMode == .tv && !monitor.paused && monitor.timeshiftMode == .off)
-                Button(L10n.text("lastWatchedChannel")) { monitor.playPreviousChannel() }
-                    .disabled(monitor.previousChannel == nil)
-                Button(L10n.text("refresh")) { Task {
-                    if monitor.viewingMode == .epg { monitor.guideRefreshID = UUID() }
-                    else if monitor.viewingMode == .recordings { await monitor.recordings.refresh() }
-                    else { fleet.refreshAll() }
-                } }.keyboardShortcut("r")
-                Divider()
-                Button(L10n.text("followAll")) { monitor.followAll() }.disabled(monitor.savedManual.isEmpty)
-            }
-            CommandMenu(L10n.text("viewingMode")) {
-                Button(L10n.text("mosaicMode")) { fleet.setMode(.mosaic) }.keyboardShortcut("1")
-                Button(L10n.text("tvMode")) { fleet.setMode(.tv) }.keyboardShortcut("2")
-                Button(L10n.text("epgMode")) { fleet.setMode(.epg) }.keyboardShortcut("3")
-                Button(L10n.text("recordingsMode")) { fleet.setMode(.recordings) }.keyboardShortcut("4")
-            }
-            CommandMenu(L10n.text("language")) {
-                Picker(L10n.text("language"), selection: $language.language) {
-                    ForEach(AppLanguage.allCases) { option in LanguageOption(language: option).tag(option) }
-                }
-            }
-        }
+        .commands { TunerfensterCommands(fleet: fleet, updater: updater, showSearch: showSearch) }
         Window(L10n.text("softwareUpdates"), id: "updates") {
             UpdateView(updater: updater)
                 .environment(\.locale, language.language.locale)
-                .preferredColorScheme(appearance.colorScheme)
+                .modifier(WindowAppearance())
         }
         .windowResizability(.contentSize)
+        Window(L10n.text("globalSearchTitle"), id: GlobalSearchView.windowID) {
+            GlobalSearchView(fleet: fleet, kind: $searchKind, play: playSearchHit)
+                .environment(\.playRunningRecording, playRunningRecording)
+                .environment(\.locale, language.language.locale)
+                .modifier(WindowAppearance())
+        }
+        .defaultPosition(.center)
+        .defaultSize(width: 570, height: 440)
+        .windowResizability(.contentMinSize)
         Settings {
             ConnectionView(fleet: fleet, updater: updater, requestedPage: $requestedSettingsPage)
                 .environment(\.locale, language.language.locale)
-                .preferredColorScheme(appearance.colorScheme)
+                .modifier(WindowAppearance())
         }
         .windowResizability(.contentSize)
         Window(L10n.text("menuAbout"), id: "about") {
             AboutView()
                 .environment(\.locale, language.language.locale)
-                .preferredColorScheme(appearance.colorScheme)
+                .modifier(WindowAppearance())
         }
         .windowResizability(.contentSize)
+    }
+}
+
+private struct WindowAppearance: ViewModifier {
+    @AppStorage(AppAppearance.preferenceKey) private var appearance = AppAppearance.system
+
+    func body(content: Content) -> some View {
+        content.preferredColorScheme(appearance.colorScheme)
+            .onChange(of: appearance, initial: true) { _, value in value.apply() }
+    }
+}
+
+private struct MainWorkspace: View {
+    @ObservedObject var fleet: ServerFleet
+    let updater: UpdateChecker
+    let playbackWindow: PlaybackWindow
+    let showSettings: (SettingsPage) -> Void
+    let showSearch: () -> Void
+    @Binding var recordingSection: RecordingWorkspaceSection
+    @Binding var recordingServerFilter: RecordingServerFilter
+    @Environment(\.openWindow) private var openWindow
+    @ObservedObject private var reminders = ProgrammeReminders.shared
+    @ObservedObject private var recordingNotices = RecordingNotifications.shared
+    @State private var noticeOpenError: AppError?
+    private var monitor: Monitor { fleet.active }
+
+    private func openRecordingNotice(_ request: RecordingNotifications.OpenRequest) async {
+        defer { if recordingNotices.openRequest == request { recordingNotices.openRequest = nil } }
+        noticeOpenError = nil
+        do {
+            // A notification can launch the app before the saved servers are connected.
+            for _ in 0..<40 {
+                try Task.checkCancellation()
+                if try await request.target.reveal(in: fleet) {
+                    recordingServerFilter = .server(request.target.serverID)
+                    recordingSection = .recordings
+                    return
+                }
+                try await Task.sleep(for: .milliseconds(500))
+            }
+            throw AppError.message("recordingNoticeServerUnavailable")
+        } catch {
+            if !Task.isCancelled { noticeOpenError = .wrapping(error) }
+        }
+    }
+
+    var body: some View {
+        MonitorView(monitor: monitor, recordings: monitor.recordings, fleet: fleet, updater: updater, playbackWindow: playbackWindow, showSettings: showSettings,
+                    showSearch: showSearch, recordingSection: $recordingSection, recordingServerFilter: $recordingServerFilter)
+            .frame(minWidth: monitor.viewingMode == .tv || monitor.viewingMode == .mosaic ? 580 : 700, minHeight: 460)
+            .task(id: recordingNotices.openRequest) {
+                if let request = recordingNotices.openRequest { await openRecordingNotice(request) }
+            }
+            .alert(L10n.text("recordingNoticeCannotOpen"), isPresented: Binding(
+                get: { noticeOpenError != nil }, set: { if !$0 { noticeOpenError = nil } }
+            )) { Button(L10n.text("close")) { noticeOpenError = nil } } message: {
+                Text(noticeOpenError?.localizedDescription ?? "")
+            }
+            .task(id: reminders.watchRequest) {
+                guard let reminder = reminders.watchRequest else { return }
+                defer { if reminders.watchRequest == reminder { reminders.watchRequest = nil } }
+                for _ in 0..<120 {
+                    if fleet.watch(reminder) {
+                        openWindow(id: "main")
+                        NSApp.activate()
+                        let window = NSApp.windows.first { $0.identifier?.rawValue == "main" }
+                        window?.deminiaturize(nil)
+                        window?.makeKeyAndOrderFront(nil)
+                        return
+                    }
+                    if fleet.ready && !fleet.nodes.contains(where: { $0.id == reminder.serverID }) { break }
+                    do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+                }
+                monitor.error = .message("reminderChannelUnavailable")
+            }
+            .task {
+                while !Task.isCancelled {
+                    for node in fleet.nodes where node.monitor.connected {
+                        if let api = node.monitor.programmeAPI { await reminders.refresh(serverID: node.id, api: api) }
+                    }
+                    do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                }
+            }
+            .task { await updater.runAutomaticChecks() }
     }
 }
 
@@ -233,7 +344,11 @@ private struct MonitorView: View {
     @ObservedObject var recordings: RecordingLibrary
     @ObservedObject var fleet: ServerFleet
     @ObservedObject var updater: UpdateChecker
+    @ObservedObject var playbackWindow: PlaybackWindow
     let showSettings: (SettingsPage) -> Void
+    let showSearch: () -> Void
+    @Binding var recordingSection: RecordingWorkspaceSection
+    @Binding var recordingServerFilter: RecordingServerFilter
     @AppStorage("onlyBusy") private var onlyBusy = false
     @AppStorage("preferredColumns") private var columns = 0
     @AppStorage("showGuideLiveVideo") private var showGuideLiveVideo = true
@@ -263,16 +378,39 @@ private struct MonitorView: View {
     @AppStorage("tvExternalChannelList") private var externalChannels = false
     @AppStorage(AppAppearance.preferenceKey) private var appearance = AppAppearance.system
     @State private var workspaceRecordingCount = 0
-    @State private var recordingSection: RecordingWorkspaceSection = .recordings
-    @State private var recordingServerFilter: RecordingServerFilter = .all
     @State private var managementRefreshID = UUID()
-    @StateObject private var playbackWindow = PlaybackWindow()
     private var videoAvailable: Bool { focusedID != nil || monitor.viewingMode == .recordings && recordingSection == .recordings && recordings.selected != nil && recordings.playbackRequested }
     private var videoOnly: Bool { playbackWindow.fullScreen && videoAvailable }
+    private var keyboardTarget: PlayerTransportTarget? {
+        switch monitor.viewingMode {
+        case .recordings where recordingSection == .recordings && recordings.playbackRequested:
+            return .recording(recordings)
+        case .tv where monitor.connected && !monitor.paused && monitor.timeshiftMode != .off:
+            return focusedLivePlayback.map(PlayerTransportTarget.timeshift)
+        default:
+            return nil
+        }
+    }
     private var channelDrawerContext: PlaybackWindow.ChannelDrawerContext? {
         guard monitor.viewingMode == .tv, externalChannels,
               let focusedID, monitor.tuners.contains(where: { $0.id == focusedID }) else { return nil }
         return .init(monitor: monitor, serverID: fleet.activeID, logosOnly: tvDrawerLogosOnly)
+    }
+
+    private var mediaSource: MediaPlaybackControls.Source? {
+        if monitor.viewingMode == .recordings, recordings.playbackRequested, let item = recordings.selected {
+            return .init(target: .recording(recordings), title: item.name)
+        }
+        if let tile = fleet.guideTile {
+            let source = tile.server.monitor
+            guard source.connected, !source.paused, source.timeshiftMode != .off,
+                  let preview = source.preview(for: tile.tuner) else { return nil }
+            return .init(target: .timeshift(source.player(for: tile.tuner.id)), title: preview.title)
+        }
+        guard case .timeshift(let player) = keyboardTarget,
+              let tuner = monitor.tuners.first(where: { $0.id == focusedID }),
+              let preview = monitor.preview(for: tuner) else { return nil }
+        return .init(target: .timeshift(player), title: preview.title)
     }
 
     private var visible: [Tuner] {
@@ -347,7 +485,11 @@ private struct MonitorView: View {
     var body: some View {
         ZStack {
             if videoOnly, monitor.viewingMode == .recordings {
-                ZStack { Color.black; VideoSurface(playback: recordings.playback, onDoubleClick: playbackWindow.toggleFullScreen) }
+                ZStack {
+                    Color.black
+                    VideoSurface(playback: recordings.playback, onDoubleClick: playbackWindow.toggleFullScreen)
+                    RecordingEpisodeEndView(library: recordings, playback: recordings.playback)
+                }
                     .overlay(alignment: .bottom) {
                         if let item = recordings.selected {
                             FullScreenPlaybackOverlay(visibility: playbackWindow.controls, title: item.name, detail: item.channelname) {
@@ -394,12 +536,15 @@ private struct MonitorView: View {
                                 .accessibilityValue(L10n.text(monitor.audioID == tuner.id ? "audioOn" : "audioMuted"))
                         }.buttonStyle(LiveTransportButtonStyle()).font(.title3)
                     }
+                }.overlay(alignment: .topTrailing) {
+                    ChannelNumberBadge(entry: playbackWindow.channelNumberEntry)
                 }.ignoresSafeArea()
             } else {
                 monitorContent
             }
         }
-        .background(PlaybackWindowBridge(controller: playbackWindow, focused: focusedID != nil,
+        .background(PlaybackWindowBridge(controller: playbackWindow, numberMonitor: monitor, keyboardTarget: keyboardTarget,
+                                         focused: focusedID != nil,
                                          videoAvailable: videoAvailable,
                                          blocked: choosingTVChannel,
                                          leaveZoom: { fleet.leaveZoom() },
@@ -417,6 +562,11 @@ private struct MonitorView: View {
         .toolbar(videoOnly ? .hidden : .visible, for: .windowToolbar)
         .environmentObject(playbackWindow)
         .onAppear { playbackWindow.restoreMiniPlayer(using: fleet) }
+        .onChange(of: mediaSource, initial: true) { _, source in playbackWindow.mediaControls.follow(source) }
+        .onDisappear { playbackWindow.mediaControls.follow(nil) }
+        .onChange(of: recordings.playbackRequested) { _, playing in
+            if playing { playbackWindow.focusPlayerAfterOpeningRecording() }
+        }
         .onChange(of: liveContext, initial: true) { _, context in
             playbackWindow.setLiveContext(context)
         }
@@ -435,14 +585,6 @@ private struct MonitorView: View {
         let tvTuner = mode == .tv ? visible.first : nil
         let contentInset: CGFloat = mode == .recordings ? 0 : mode == .mosaic ? 16 : 10
         return VStack(spacing: 0) {
-            if monitor.viewingMode == .mosaic {
-                GeometryReader { geometry in
-                    mosaicBar(compact: geometry.size.width < 840)
-                }
-                .frame(height: 33)
-                .padding(.horizontal, contentInset).padding(.vertical, 9)
-                Divider()
-            }
             if monitor.viewingMode != .recordings, let error = monitor.error {
                 notice(error.localizedDescription, symbol: "exclamationmark.triangle", color: ThemeColors.warning)
             } else if monitor.viewingMode != .recordings, let warning = monitor.catalogWarning {
@@ -464,12 +606,23 @@ private struct MonitorView: View {
                 }.padding(.horizontal, 18).padding(.bottom, 10)
             }
 
+            if mode == .mosaic {
+                mosaicBar(compact: toolbarWidth < 840)
+            } else if mode == .tv && tvTuner == nil {
+                WorkspaceHeaderRow {
+                    WorkspaceSearch(title: L10n.text("tvChannelListSearch"), text: .constant(""))
+                        .disabled(true)
+                    Spacer(minLength: 0)
+                }
+            }
+
             Group {
                 if monitor.viewingMode == .epg {
                     ProgrammeGuideView(monitor: monitor, refreshTrigger: monitor.guideRefreshID,
                                        guideServerID: fleet.activeID, timeZoneForServer: { id in
                                            fleet.nodes.first { $0.id == id }?.profile.timerTimeZone ?? .autoupdatingCurrent
-                                       }, compact: toolbarWidth < 920, liveStream: fleet.guideStream,
+                                       }, compact: toolbarWidth < 920, iconFilters: toolbarWidth < 780,
+                                       liveStream: fleet.guideStream,
                                        hasLiveStream: fleet.guideTile != nil,
                                        playChannel: { fleet.playGuideChannel($0) },
                                        liveTile: inlineGuideTile.map { tile in
@@ -484,9 +637,10 @@ private struct MonitorView: View {
                 if monitor.viewingMode == .recordings {
                     RecordingsView(library: recordings, monitor: monitor, fleet: fleet,
                                    section: $recordingSection, serverFilter: $recordingServerFilter, totalCount: $workspaceRecordingCount,
-                                   managementRefreshID: managementRefreshID)
+                                   managementRefreshID: $managementRefreshID)
                 } else if let tvTuner {
-                    TVWorkspace(monitor: monitor, tuner: tvTuner, serverID: fleet.activeID, contentInset: contentInset,
+                    TVWorkspace(monitor: monitor, channelSearch: playbackWindow.channelDrawer.channelSearch,
+                                tuner: tvTuner, serverID: fleet.activeID, contentInset: contentInset,
                                 externalChannels: externalChannels, choosingChannel: $choosingTVChannel,
                                 togglePause: fleet.togglePause)
                         .id(fleet.activeID)
@@ -554,8 +708,8 @@ private struct MonitorView: View {
                 }
                 }
             }
-            .padding(.horizontal, tvTuner == nil ? contentInset : 0)
-            .padding(.top, mode == .recordings ? 6 : mode == .mosaic ? 8 : 10)
+            .padding(.horizontal, tvTuner == nil && mode != .epg ? contentInset : 0)
+            .padding(.top, mode == .mosaic || (mode == .tv && tvTuner == nil) ? 8 : 0)
             .padding(.bottom, mode == .recordings ? 0 : mode == .tv ? 6 : 14)
 
             Divider()
@@ -593,6 +747,8 @@ private struct MonitorView: View {
             .background(WorkspacePalette.chrome)
         }
         .background(Color(nsColor: WorkspacePalette.canvas))
+        .onChange(of: mode) { _, _ in playbackWindow.channelDrawer.channelSearch.query = "" }
+        .onChange(of: fleet.activeID) { _, _ in playbackWindow.channelDrawer.channelSearch.query = "" }
         .onChange(of: monitor.focusedID) { _, _ in choosingTVChannel = false }
         .onChange(of: monitor.pollingSeconds) { _, seconds in fleet.setPollingSeconds(seconds) }
         .onChange(of: language.language) { _, _ in monitor.updateProgramme() }
@@ -647,6 +803,8 @@ private struct MonitorView: View {
                     .frame(maxWidth: compactToolbar ? 72 : 96 + 94 * toolbarExpansion)
             }.fixedSize().help(L10n.text("selectServerHelp"))
             Divider().frame(height: 18)
+            Button(action: showSearch) { Image(systemName: "magnifyingglass") }
+                .help(L10n.text("globalSearchShortcut")).accessibilityLabel(L10n.text("globalSearchTitle"))
             Button { showSettings(fleet.active.connected ? .general : .server) } label: { Image(systemName: "gearshape") }
                 .help(L10n.text("settings")).accessibilityLabel(L10n.text("settings"))
             WorkspaceActionsMenu {
@@ -705,10 +863,9 @@ private struct MonitorView: View {
     }
 
     private func mosaicBar(compact: Bool) -> some View {
-        HStack(spacing: compact ? 6 : 10) {
+        WorkspaceHeaderRow(spacing: compact ? 6 : 10) {
             if focusedID == nil {
                 WorkspaceSearch(title: L10n.text("mosaicSearch"), text: $mosaicSearch)
-                    .frame(minWidth: compact ? 100 : 120, maxWidth: 350)
                 let busyCount = matchingTiles.filter(isBusy).count
                 WorkspaceSegmentedPicker(title: L10n.text("allTuners"), values: [false, true], selection: $onlyBusy) { busy in
                     L10n.text(busy ? "busy" : "all") + " " + String(busy ? busyCount : matchingTiles.count)
@@ -737,9 +894,8 @@ private struct MonitorView: View {
             }
             Button(action: fleet.togglePause) { Image(systemName: monitor.paused ? "play.fill" : "pause.fill") }
                 .accessibilityLabel(L10n.text(monitor.paused ? "resume" : "pause")).help(L10n.text(monitor.paused ? "resumeHelp" : "pauseHelp"))
-            Button(action: refreshWorkspace) { Image(systemName: "arrow.clockwise") }
-                .disabled(monitor.paused).accessibilityLabel(L10n.text("refresh")).help(L10n.text("refresh"))
-        }.controlSize(.large).buttonStyle(WorkspaceButtonStyle())
+            WorkspaceRefreshButton(action: refreshWorkspace).disabled(monitor.paused)
+        }
     }
 
     private func mosaicTile(_ tile: ServerFleet.Tile, width: CGFloat, serverName: String? = nil) -> some View {

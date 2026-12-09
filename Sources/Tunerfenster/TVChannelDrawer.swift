@@ -1,9 +1,29 @@
 import AppKit
 import SwiftUI
 
+@MainActor
+final class TVChannelSearch: ObservableObject {
+    @Published var query = ""
+    @Published private(set) var focusRequest = UUID()
+
+    var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    func requestFocus() { focusRequest = UUID() }
+}
+
 struct TVChannelRow: Identifiable {
     let channel: Channel
     var id: String { channel.uuid }
+
+    func title(locale: Locale) -> String {
+        guard let number = GlobalSearch.channelNumber(channel, locale: locale) else { return channel.name }
+        return "\(number) · \(channel.name)"
+    }
+
+    static func matching(_ term: String, in rows: [Self], locale: Locale = L10n.language.locale) -> [Self] {
+        guard !term.isEmpty else { return rows }
+        return rows.filter { GlobalSearch.matches($0.channel, term: term, locale: locale) }
+    }
 
     static func rows(channels: [Channel], choices: [StreamChoice], group: String, tuners: [Tuner]) -> [Self] {
         let playableServices = Set(choices.lazy.filter { choice in
@@ -63,6 +83,7 @@ struct TVChannelDrawerPlacement: Equatable {
 
 @MainActor
 final class TVChannelDrawer: ObservableObject {
+    let channelSearch = TVChannelSearch()
     @Published private(set) var side: TVChannelDrawerPlacement.Side?
     var isOpen: Bool { panel != nil }
     var savedSide: TVChannelDrawerPlacement.Side? {
@@ -101,7 +122,8 @@ final class TVChannelDrawer: ObservableObject {
         panel.animationBehavior = .none
         panel.title = L10n.text("tvChannelGroup")
 
-        let host = NSHostingView(rootView: TVChannelGroupView(monitor: monitor, serverID: serverID, side: placement.side,
+        let host = NSHostingView(rootView: TVChannelGroupView(monitor: monitor, channelSearch: channelSearch,
+                                                            serverID: serverID, side: placement.side,
                                                             logosOnly: logosOnly) { [weak self] in
             self?.dismiss()
         })
@@ -212,6 +234,7 @@ struct TVChannelGroupButton: View {
 
 struct TVChannelGroupView: View {
     @ObservedObject var monitor: Monitor
+    @ObservedObject private var channelSearch: TVChannelSearch
     @ObservedObject private var language = LanguageStore.shared
     @State private var failedLogos = Set<String>()
     let serverID: String
@@ -223,9 +246,10 @@ struct TVChannelGroupView: View {
     @State private var loadFailed = false
     @State private var reload = UUID()
 
-    init(monitor: Monitor, serverID: String, side: TVChannelDrawerPlacement.Side? = nil,
+    init(monitor: Monitor, channelSearch: TVChannelSearch? = nil, serverID: String, side: TVChannelDrawerPlacement.Side? = nil,
          logosOnly: Bool, close: @escaping () -> Void) {
         self.monitor = monitor
+        self.channelSearch = channelSearch ?? TVChannelSearch()
         self.serverID = serverID
         self.side = side
         self.logosOnly = logosOnly
@@ -309,7 +333,8 @@ struct TVChannelGroupView: View {
     }
 
     private func channelList(for tuner: Tuner) -> some View {
-        let catalogRows = monitor.tvChannelRows(group: group)
+        let locale = language.language.locale
+        let catalogRows = TVChannelRow.matching(channelSearch.term, in: monitor.tvChannelRows(group: group), locale: locale)
         let rows = logosOnly ? catalogRows.filter { row in
             row.channel.hasLogoReference && !failedLogos.contains(logoRequest(for: row.channel))
         } : catalogRows
@@ -322,11 +347,16 @@ struct TVChannelGroupView: View {
                 ScrollViewReader { scroll in
                     ScrollView {
                         LazyVStack(spacing: 2) {
-                            ForEach(rows) { row in
+                            TVChannelSections(rows: rows, history: channelSearch.term.isEmpty ? monitor.watchedChannels : [],
+                                              frequent: channelSearch.term.isEmpty ? monitor.frequentChannels : [],
+                                              compact: logosOnly) { row in
                                 let active = current == row.id
-                                TVChannelRowButton(monitor: monitor, channel: row.channel, active: active, logosOnly: logosOnly,
-                                                   logoRequest: logoRequest(for: row.channel), missingLogo: { failedLogos.insert($0) }) {
-                                    if !active { monitor.playTVChannel(row.channel) }
+                                ChannelQualityContent(channel: row.channel, api: monitor.programmeAPI, revision: monitor.channelIconRevision) { quality in
+                                    TVChannelRowButton(quality: quality, monitor: monitor, channel: row.channel, title: row.title(locale: locale),
+                                                       active: active, logosOnly: logosOnly,
+                                                       logoRequest: logoRequest(for: row.channel), missingLogo: { failedLogos.insert($0) }) {
+                                        if !active { monitor.playTVChannel(row.channel) }
+                                    }
                                 }
                             }
                         }
@@ -375,8 +405,10 @@ struct TVChannelGroupView: View {
 }
 
 private struct TVChannelRowButton: View {
+    let quality: ChannelPictureQuality?
     let monitor: Monitor
     let channel: Channel
+    let title: String
     let active: Bool
     let logosOnly: Bool
     let logoRequest: String
@@ -397,9 +429,10 @@ private struct TVChannelRowButton: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(channel.name)
+                .accessibilityLabel(title)
+                .accessibilityValue(quality?.rawValue ?? "")
                 .accessibilityAddTraits(active ? .isSelected : [])
-                .help(channel.name)
+                .help(title)
             }
         }
         .task(id: logoRequest) {
@@ -413,13 +446,14 @@ private struct TVChannelRowButton: View {
     private func label(_ image: NSImage?) -> some View {
         Group {
             if logosOnly, let image {
-                artwork(image)
+                artwork(image).overlay(alignment: .bottomTrailing) { if let quality { ChannelQualityBadge(quality: quality) } }
             } else {
                 HStack(spacing: 8) {
                     ZStack {
                         if let image { artwork(image) }
                     }
                     .frame(width: TVChannelDrawerPlacement.logoWidth, height: 44)
+                    .overlay(alignment: .bottomTrailing) { if let quality { ChannelQualityBadge(quality: quality) } }
                     name
                     Spacer(minLength: 0)
                     if active {
@@ -434,7 +468,7 @@ private struct TVChannelRowButton: View {
     }
 
     private var name: some View {
-        Text(channel.name).font(.callout.weight(active ? .semibold : .regular)).lineLimit(2)
+        Text(title).font(.callout.weight(active ? .semibold : .regular)).lineLimit(2)
     }
 
     private func artwork(_ image: NSImage) -> some View {

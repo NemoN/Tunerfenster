@@ -1,6 +1,17 @@
 import AppKit
 import SwiftUI
 
+enum RecordingWorkspaceLayout {
+    static let panelInset: CGFloat = 12
+    static let listInset: CGFloat = 7
+}
+
+extension View {
+    func recordingWorkspaceInsets() -> some View {
+        padding(.horizontal, 16).padding(.vertical, 10)
+    }
+}
+
 /// Keeps AppKit's divider tracking, accessibility and autosaving, with only a dot drawn.
 final class RecordingDividerView: NSSplitView {
     override var isOpaque: Bool { false }

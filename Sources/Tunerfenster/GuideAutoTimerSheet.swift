@@ -29,9 +29,10 @@ struct GuideAutoTimerSheet: View {
             }
             if let options = request.cachedOptions ?? loadedOptions {
                 AutoTimerEditor(rule: request.rule, options: options, api: request.api, previewBesideFields: true,
-                                serverID: request.selection.serverID, busy: saving, timeZone: request.timeZone,
+                                scrollsFields: true, serverID: request.selection.serverID, busy: saving, timeZone: request.timeZone,
                                 initialEdits: request.rule == nil ? .init(title: request.selection.event.title, channel: request.selection.event.channelUuid) : .init(),
                                 save: save, cancel: { dismiss() })
+                    .frame(height: 470)
             } else {
                 if error == nil { ProgressView().controlSize(.small) }
                 HStack {

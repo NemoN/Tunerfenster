@@ -136,17 +136,19 @@ final class FleetRecordingCatalogue: ObservableObject {
     }
 }
 
-struct FleetRecordingsView: View {
+struct FleetRecordingsView<Sections: View>: View {
     @ObservedObject private var language = LanguageStore.shared
     @ObservedObject var fleet: ServerFleet
     @ObservedObject var library: RecordingLibrary
     let sources: [RecordingServerSource]
     let refreshID: UUID
     @Binding var totalCount: Int
+    @Binding var filters: RecordingFilters
+    let sections: Sections
     @StateObject private var catalogue = FleetRecordingCatalogue()
     @ObservedObject private var offline = OfflineRecordings.shared
     @AppStorage(RecordingSort.preferenceKey) private var sort = RecordingSort.dateNewest
-    @State private var filters = RecordingFilters()
+    @AppStorage(RecordingGrouping.preferenceKey) private var grouping = RecordingGrouping.folders
     @State private var reload = UUID()
     @State private var selection: RecordingServerItemID?
     @State private var revealID: RecordingServerItemID?
@@ -154,6 +156,7 @@ struct FleetRecordingsView: View {
     @State private var actionError: AppError?
     @State private var localDeletionCandidate: OfflineRecording?
     @State private var expanded = RecordingListPreferences().expandedFolders
+    @State private var expandedSeries: [String: Set<RecordingSeriesIndex.Key>] = [:]
 
     private enum Action {
         case select, play, playLocal, playFromBeginning, seen(Bool), delete, download
@@ -179,30 +182,35 @@ struct FleetRecordingsView: View {
     var body: some View {
         let snapshots = catalogue.groups.map { $0.snapshot(sort: sort, search: filters.search) }
         let results = Dictionary(uniqueKeysWithValues: zip(catalogue.groups, snapshots).map { group, snapshot in
-            (group.id, filters.results(in: snapshot) { group.id == fleet.activeID ? library.progress(for: $0) : $0.progress })
+            let scope = sources.first { $0.id == group.id }?.localScope
+            return (group.id, filters.results(in: snapshot, local: { offline.isAvailable(recordingID: $0.id, scope: scope) },
+                                              progress: { progress(for: $0, in: group) }))
         })
-        VStack(spacing: 10) {
+        let series = grouping == .series ? Dictionary(uniqueKeysWithValues: zip(catalogue.groups, snapshots).map { group, snapshot in
+            (group.id, snapshot.catalogue.series.visibleGroups(for: results[group.id, default: []]))
+        }) : [:]
+        let visibleCount = grouping == .series
+            ? series.values.joined().reduce(0) { $0 + $1.episodes.count }
+            : results.values.reduce(0) { $0 + $1.count }
+        VStack(spacing: 0) {
             RecordingFilterBar(filters: $filters, sort: $sort,
                                channels: Set(snapshots.flatMap(\.channelNames)).sorted { $0.localizedStandardCompare($1) == .orderedAscending },
-                               count: results.values.reduce(0) { $0 + $1.count }) {
+                               count: visibleCount) {
                 reload = UUID()
                 Task { await library.refresh() }
             }
-            Divider()
-            librarySplit(results: results)
+            sections
+            librarySplit(results: results, series: series, visibleCount: visibleCount)
+                .recordingWorkspaceInsets()
         }
         .onChange(of: snapshots.reduce(0) { $0 + $1.rows.count }, initial: true) { _, count in totalCount = count }
     }
 
-    private func librarySplit(results: [String: [SavedRecording]]) -> some View {
+    private func librarySplit(results: [String: [SavedRecording]], series: [String: [RecordingSeriesIndex.Group]],
+                              visibleCount: Int) -> some View {
         RecordingSplitView(name: "TunerfensterRecordingWorkspaceList", isVertical: true, minimumFirst: 255, minimumSecond: 330, initialFraction: 0.27, initialLength: 600) {
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text(L10n.text("myRecordings")).font(.system(size: 15, weight: .bold))
-                    Spacer()
-                    if catalogue.loading || library.loading { ProgressView().controlSize(.small) }
-                }.padding(.horizontal, 22).padding(.top, 13)
-                Divider().padding(.horizontal, 20)
+                RecordingLibraryHeader(grouping: $grouping, loading: catalogue.loading || library.loading)
                 if offline.downloadingID != nil {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
@@ -253,15 +261,19 @@ struct FleetRecordingsView: View {
                 } else if !catalogue.groups.isEmpty && catalogue.groups.allSatisfy({ $0.error != nil && $0.items.isEmpty }) {
                     Text(L10n.text("managementAllUnavailable"))
                         .foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if results.values.allSatisfy(\.isEmpty) {
+                } else if visibleCount == 0 {
+                    let message = grouping == .series
+                        ? (filters.active ? "noMatchingRecordingSeries" : "noRecordingSeries")
+                        : (filters.active ? "noMatchingRecordings" : "noRecordings")
                     VStack(spacing: 10) {
-                        Image(systemName: "rectangle.stack").font(.title2)
-                        Text(L10n.text(filters.active ? "noMatchingRecordings" : "noRecordings")).font(.callout)
-                    }.foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        Image(systemName: grouping == .series ? "rectangle.stack" : "folder").font(.title2)
+                        Text(L10n.text(message)).font(.callout)
+                    }.foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        .padding(RecordingWorkspaceLayout.panelInset).frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     GeometryReader { geometry in
                     let columns = catalogue.columns(sort: sort, search: filters.search)
-                    let visibility = columns.visibility(inListWidth: geometry.size.width, serverColumnWidth: 96)
+                    let visibility = columns.visibility(inListWidth: geometry.size.width - 2 * RecordingWorkspaceLayout.listInset, serverColumnWidth: 96)
                     ScrollViewReader { proxy in
                     List(selection: Binding(get: { selection }, set: { id in
                         guard let id, let item = find(id) else { return }
@@ -270,9 +282,19 @@ struct FleetRecordingsView: View {
                         ForEach(catalogue.groups) { group in
                             let snapshot = group.snapshot(sort: sort, search: filters.search)
                             let localScope = sources.first { $0.id == group.id }?.localScope
-                            if let matches = results[group.id], !matches.isEmpty {
+                            let matches = results[group.id, default: []]
+                            let groups = series[group.id, default: []]
+                            if grouping == .series ? !groups.isEmpty : !matches.isEmpty {
                                 Section(group.name) {
-                                    if filters.active {
+                                    if grouping == .series {
+                                        RecordingSeriesRows(index: snapshot.catalogue.series, groups: groups,
+                                                            selectedID: selection?.serverID == group.id ? selection?.itemID : nil,
+                                                            progress: { progress(for: $0, in: group) },
+                                                            expanded: Binding(get: { expandedSeries[group.id, default: []] },
+                                                                              set: { expandedSeries[group.id] = $0 })) { item in
+                                            row(item, group: group, snapshot: snapshot, columns: columns, visibility: visibility, inFolder: false, localScope: localScope, inSeries: true)
+                                        }
+                                    } else if filters.active {
                                         ForEach(matches) { item in row(item, group: group, snapshot: snapshot, columns: columns, visibility: visibility, inFolder: false, localScope: localScope) }
                                     } else {
                                         ForEach(snapshot.rootEntries) { entry in
@@ -289,7 +311,10 @@ struct FleetRecordingsView: View {
                             }
                         }
                     }
-                    .listStyle(.inset).scrollContentBackground(.hidden)
+                    .listStyle(.inset)
+                    .padding(.horizontal, RecordingWorkspaceLayout.listInset)
+                    .scrollContentBackground(.hidden)
+                    .accessibilityLabel(L10n.text(grouping == .series ? "librarySeries" : "libraryFolders"))
                     .contextMenu(forSelectionType: RecordingServerItemID.self) { _ in } primaryAction: { ids in
                         guard ids.count == 1, let id = ids.first, let item = find(id),
                               item.canPlay || offline.isAvailable(recordingID: item.id, scope: sources.first { $0.id == id.serverID }?.localScope) else { return }
@@ -337,7 +362,10 @@ struct FleetRecordingsView: View {
         .onChange(of: library.storageRoots) { _, _ in syncActive() }
         .onChange(of: library.error?.localizedDescription) { _, _ in syncActive() }
         .onChange(of: library.configured) { _, _ in syncActive() }
-        .onChange(of: library.selected) { _, _ in restoreSelection() }
+        .onChange(of: library.selected?.id) { _, id in
+            if let id, selection?.itemID != id, pending == nil { selection = nil }
+            restoreSelection()
+        }
         .onChange(of: fleet.activeID) { _, id in
             if pending?.id.serverID != id { pending = nil; selection = nil }
             resolvePending()
@@ -486,11 +514,16 @@ struct FleetRecordingsView: View {
         catch { offline.setError(.context("offlineDeleteFailed", .wrapping(error))) }
         localDeletionCandidate = nil
     }
+    private func progress(for item: SavedRecording, in group: FleetRecordingCatalogue.Group) -> RecordingProgress {
+        let isActive = group.id == fleet.activeID || group.id == FleetRecordingCatalogue.localGroupID
+        return isActive && library === fleet.active.recordings ? library.progress(for: item) : item.progress
+    }
+
     private func row(_ item: SavedRecording, group: FleetRecordingCatalogue.Group, snapshot: RecordingListSnapshot,
-                     columns: RecordingMetadataColumns, visibility: RecordingMetadataColumns.Visibility, inFolder: Bool, localScope: String?) -> some View {
+                     columns: RecordingMetadataColumns, visibility: RecordingMetadataColumns.Visibility, inFolder: Bool, localScope: String?, inSeries: Bool = false) -> some View {
         let id = RecordingServerItemID(serverID: group.id, itemID: item.id)
         let info = snapshot.rows[item.id]!
-        let progress = fleet.activeID == group.id && library === fleet.active.recordings ? library.progress(for: item) : item.progress
+        let progress = progress(for: item, in: group)
         let local = offline.isAvailable(recordingID: item.id, scope: localScope)
         let localOnly = !group.remoteIDs.contains(item.id) && offline.item(recordingID: item.id, scope: localScope) != nil
         let progressUnknown = localOnly && item.playcount == nil && item.watched == nil && item.playposition == nil &&
@@ -499,7 +532,7 @@ struct FleetRecordingsView: View {
         return HStack(spacing: 6) {
             Image(systemName: progressUnknown ? "questionmark.circle" : progress.symbol).foregroundStyle(Color(nsColor: WorkspacePalette.secondary)).frame(width: 14).help(progressLabel)
             HStack(spacing: 5) {
-                RecordingRowTitle(title: inFolder ? info.folderTitle : info.fullName, item: item, date: info.date, selected: selection == id, progress: progress)
+                RecordingRowTitle(title: inSeries ? info.episodeTitle : inFolder ? info.folderTitle : info.fullName, item: item, date: info.date, selected: selection == id, progress: progress)
                 if local { LocalRecordingBadge() }
             }.frame(maxWidth: .infinity, alignment: .leading)
             if item.isRunning { Image(systemName: "circle.fill").font(.system(size: 8)).foregroundStyle(ThemeColors.recording) }
@@ -520,6 +553,8 @@ struct FleetRecordingsView: View {
                 Menu { recordingActions(item: item, progress: progress, local: local, localScope: localScope, id: id, localOnly: localOnly) } label: {
                     Image(systemName: "ellipsis").foregroundStyle(Color(nsColor: WorkspacePalette.secondary)).frame(width: 18, height: 22)
                 }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().accessibilityLabel(L10n.text("moreActions"))
+            } else {
+                Color.clear.frame(width: 18, height: 22).accessibilityHidden(true)
             }
         }
         .font(.caption).lineLimit(1).frame(minHeight: selection == id ? 44 : 30).recordingSelection(selection == id).tag(id).id(id)

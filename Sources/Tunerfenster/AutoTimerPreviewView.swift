@@ -17,6 +17,7 @@ struct AutoTimerPreviewView: View {
     private var hint: String? {
         if requiresTitle && (rule.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "rulePreviewEnterTitle" }
         if rule.brand?.isEmpty == false || rule.season?.isEmpty == false { return "rulePreviewMissingMetadata" }
+        if let type = rule.btype, !(0...3).contains(type) { return "rulePreviewUnknownBroadcast" }
         if !search.title.isEmpty && (try? NSRegularExpression(pattern: search.title, options: .caseInsensitive)) == nil {
             return "rulePreviewInvalidPattern"
         }
@@ -27,6 +28,7 @@ struct AutoTimerPreviewView: View {
         VStack(alignment: .leading, spacing: 7) {
             Text(L10n.text("rulePreviewTitle")).font(.headline)
             Text(L10n.text("rulePreviewPeriod")).font(.caption).foregroundStyle(.secondary)
+            Text(L10n.text("rulePreviewRecordingHistory")).font(.caption).foregroundStyle(.secondary)
             if let hint {
                 Text(L10n.text(hint)).font(.callout).foregroundStyle(.secondary)
             } else if api == nil {

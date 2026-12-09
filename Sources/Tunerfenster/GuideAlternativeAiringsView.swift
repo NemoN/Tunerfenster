@@ -10,6 +10,7 @@ struct GuideAlternativeAiringsView: View {
     let channelNames: [String: String]
     let recordingIndex: GuideRecordingIndex?
     let pending: Set<Int>
+    let recordingOptions: (Programme) -> RecordingOptionsView.Request?
     let schedule: (Programme) async -> Programme?
 
     @State private var airings: [Programme]?
@@ -90,6 +91,11 @@ struct GuideAlternativeAiringsView: View {
                 .disabled(submitting.contains(airing.id) || pending.contains(airing.id))
                 .accessibilityLabel(label).help(label)
                 .accessibilityIdentifier("record-airing-\(airing.id)")
+                RecordingOptionsButton(request: recordingOptions(airing)) {
+                    Label(L10n.text("recordingOptionsAction"), systemImage: "slider.horizontal.3").labelStyle(.iconOnly)
+                }
+                .buttonStyle(.bordered).controlSize(.small)
+                .help(L10n.text("recordingOptionsAction"))
             }
         }
     }

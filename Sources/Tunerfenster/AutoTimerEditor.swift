@@ -5,6 +5,7 @@ struct AutoTimerEditor: View {
     let options: AutoTimerChannelOptions?
     let api: API?
     let previewBesideFields: Bool
+    let scrollsFields: Bool
     let serverID: String
     let timeZone: TimeZone
     let busy: Bool
@@ -15,9 +16,10 @@ struct AutoTimerEditor: View {
     @State private var edits = AutoRecordingRuleEdits()
     @State private var confirmingDelete = false
     @State private var submitting = false
+    @State private var showingChannels = false
 
     init(rule: AutoRecordingRule? = nil, options: AutoTimerChannelOptions?, api: API?, previewBesideFields: Bool = false,
-         serverID: String, busy: Bool,
+         scrollsFields: Bool = false, serverID: String, busy: Bool,
          serverName: String? = nil, timeZone: TimeZone, initialEdits: AutoRecordingRuleEdits = .init(),
          save: @escaping (AutoRecordingRuleEdits) async -> Void, cancel: @escaping () -> Void,
          delete: (() async -> Void)? = nil) {
@@ -25,6 +27,7 @@ struct AutoTimerEditor: View {
         self.options = options
         self.api = api
         self.previewBesideFields = previewBesideFields
+        self.scrollsFields = scrollsFields
         self.serverID = serverID
         self.busy = busy
         self.serverName = serverName
@@ -46,12 +49,10 @@ struct AutoTimerEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            let layout = previewBesideFields ? AnyLayout(HStackLayout(alignment: .top, spacing: 16)) :
-                AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
-            layout {
-                fields.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .contain)
-                Divider()
-                preview.frame(width: previewBesideFields ? 242 : nil, alignment: .leading)
+            if scrollsFields {
+                ScrollView { fieldsAndPreview.padding(3) }
+            } else {
+                fieldsAndPreview
             }
             Divider()
             ViewThatFits(in: .horizontal) {
@@ -61,7 +62,10 @@ struct AutoTimerEditor: View {
         }
         .controlSize(.large)
         .disabled(busy || submitting)
-        .onChange(of: serverID) { _, _ in edits.channel = nil; edits.tag = nil }
+        .onChange(of: serverID) { _, _ in
+            edits = .init(title: edits.title, enabled: edits.enabled, weekdays: edits.weekdays, timeWindow: edits.timeWindow)
+            showingChannels = false
+        }
         .onChange(of: rule) { _, rule in
             if let rule { edits = edits.pending(on: rule) }
         }
@@ -71,6 +75,16 @@ struct AutoTimerEditor: View {
             Button(L10n.text("cancel"), role: .cancel) {}
         } message: {
             Text([serverName, L10n.text("ruleDeleteNote")].compactMap { $0 }.joined(separator: "\n"))
+        }
+    }
+
+    private var fieldsAndPreview: some View {
+        let layout = previewBesideFields ? AnyLayout(HStackLayout(alignment: .top, spacing: 16)) :
+            AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+        return layout {
+            fields.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .contain)
+            Divider()
+            preview.frame(width: previewBesideFields ? 242 : nil, alignment: .leading)
         }
     }
 
@@ -86,12 +100,17 @@ struct AutoTimerEditor: View {
         let visibleChannels = channels.filter { tag.wrappedValue.isEmpty || $0.tags?.contains(tag.wrappedValue) == true }
         return VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 5) {
-                Text(L10n.text("ruleTitle")).font(.callout.weight(.semibold))
-                TextField(L10n.text("ruleTitle"), text: title).textFieldStyle(.roundedBorder)
-                Text(L10n.text(rule == nil ? "ruleSearchHelp" : "rulePatternHelp")).font(.caption).foregroundStyle(.secondary)
+                let fullText = edits.fullText ?? rule?.fulltext ?? false
+                let titleLabel = L10n.text(fullText ? "ruleSearchTerm" : "ruleTitle")
+                Text(titleLabel).font(.callout.weight(.semibold))
+                TextField(titleLabel, text: title).textFieldStyle(.roundedBorder)
+                if rule != nil || !fullText {
+                    Text(L10n.text(rule == nil ? "ruleSearchHelp" : "rulePatternHelp")).font(.caption).foregroundStyle(.secondary)
+                }
             }
             Picker(L10n.text("ruleChannelGroup"), selection: Binding(get: { tag.wrappedValue }, set: { newTag in
                 tag.wrappedValue = newTag
+                showingChannels = false
                 if !newTag.isEmpty && !channels.contains(where: { $0.uuid == channel.wrappedValue && $0.tags?.contains(newTag) == true }) {
                     channel.wrappedValue = ""
                 }
@@ -105,16 +124,19 @@ struct AutoTimerEditor: View {
             if let error = options?.tagError {
                 Label(error, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(ThemeColors.warning)
             }
-            Picker(L10n.text("guideChannel"), selection: channel) {
-                Text(L10n.text(tag.wrappedValue.isEmpty ? "guideAllChannels" : "ruleGroupChannels")).tag("")
-                ForEach(visibleChannels, id: \.uuid) { Text($0.name).tag($0.uuid) }
-                if !channel.wrappedValue.isEmpty && !visibleChannels.contains(where: { $0.uuid == channel.wrappedValue }) {
-                    Text(channels.first { $0.uuid == channel.wrappedValue }?.name ?? L10n.text(rule == nil ? "savedChannelMissing" : "managementUnknownChannel")).tag(channel.wrappedValue)
-                }
-            }.disabled(options == nil)
+            RecordingChannelPicker(channels: visibleChannels, selection: channel, showingChannels: $showingChannels,
+                                   unrestrictedTitle: L10n.text(tag.wrappedValue.isEmpty ? "guideAllChannels" : "ruleGroupChannels"),
+                                   missingSelectionTitle: channels.first { $0.uuid == channel.wrappedValue }?.name ??
+                                        L10n.text(rule == nil ? "savedChannelMissing" : "managementUnknownChannel"))
+                .disabled(options == nil)
             AutoTimerScheduleFields(weekdays: field(\.weekdays, saved: rule?.selectedWeekdays ?? Set(1...7)),
                                     window: field(\.timeWindow, saved: rule?.timeWindow ?? .anyTime), timeZone: timeZone)
             if let rule { Toggle(L10n.text("ruleEnabled"), isOn: field(\.enabled, saved: rule.enabled != false)) }
+            if let api {
+                AutoTimerRecordingFields(api: api, rule: rule, edits: $edits)
+                    .id(ObjectIdentifier(api))
+                RecordingDiskSpaceView(api: api)
+            }
         }
     }
 
@@ -124,7 +146,7 @@ struct AutoTimerEditor: View {
         let channelAvailable = channel.wrappedValue.isEmpty || options?.channels.contains { $0.uuid == channel.wrappedValue } == true
         Button(L10n.text("connect")) { submit { await save(changes) } }
             .buttonStyle(WorkspaceButtonStyle(prominent: true))
-            .disabled(changes == AutoRecordingRuleEdits() || (needsTitle && title.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .disabled(showingChannels || changes == AutoRecordingRuleEdits() || (needsTitle && title.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                       || changes.weekdays?.isEmpty == true || (rule == nil && (options == nil || !channelAvailable)))
         if rule != nil && delete != nil {
             Button(role: .destructive) { confirmingDelete = true } label: {

@@ -24,11 +24,15 @@ struct RecordingTransportView: View {
         let hasDuration = !needsStart && playback.durationSeconds > 0
         let duration = hasDuration ? playback.durationSeconds : library.commercialFileDuration ?? item.recordedDuration
         let estimated = hasDuration ? playback.timelineEstimated : duration > 0
+        let request = library.playRequest
         let scrubber = HStack(spacing: 6) {
             Text(Self.time(position)).monospacedDigit().font(.system(size: 12, weight: .medium)).fixedSize()
             RecordingTimeline(value: Binding(get: { position }, set: { library.seekPlayback(to: $0) }),
                               maximum: max(duration, position, 1), enabled: !needsStart && playback.canSeek,
                               commercialBreaks: library.commercialBreaks,
+                              previewSource: RecordingPreviewSource(id: request) {
+                                  await library.openScrubPreview(for: request)
+                              },
                               onEditingChanged: { editing in library.setTimelineEditing(editing); onEditingChanged(editing) },
                               onEditingEnded: { library.savePlaybackPosition() })
                 .frame(height: 24)
@@ -45,8 +49,8 @@ struct RecordingTransportView: View {
                 Button { library.togglePause() } label: {
                     Image(systemName: needsStart ? "play.fill" : replay ? "arrow.counterclockwise" : playback.isPaused ? "play.fill" : "pause.fill")
                         .frame(width: 28, height: 28)
-                }.help(L10n.text(needsStart ? "recordingStartPlayback" : replay ? "replayRecording" : "recordingTogglePause"))
-                    .accessibilityLabel(L10n.text(needsStart ? "recordingStartPlayback" : replay ? "replayRecording" : playback.isPaused ? "resumeRecording" : "pauseRecording"))
+                }.help(needsStart ? library.progress(for: item).playLabel : L10n.text(replay ? "replayRecording" : "recordingTogglePause"))
+                    .accessibilityLabel(needsStart ? library.progress(for: item).playLabel : L10n.text(replay ? "replayRecording" : playback.isPaused ? "resumeRecording" : "pauseRecording"))
                     .accessibilityIdentifier("recordingPlaybackToggle")
                     .disabled(library.opening || (!item.canPlay && !library.hasLocalFile(item)))
             }

@@ -2,9 +2,15 @@
 #include <dlfcn.h>
 #include <stdlib.h>
 
-// ABI of the pinned 64-bit VLCKit 3 framework. Only the leading codec field
-// of libvlc_media_track_t is read. Track indices are not player SPU IDs.
-typedef struct { uint32_t codec; } Track;
+// ABI of the pinned 64-bit VLCKit 3 framework,
+// through psz_language of libvlc_media_track_t. Match elementary stream IDs, not array indices.
+typedef struct {
+    uint32_t codec, original_fourcc;
+    int id, type, profile, level;
+    void *format;
+    unsigned bitrate;
+    char *language;
+} Track;
 typedef union { int64_t integer; bool boolean; void *object; } Value;
 typedef struct { int type; int count; Value *values; } ObjectList;
 
@@ -40,14 +46,18 @@ TFTeletextAPI *tf_teletext_load(void *framework) {
 
 void tf_teletext_release(TFTeletextAPI *api) { free(api); }
 
-bool tf_teletext_available(const TFTeletextAPI *api, void *media) {
+bool tf_subtitle_metadata(const TFTeletextAPI *api, void *media, TFSubtitleVisitor visit, void *context) {
     if (!api || !media) return false;
     Track **tracks = NULL;
     unsigned count = api->tracks_get(media, &tracks);
     bool available = false;
     const uint32_t telx = 't' | ('e' << 8) | ('l' << 16) | ('x' << 24);
     for (unsigned i = 0; i < count; i++) {
-        if (tracks[i] && tracks[i]->codec == telx) { available = true; break; }
+        const Track *track = tracks[i];
+        if (!track || track->type != 2) continue; // libvlc_track_text
+        bool teletext = track->codec == telx;
+        available |= teletext;
+        visit(context, track->id, track->language, teletext);
     }
     if (tracks) api->tracks_release(tracks, count);
     return available;

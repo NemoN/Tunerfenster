@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct RecordingManagementView: View {
+struct RecordingManagementView<Sections: View>: View {
     @ObservedObject private var language = LanguageStore.shared
     let sources: [RecordingServerSource]
     let preferredServerID: String
@@ -8,6 +8,7 @@ struct RecordingManagementView: View {
     let section: RecordingManagementSection
     let refreshID: UUID
     let openSection: (RecordingWorkspaceSection) -> Void
+    let sections: Sections
     @StateObject private var model = RecordingManagementModel()
     @State private var selection: RecordingServerItemID?
     private struct LinkedItem {
@@ -83,20 +84,23 @@ struct RecordingManagementView: View {
     private var activeSources: [RecordingServerSource] { sources.filter { $0.api != nil } }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                WorkspaceSearch(title: L10n.text("managementSearch"), text: $search).frame(maxWidth: 395)
+        VStack(alignment: .leading, spacing: 0) {
+            WorkspaceHeaderRow {
+                WorkspaceSearch(title: L10n.text("managementSearch"), text: $search)
                 Spacer(minLength: 4)
                 if section == .rules {
                     Button { beginNewRule() } label: { Label(L10n.text("ruleCreate"), systemImage: "plus") }
                         .disabled(activeSources.isEmpty || model.loading)
                 }
-                Button { localRefreshID = UUID() } label: { Image(systemName: "arrow.clockwise") }
-                    .help(L10n.text("refresh")).accessibilityLabel(L10n.text("refresh"))
+                let count = filteredRows.count
+                WorkspaceCount(title: section == .rules
+                               ? L10n.text(count == 1 ? "autoTimerCountOne" : "autoTimerCount", String(count))
+                               : recordingCountLabel(count))
+                WorkspaceRefreshButton { localRefreshID = UUID() }
                     .disabled(activeSources.isEmpty || model.loading)
-            }.buttonStyle(WorkspaceButtonStyle()).padding(.horizontal, 16)
-            Divider()
-            managementSplit
+            }
+            sections
+            managementSplit.recordingWorkspaceInsets()
         }
         .onChange(of: section) { _, section in
             resetSelection()
@@ -148,9 +152,14 @@ struct RecordingManagementView: View {
                         .font(.system(size: 15, weight: .bold))
                     Spacer()
                     if model.loading { ProgressView().controlSize(.small) }
-                    Text(String(filteredRows.count)).foregroundStyle(.secondary).monospacedDigit()
-                }.padding(.horizontal, 22).padding(.top, 13)
-                Divider().padding(.horizontal, 20)
+                }.padding(.horizontal, RecordingWorkspaceLayout.panelInset).padding(.top, RecordingWorkspaceLayout.panelInset)
+                if section == .planned {
+                    ForEach(sources, id: \.id) { source in
+                        RecordingDiskSpaceView(api: source.api, serverName: showServerNames ? source.name : nil)
+                            .padding(.horizontal, RecordingWorkspaceLayout.panelInset)
+                    }
+                }
+                Divider().padding(.horizontal, RecordingWorkspaceLayout.panelInset)
                 if let error = model.error {
                     Label(error.localizedDescription, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(ThemeColors.warning).font(.callout).padding(.horizontal, 12)
@@ -174,7 +183,9 @@ struct RecordingManagementView: View {
                             ForEach(filteredRows) { row in
                                 managementRow(row).tag(row.id).id(row.id)
                             }
-                        }.listStyle(.plain).scrollContentBackground(.hidden)
+                        }.listStyle(.inset)
+                            .padding(.horizontal, RecordingWorkspaceLayout.listInset)
+                            .scrollContentBackground(.hidden)
                         .onChange(of: selection, initial: true) { _, id in
                             if let id { proxy.scrollTo(id) }
                         }
@@ -186,7 +197,8 @@ struct RecordingManagementView: View {
         } second: {
             GeometryReader { geometry in
                 ScrollView {
-                    details(wide: geometry.size.width >= 680).frame(maxWidth: .infinity, alignment: .leading).padding(18)
+                    details(wide: geometry.size.width >= 680).frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(RecordingWorkspaceLayout.panelInset)
                 }
             }
                 .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -240,6 +252,10 @@ struct RecordingManagementView: View {
                 Label(section == .planned ? L10n.text(item.isRunning ? "recordingInProgress" : "guideScheduled") :
                         (item.status ?? L10n.text("management_failed")), systemImage: section == .planned ? "record.circle" : "exclamationmark.triangle")
                     .font(.callout.weight(.medium))
+                if section == .planned, item.isRunning, let api = targetAPI, !api.connection.isRemote {
+                    RecordingExtensionControl(api: api, uuid: item.id, stop: item.stop_real) { localRefreshID = UUID() }
+                        .id(row.id).id(ObjectIdentifier(api))
+                }
                 if section == .planned, let target = item.autoTimerID(on: row.serverID) {
                     Button {
                         open(target, in: .rules)

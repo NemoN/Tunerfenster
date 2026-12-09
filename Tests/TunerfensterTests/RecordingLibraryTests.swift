@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import Tunerfenster
 
@@ -56,6 +57,46 @@ private actor LibraryStub: RecordingLibraryAPI {
 }
 
 final class RecordingLibraryTests: XCTestCase {
+    @MainActor func testPlayerKeysRequireActivePlaybackAndLeaveTextEditingAlone() async throws {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let controller = PlaybackWindow(), library = RecordingLibrary()
+        controller.attach(window)
+        defer { controller.detach(); window.close(); library.configure(nil) }
+        func key(_ code: UInt16, _ characters: String, flags: NSEvent.ModifierFlags = []) -> NSEvent {
+            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                             windowNumber: window.windowNumber, context: nil, characters: characters,
+                             charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
+        }
+        let space = key(49, " ")
+        XCTAssertEqual(PlayerCommand(space), .togglePause)
+        XCTAssertEqual(PlayerCommand(key(123, "\u{F702}", flags: [.function, .numericPad])), .skip(-10))
+        XCTAssertEqual(PlayerCommand(key(124, "\u{F703}", flags: [.function, .numericPad])), .skip(10))
+        XCTAssertNil(PlayerCommand(key(123, "\u{F702}", flags: .option)))
+        XCTAssertNil(PlayerCommand(key(125, "\u{F701}")))
+
+        controller.keyboardTarget = .timeshift(Playback())
+        XCTAssertNotNil(controller.handle(space, keyWindow: window))
+        let recording = item(id), stub = LibraryStub([recording])
+        library.configure(stub); library.setActive(true); await library.refresh()
+        library.select(recording)
+        controller.keyboardTarget = .recording(library)
+        XCTAssertNotNil(controller.handle(space, keyWindow: window))
+        XCTAssertFalse(library.playbackRequested)
+        await library.play(recording)
+        XCTAssertNil(controller.handle(space, keyWindow: window))
+        XCTAssertNotNil(controller.handle(space, keyWindow: nil))
+        controller.panelOpened()
+        XCTAssertNotNil(controller.handle(space, keyWindow: window))
+        controller.panelClosed()
+        let editor = NSTextView()
+        window.contentView = editor
+        window.makeFirstResponder(editor)
+        XCTAssertNotNil(controller.handle(space, keyWindow: window))
+    }
+
     @MainActor func testPlaybackTicksDuringSlowCatalogueRefreshAndStopsOnCancellation() async {
         let ticks = expectation(description: "Three playback updates during a pending catalogue request")
         ticks.expectedFulfillmentCount = 3

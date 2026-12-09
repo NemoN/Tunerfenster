@@ -32,6 +32,14 @@ protocol ProgrammeNotificationScheduling {
 }
 
 struct SystemProgrammeNotifications: ProgrammeNotificationScheduling {
+    static let settingsURL: URL? = {
+        var components = URLComponents(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")
+        if let identifier = Bundle.main.bundleIdentifier {
+            components?.queryItems = [URLQueryItem(name: "id", value: identifier)]
+        }
+        return components?.url
+    }()
+
     func authorize() async throws -> Bool {
         let center = UNUserNotificationCenter.current()
         switch await center.notificationSettings().authorizationStatus {
@@ -74,8 +82,10 @@ final class ProgrammeReminders: NSObject, ObservableObject, UNUserNotificationCe
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         let action = UNNotificationAction(identifier: Self.watch, title: L10n.text("reminderWatch"), options: .foreground)
-        center.setNotificationCategories([UNNotificationCategory(identifier: Self.category, actions: [action],
-                                                                intentIdentifiers: [], options: [])])
+        center.setNotificationCategories([
+            UNNotificationCategory(identifier: Self.category, actions: [action], intentIdentifiers: [], options: []),
+            UNNotificationCategory(identifier: RecordingNotifications.category, actions: [], intentIdentifiers: [], options: [])
+        ])
     }
 
     func toggle(_ reminder: ProgrammeReminder) async throws {
@@ -163,6 +173,13 @@ final class ProgrammeReminders: NSObject, ObservableObject, UNUserNotificationCe
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let content = response.notification.request.content
+        if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+           content.categoryIdentifier == RecordingNotifications.category,
+           let data = content.userInfo["recording"] as? Data {
+            await RecordingNotifications.shared.open(data)
+            return
+        }
         guard response.actionIdentifier == UNNotificationDefaultActionIdentifier || response.actionIdentifier == "watchProgramme",
               let data = response.notification.request.content.userInfo["programme"] as? Data,
               let reminder = try? JSONDecoder().decode(ProgrammeReminder.self, from: data) else { return }
@@ -174,14 +191,6 @@ struct ProgrammeReminderButton: View {
     let reminder: ProgrammeReminder
     @ObservedObject private var reminders = ProgrammeReminders.shared
     @State private var failure: AppError?
-
-    private static let notificationSettingsURL: URL? = {
-        var components = URLComponents(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")
-        if let identifier = Bundle.main.bundleIdentifier {
-            components?.queryItems = [URLQueryItem(name: "id", value: identifier)]
-        }
-        return components?.url
-    }()
 
     var body: some View {
         let selected = reminders.saved[reminder.id] != nil
@@ -198,7 +207,7 @@ struct ProgrammeReminderButton: View {
         .help(L10n.text("reminderTiming"))
         if let failure {
             Text(failure.localizedDescription).font(.caption).foregroundStyle(ThemeColors.warning)
-            if case .message("reminderDenied", _) = failure, let settingsURL = Self.notificationSettingsURL {
+            if case .message("reminderDenied", _) = failure, let settingsURL = SystemProgrammeNotifications.settingsURL {
                 Link(L10n.text("reminderOpenNotificationSettings"), destination: settingsURL).font(.caption)
             }
         }

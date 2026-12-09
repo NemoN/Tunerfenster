@@ -452,7 +452,8 @@ final class ProgrammeGuideModel: ObservableObject {
         }
     }
 
-    func schedule(_ event: Programme, api: API, language: AppLanguage, updateLoadedEvents: Bool = true) async -> Programme? {
+    func schedule(_ event: Programme, api: API, language: AppLanguage, updateLoadedEvents: Bool = true,
+                  options: RecordingOptions? = nil) async -> Programme? {
         guard !pending.contains(event.id), event.stop > Date().timeIntervalSince1970 else { return nil }
         pending.insert(event.id); actionError = nil
         defer { pending.remove(event.id) }
@@ -463,10 +464,12 @@ final class ProgrammeGuideModel: ObservableObject {
                 throw AppError.message("guideAlreadyScheduled")
             }
             let profiles = try await api.recordingProfiles().filter(\.usable)
-            guard let profile = profiles.first(where: { $0.name.isEmpty }) ?? profiles.first else {
+            let profile = if let options { profiles.first { $0.uuid == options.profileID } }
+                          else { RecordingProfile.preferred(in: profiles) }
+            guard let profile else {
                 throw AppError.message("recordingNotConfigured")
             }
-            let uuid = try await api.recordProgramme(eventID: fresh.id, profileID: profile.uuid)
+            let uuid = try await api.recordProgramme(fresh, options: options ?? RecordingOptions(profileID: profile.uuid), language: language)
             var scheduled = fresh
             scheduled.dvrUuid = uuid
             scheduled.dvrState = "scheduled"

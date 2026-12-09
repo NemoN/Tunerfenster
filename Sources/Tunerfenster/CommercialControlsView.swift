@@ -3,9 +3,12 @@ import SwiftUI
 struct CommercialSettingsView: View {
     @ObservedObject private var language = LanguageStore.shared
     @ObservedObject private var preferences = CommercialPreferences.shared
+    @AppStorage(RecordingEpisodeEndView.autoplayKey) private var autoplay = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            Toggle(L10n.text("libraryAutoplay"), isOn: $autoplay)
+            Divider()
             Text(L10n.text("commercialSettings")).font(.headline)
             Toggle(L10n.text("commercialAutomatic"), isOn: $preferences.automatic)
                 .help(L10n.text("commercialAutomaticHelp"))

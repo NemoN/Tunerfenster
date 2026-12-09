@@ -14,6 +14,10 @@ struct AutoRecordingRule: Decodable, Equatable, Identifiable, Sendable {
     var fulltext: Bool?
     var mergetext: Bool?
     var btype: Int?
+    var record: Int?
+    var config_name: String?
+    var start_extra: Int?
+    var stop_extra: Int?
     var content_type: Int?
     var cat1: String?
     var cat2: String?
@@ -49,6 +53,12 @@ struct AutoRecordingRuleEdits: Equatable {
     var enabled: Bool?
     var weekdays: Set<Int>?
     var timeWindow: AutoTimerTimeWindow?
+    var duplicateMode: Int?
+    var profileID: String?
+    var preRoll: Int?
+    var postRoll: Int?
+    var broadcastType: Int?
+    var fullText: Bool?
 
     var literalTitlePattern: String {
         NSRegularExpression.escapedPattern(for: (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
@@ -61,6 +71,8 @@ struct AutoRecordingRuleEdits: Equatable {
         if let tag { draft.tag = tag }
         if let weekdays { draft.weekdays = weekdays.sorted() }
         if let timeWindow { draft.timeWindow = timeWindow }
+        if let broadcastType { draft.btype = broadcastType }
+        if let fullText { draft.fulltext = fullText }
         return draft
     }
 
@@ -70,10 +82,21 @@ struct AutoRecordingRuleEdits: Equatable {
              tag: tag == (rule.tag ?? "") ? nil : tag,
              enabled: enabled == (rule.enabled != false) ? nil : enabled,
              weekdays: weekdays == rule.selectedWeekdays ? nil : weekdays,
-             timeWindow: timeWindow == rule.timeWindow ? nil : timeWindow)
+             timeWindow: timeWindow == rule.timeWindow ? nil : timeWindow,
+             duplicateMode: duplicateMode == rule.record ? nil : duplicateMode,
+             profileID: profileID == rule.config_name ? nil : profileID,
+             preRoll: preRoll == rule.start_extra ? nil : preRoll,
+             postRoll: postRoll == rule.stop_extra ? nil : postRoll,
+             broadcastType: broadcastType == rule.btype ? nil : broadcastType,
+             fullText: fullText == rule.fulltext ? nil : fullText)
     }
 
     func writeSchedule(to node: inout [String: Any]) throws {
+        node["record"] = duplicateMode
+        node["start_extra"] = preRoll
+        node["stop_extra"] = postRoll
+        node["btype"] = broadcastType
+        node["fulltext"] = fullText
         if let weekdays {
             guard !weekdays.isEmpty, weekdays.isSubset(of: 1...7) else { throw AppError.message("ruleChooseWeekday") }
             node["weekdays"] = weekdays.sorted()
@@ -183,6 +206,7 @@ extension API {
         node["channel"] = changes.channel
         node["tag"] = changes.tag
         node["enabled"] = changes.enabled
+        if let id = changes.profileID { node["config_name"] = try await autoTimerProfile(id: id).uuid }
         try changes.writeSchedule(to: &node)
         let data = try JSONSerialization.data(withJSONObject: node)
         let _: RecordingManagementResponse = try await post("idnode/save", form: [.init(name: "node", value: String(decoding: data, as: UTF8.self))])
@@ -199,8 +223,7 @@ extension API {
     func createAutoRecordingRule(_ edits: AutoRecordingRuleEdits) async throws {
         let pattern = edits.literalTitlePattern
         guard !pattern.isEmpty else { throw AppError.message("ruleInvalid") }
-        let profiles = try await recordingProfiles().filter(\.usable)
-        guard let profile = profiles.first(where: { $0.name.isEmpty }) ?? profiles.first else { throw AppError.message("recordingNotConfigured") }
+        let profile = try await autoTimerProfile(id: edits.profileID)
         var conf: [String: Any] = ["title": pattern, "channel": edits.channel ?? "",
                                    "tag": edits.tag ?? "", "enabled": true, "config_uuid": profile.uuid]
         try edits.writeSchedule(to: &conf)
@@ -208,6 +231,16 @@ extension API {
         let _: RecordingManagementResponse = try await post("dvr/autorec/create", form: [
             .init(name: "conf", value: String(decoding: data, as: UTF8.self))
         ])
+    }
+
+    private func autoTimerProfile(id: String?) async throws -> RecordingProfile {
+        let available = try await recordingProfiles().filter(\.usable)
+        if let id {
+            guard let profile = available.first(where: { $0.uuid == id }) else { throw AppError.message("ruleProfileUnavailable") }
+            return profile
+        }
+        guard let profile = RecordingProfile.preferred(in: available) else { throw AppError.message("recordingNotConfigured") }
+        return profile
     }
 }
 

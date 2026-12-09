@@ -152,7 +152,14 @@ enum AppError: LocalizedError {
 final class API: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     let connection: Connection
     private var session: URLSession!
+    private let sessionLock = NSLock()
+    private var closed = false
+    private var requests = [UUID: @Sendable () -> Void]()
     private let programmeImages = ProgrammeImages()
+    @MainActor var serviceQuality = [String: (expires: Date, task: Task<ChannelPictureQuality?, Never>)]()
+    @MainActor var qualityAccessRetry = Date.distantPast
+    @MainActor var extendingRecordings = Set<String>()
+    @MainActor private var diskSpaceRequest: (date: Date, task: Task<Int64?, Never>)?
 
     init(connection: Connection, configuration: URLSessionConfiguration = .ephemeral) {
         self.connection = connection
@@ -164,7 +171,48 @@ final class API: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
     }
 
-    func close() { session.invalidateAndCancel() }
+    func close() {
+        let active = sessionLock.withLock { () -> [UUID: @Sendable () -> Void]? in
+            guard !closed else { return nil }
+            closed = true
+            return requests
+        }
+        guard let active else { return }
+        if active.isEmpty { session.invalidateAndCancel() }
+        for cancel in active.values { cancel() }
+    }
+
+    private func withSession<T: Sendable>(_ operation: @escaping @Sendable (URLSession) async throws -> T) async throws -> T {
+        try Task.checkCancellation()
+        let id = UUID()
+        let task = try sessionLock.withLock {
+            guard !closed else { throw URLError(.cancelled) }
+            let session: URLSession = self.session
+            let task = Task {
+                try Task.checkCancellation()
+                return try await operation(session)
+            }
+            requests[id] = { task.cancel() }
+            return task
+        }
+        defer {
+            // A registered request may still be entering Foundation when close() cancels it.
+            let shouldInvalidate = sessionLock.withLock {
+                requests.removeValue(forKey: id)
+                return closed && requests.isEmpty
+            }
+            if shouldInvalidate { session.invalidateAndCancel() }
+        }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    private func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        try await withSession { try await $0.data(for: request) }
+    }
 
     static func endpointUnreachable(_ error: Error) -> Bool {
         guard let error = error as? URLError else { return false }
@@ -192,12 +240,28 @@ final class API: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
 
     func read<T: Decodable>(_ path: String, query: [URLQueryItem] = [], timeout: TimeInterval? = nil) async throws -> T {
         let target = try url(path: "api/" + path, query: query)
-        let (data, response): (Data, URLResponse)
-        if let timeout {
-            (data, response) = try await session.data(for: URLRequest(url: target, timeoutInterval: timeout))
-        } else {
-            (data, response) = try await session.data(from: target)
+        return try await readJSON(path, at: target, timeout: timeout)
+    }
+
+    @MainActor func freeRecordingBytes() async -> Int64? {
+        guard !connection.isRemote else { return nil }
+        if let request = diskSpaceRequest, Date().timeIntervalSince(request.date) < 60 {
+            return await request.task.value
         }
+        // A fresh comet mailbox includes TVHeadend's storage snapshot. Share it across planning views.
+        let task = Task<Int64?, Never> {
+            let path = "comet/poll"
+            guard let target = try? url(path: path, query: [.init(name: "immediate", value: "1")]),
+                  let report: RecordingSpaceReport = try? await readJSON(path, at: target, timeout: 5) else { return nil }
+            return report.freeBytes
+        }
+        diskSpaceRequest = (Date(), task)
+        return await task.value
+    }
+
+    private func readJSON<T: Decodable>(_ path: String, at target: URL, timeout: TimeInterval?) async throws -> T {
+        let request = timeout.map { URLRequest(url: target, timeoutInterval: $0) } ?? URLRequest(url: target)
+        let (data, response) = try await data(for: request)
         guard let response = response as? HTTPURLResponse else { throw AppError.message("invalidResponse") }
         switch response.statusCode {
         case 200..<300: break
@@ -223,7 +287,7 @@ final class API: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         body.queryItems = form
         // In a form body '+' means a space; URLComponents otherwise leaves it literal.
         request.httpBody = body.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B").data(using: .utf8)
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await data(for: request)
         guard let response = response as? HTTPURLResponse else { throw AppError.message("invalidResponse") }
         switch response.statusCode {
         case 200..<300: break
@@ -290,11 +354,13 @@ final class API: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     }
 
     func programmeImage(for references: [String]) async -> CGImage? {
-        await programmeImages.load(references, serverURL: serverImageURL(for:), serverSession: session)
+        await programmeImages.load(references, serverURL: serverImageURL(for:)) { url in
+            try await withSession { try await $0.download(from: url) }
+        }
     }
 
     func channelIconData(from url: URL) async throws -> Data? {
-        let (data, response) = try await session.data(from: url)
+        let (data, response) = try await data(for: URLRequest(url: url))
         guard let response = response as? HTTPURLResponse, response.statusCode == 200,
               !data.isEmpty, data.count <= 5_000_000 else { return nil }
         // TVHeadend imagecache can omit Content-Type even for a valid PNG.
@@ -305,7 +371,7 @@ final class API: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         let expected = try streamURL(for: preview, selectedProfile: selectedProfile)
         let profile = try profile(for: preview, selected: selectedProfile)
         let requestURL = try url(path: "play/ticket/" + preview.path, query: [URLQueryItem(name: "profile", value: profile)])
-        let (data, response) = try await session.data(from: requestURL)
+        let (data, response) = try await data(for: URLRequest(url: requestURL))
         guard let response = response as? HTTPURLResponse, response.statusCode == 200,
               let playlist = String(data: data, encoding: .utf8) else {
             throw AppError.message("streamNotAuthorized")

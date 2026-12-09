@@ -83,7 +83,9 @@ struct ConnectionView: View {
                     case .general: generalSettings
                     case .server: serverSettings
                     case .reception: receptionSettings
-                    case .recordings: settingsPanel { CommercialSettingsView() }
+                    case .recordings:
+                        settingsPanel { RecordingNotificationSettings() }
+                        settingsPanel { CommercialSettingsView() }
                     case .updates: settingsPanel { UpdateSettingsView(updater: updater) }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(16)
@@ -154,6 +156,9 @@ struct ConnectionView: View {
                         Text(L10n.text("clockFormat12")).tag(ClockFormat.twelveHour)
                     }
                 }
+            }
+            settingsPanel {
+                SubtitleLanguageSettings(language: language.language)
             }
             settingsPanel {
                 Text(L10n.text("timeshiftMode")).font(.headline)
@@ -274,6 +279,8 @@ struct ConnectionView: View {
                     }
                 }
             }.textFieldStyle(.roundedBorder)
+            ServerConnectionTools(draft: connection)
+                .id(selectedServer.map { $0 + (remote ? ".remote" : ".local") } ?? (remote ? "new.remote" : "new.local"))
             if remote && !connection.wrappedValue.isValid {
                 Text(L10n.text("remoteConnectionRequired")).font(.caption).foregroundStyle(.secondary)
             }

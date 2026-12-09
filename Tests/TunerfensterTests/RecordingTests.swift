@@ -34,10 +34,10 @@ private actor RecordingStub: RecordingAPI {
         if refuseActiveCheck { throw AppError.message("missingPermissions") }
         return (Array(created.values) + [entry].compactMap { $0 }).filter { !$0.isFinished && $0.refersTo(event) }
     }
-    func recordProgramme(eventID: Int, profileID: String) async throws -> String {
-        requests.append((eventID, profileID))
+    func recordProgramme(_ event: Programme, options: RecordingOptions, language: AppLanguage) async throws -> String {
+        requests.append((event.id, options.profileID))
         let uuid = requests.count == 1 ? "recording-id" : "recording-id-\(requests.count)"
-        created[uuid] = RecordingEntry(uuid: uuid, channel: event?.channelUuid, broadcast: eventID, sched_status: "recording")
+        created[uuid] = RecordingEntry(uuid: uuid, channel: event.channelUuid, broadcast: event.id, sched_status: "recording")
         return uuid
     }
     func recordingStatus(uuid: String) async throws -> RecordingEntry? {
@@ -57,6 +57,17 @@ private actor RecordingStub: RecordingAPI {
 }
 
 final class RecordingTests: XCTestCase {
+    func testRecordingSpaceKeepsAFullDiskDistinctFromAnUnavailableReading() throws {
+        func space(_ json: String) throws -> Int64? {
+            try JSONDecoder().decode(RecordingSpaceReport.self, from: Data(json.utf8)).freeBytes
+        }
+        XCTAssertEqual(try space(#"{"messages":[{"notificationClass":"setServerIpPort"},{"freediskspace":8500000000000,"totaldiskspace":10000000000000}]}"#), 8_500_000_000_000)
+        XCTAssertEqual(try space(#"{"messages":[{"freediskspace":0,"totaldiskspace":1000}]}"#), 0)
+        XCTAssertNil(try space(#"{"messages":[{"dvr":0}]}"#))
+        XCTAssertNil(try space(#"{"messages":[{"freediskspace":123,"totaldiskspace":10}]}"#))
+        XCTAssertNil(try space(#"{"messages":[{"freediskspace":-1}]}"#))
+    }
+
     private let now = Date(timeIntervalSince1970: 150)
 
     @MainActor func testCancelledAvailabilityCheckPreservesProfilesAndAllowsImmediateRetry() async {
@@ -476,6 +487,64 @@ final class RecordingAPITests: XCTestCase {
         XCTAssertEqual(Set(active.map(\.uuid)), ["new-active", "timer", "known"])
     }
 
+    func testRunningPlaybackTargetsUseCurrentAiringAndPlayableServerFile() async throws {
+        let api = client()
+        defer { api.close(); RecordingURLProtocol.respond = nil }
+        let id = String(repeating: "a", count: 32)
+        let now = Int(Date().timeIntervalSince1970)
+        let event = Programme(eventId: 42, channelUuid: "station", start: Double(now - 300),
+                              stop: Double(now + 600), dvrUuid: id)
+        var size = 1234
+        var state = "recording"
+        RecordingURLProtocol.respond = { request in
+            XCTAssertEqual(request.httpMethod, "GET")
+            if request.url?.path == "/tvh/api/epg/events/grid" {
+                return (200, Data(#"{"entries":[{"channelUuid":"station","eventId":42,"start":\#(now - 300),"stop":\#(now + 600)}]}"#.utf8))
+            }
+            XCTAssertTrue(["/tvh/api/idnode/load", "/tvh/api/dvr/entry/grid_upcoming"].contains(request.url?.path))
+            return (200, Data(#"{"entries":[{"uuid":"\#(id)","channel":"station","broadcast":42,"playposition":120,"sched_status":"\#(state)","filesize":\#(size)}]}"#.utf8))
+        }
+        let targets: [RunningRecordingTarget] = [.programme(event), .channel("station"), .recording(id)]
+        for target in targets {
+            let item = try await target.resolve(on: api)
+            XCTAssertEqual(item?.id, id)
+            XCTAssertEqual(item?.progress.position, 120)
+        }
+        for unavailableState in ["recording", "scheduled", "completed"] {
+            size = unavailableState == "recording" ? 0 : 1234
+            state = unavailableState
+            for target in targets {
+                let item = try await target.resolve(on: api)
+                XCTAssertNil(item)
+            }
+        }
+    }
+
+    func testRunningPlaybackDisambiguatesPaddingAndManualRecordings() {
+        let now = Date(timeIntervalSince1970: 140)
+        let event = Programme(eventId: 11, channelUuid: "A", start: 100, stop: 200, dvrUuid: "old")
+        func item(_ id: String, _ channel: String, _ broadcast: Int?, _ start: Double, _ stop: Double) -> SavedRecording {
+            SavedRecording(uuid: id, channel: channel, broadcast: broadcast, start: start, stop: stop,
+                           filesize: 500, sched_status: "recording")
+        }
+        let previous = item("old", "A", 10, 10, 100)
+        let next = item("next", "A", 12, 200, 300)
+        let other = item("other", "B", 11, 100, 200)
+        let manual = item("manual", "A", nil, 120, 170)
+        let exact = item("exact", "A", nil, 100, 200)
+        let broadcast = item("linked", "A", 11, 100, 200)
+        let wrong = [previous, next, other, item("overrun", "A", nil, 50, 100)]
+        func match(_ entries: [SavedRecording]) -> String? {
+            RunningRecordingTarget.match(event, in: entries, at: now)?.id
+        }
+        XCTAssertNil(match(wrong))
+        XCTAssertEqual(match(wrong + [manual]), manual.id)
+        XCTAssertNil(match([manual, item("overlapping", "A", nil, 135, 250)]))
+        XCTAssertEqual(match([manual, exact]), exact.id)
+        XCTAssertEqual(match(wrong + [exact, broadcast]), broadcast.id)
+        XCTAssertNil(RunningRecordingTarget.match(event, in: [broadcast], at: event.stopDate))
+    }
+
     func testPOSTUsesEventIdentityAndFormBodyAndRequiresConfirmationUUID() async throws {
         let api = client()
         defer { api.close(); RecordingURLProtocol.respond = nil }
@@ -508,6 +577,90 @@ final class RecordingAPITests: XCTestCase {
         catch { XCTAssertTrue(error is AppError) }
     }
 
+    func testManualRecordingSendsIndependentTimesProfileAndPaddingInOneRequest() async throws {
+        let api = client()
+        defer { api.close(); RecordingURLProtocol.respond = nil }
+        let date = Date(timeIntervalSince1970: 1_800_000_000.75)
+        var creations = 0
+        var expectedStart = 1_800_000_000
+        var expectedPreRoll: Int?
+        RecordingURLProtocol.respond = { request in
+            creations += 1
+            let conf = try Self.recordingConfiguration(request)
+            XCTAssertEqual(conf["channel"] as? String, "test-channel")
+            XCTAssertEqual(conf["config_name"] as? String, "profile+custom")
+            XCTAssertEqual(conf["disp_title"] as? String, "Manuelle Aufnahme auf Test & TV")
+            XCTAssertEqual(conf["start"] as? Int, expectedStart)
+            XCTAssertEqual(conf["stop"] as? Int, expectedStart + 1_020)
+            XCTAssertEqual(conf["start_extra"] as? Int, expectedPreRoll)
+            XCTAssertEqual(conf["stop_extra"] as? Int, -2)
+            XCTAssertNil(conf["broadcast"])
+            return (200, Data(#"{"uuid":"manual-uuid"}"#.utf8))
+        }
+        let channel = Channel(uuid: "test-channel", name: "Test & TV")
+        let options = RecordingOptions(profileID: "profile+custom", postRoll: 0)
+        let id = try await api.recordManually(.init(channel: channel, start: nil, duration: 17),
+                                              options: options, language: .german, now: date)
+        XCTAssertEqual(id, "manual-uuid")
+        do {
+            _ = try await api.recordManually(.init(channel: channel, start: date, duration: 17),
+                                             options: options, language: .german, now: date)
+            XCTFail("An expired scheduled start must not create an immediate entry")
+        } catch { XCTAssertTrue(error is AppError) }
+        XCTAssertEqual(creations, 1)
+
+        expectedStart += 3_600
+        expectedPreRoll = 3
+        let plannedID = try await api.recordManually(.init(channel: channel, start: date.addingTimeInterval(3_600), duration: 17),
+                                                     options: .init(profileID: options.profileID, preRoll: 3, postRoll: 0),
+                                                     language: .german, now: date)
+        XCTAssertEqual(plannedID, "manual-uuid")
+        XCTAssertEqual(creations, 2)
+    }
+
+    func testProgrammeWithCustomPaddingRetainsItsBroadcastAndLanguage() async throws {
+        let api = client()
+        defer { api.close(); RecordingURLProtocol.respond = nil }
+        RecordingURLProtocol.respond = { request in
+            let conf = try Self.recordingConfiguration(request)
+            XCTAssertEqual(conf["broadcast"] as? Int, 42)
+            XCTAssertEqual(conf["channel"] as? String, "channel")
+            XCTAssertEqual(conf["config_name"] as? String, "custom")
+            XCTAssertEqual(conf["start"] as? Int, 100)
+            XCTAssertEqual(conf["stop"] as? Int, 200)
+            XCTAssertEqual(conf["start_extra"] as? Int, 4)
+            XCTAssertEqual(conf["stop_extra"] as? Int, 9)
+            XCTAssertEqual(conf["subtitle"] as? [String: String], ["eng": "Episode subtitle"])
+            return (200, Data(#"{"uuid":"epg-uuid"}"#.utf8))
+        }
+        let event = Programme(eventId: 42, channelUuid: "channel", start: 100, stop: 200,
+                              title: "Episode", subtitle: "Episode subtitle")
+        let id = try await api.recordProgramme(event, options: .init(profileID: "custom", preRoll: 4, postRoll: 9), language: .english)
+        XCTAssertEqual(id, "epg-uuid")
+    }
+
+    private static func recordingConfiguration(_ request: URLRequest) throws -> [String: Any] {
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.url?.path, "/tvh/api/dvr/entry/create")
+        return try jsonForm(request, field: "conf")
+    }
+
+    private static func jsonForm(_ request: URLRequest, field: String) throws -> [String: Any] {
+        let data: Data
+        if let body = request.httpBody { data = body }
+        else {
+            let stream = try XCTUnwrap(request.httpBodyStream)
+            stream.open(); defer { stream.close() }
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            data = Data(buffer.prefix(max(0, count)))
+        }
+        var form = URLComponents()
+        form.percentEncodedQuery = String(decoding: data, as: UTF8.self)
+        let conf = try XCTUnwrap(form.queryItems?.first(where: { $0.name == field })?.value)
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(conf.utf8)) as? [String: Any])
+    }
+
     func testRecorderPrivilegeProbeBlocksConfigurationForAnAdminWithoutRecorderRights() async {
         let api = client()
         defer { api.close(); RecordingURLProtocol.respond = nil }
@@ -518,6 +671,96 @@ final class RecordingAPITests: XCTestCase {
         }
         do { _ = try await api.recordingProfiles(); XCTFail("Recorder privilege is required") }
         catch { XCTAssertTrue(error is AppError) }
+    }
+
+    func testExtensionsAccumulateOnInheritedPaddingWithoutCountingSplitBroadcastTwice() async throws {
+        let api = client()
+        defer { api.close(); RecordingURLProtocol.respond = nil }
+        let uuid = String(repeating: "a", count: 32)
+        let stop = Int(Date().timeIntervalSince1970) + 3600
+        let segment = 600
+        var padding = -1
+        var updates = [Int]()
+        RecordingURLProtocol.respond = { request in
+            if request.httpMethod == "POST" {
+                XCTAssertEqual(request.url?.path, "/tvh/api/idnode/save")
+                let node = try Self.jsonForm(request, field: "node")
+                XCTAssertEqual(Set(node.keys), ["uuid", "stop_extra"])
+                XCTAssertEqual(node["uuid"] as? String, uuid)
+                padding = try XCTUnwrap(node["stop_extra"] as? Int)
+                updates.append(padding)
+                if updates.count == 2 { throw URLError(.timedOut) } // Saved, but the reply was lost.
+                return (200, Data("{}".utf8))
+            }
+            let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems
+            let id = try XCTUnwrap(query?.first { $0.name == "uuid" }?.value)
+            let row: [String: Any]
+            switch id {
+            case "channel": row = ["uuid": id, "dvr_pst_time": 0]
+            case "profile": row = ["uuid": id, "post-extra-time": 7]
+            default:
+                XCTAssertEqual(id, uuid)
+                row = ["uuid": uuid, "channel": "channel", "broadcast": 42, "config_name": "profile",
+                       "sched_status": "recording", "stop": stop, "stop_extra": padding,
+                       "stop_real": stop + segment + (padding == -1 ? 7 : padding) * 60]
+            }
+            return (200, try JSONSerialization.data(withJSONObject: ["entries": [row]]))
+        }
+        var expectedPadding = 7
+        for increment in RecordingExtension.allCases {
+            expectedPadding += increment.rawValue
+            let end = try await api.extendRecording(uuid: uuid, by: increment)
+            XCTAssertEqual(end.timeIntervalSince1970, Double(stop + segment + expectedPadding * 60))
+        }
+        XCTAssertEqual(updates, [12, 27, 57])
+    }
+
+    func testExtendingRunningTimeRuleMovesOnlyItsStop() async throws {
+        let api = client()
+        defer { api.close(); RecordingURLProtocol.respond = nil }
+        let uuid = String(repeating: "b", count: 32)
+        let original = Int(Date().timeIntervalSince1970) + 600
+        var stop = original
+        RecordingURLProtocol.respond = { request in
+            if request.httpMethod == "POST" {
+                let node = try Self.jsonForm(request, field: "node")
+                XCTAssertEqual(Set(node.keys), ["uuid", "stop"])
+                stop = try XCTUnwrap(node["stop"] as? Int)
+                return (200, Data("{}".utf8))
+            }
+            let row: [String: Any] = ["uuid": uuid, "stop": stop, "stop_real": stop,
+                                      "timerec": "rule", "sched_status": "recording"]
+            return (200, try JSONSerialization.data(withJSONObject: ["entries": [row]]))
+        }
+        let end = try await api.extendRecording(uuid: uuid, by: .fifteen)
+        XCTAssertEqual(end.timeIntervalSince1970, Double(original + 900))
+    }
+
+    func testExtensionRequiresRunningEntryBeforeWriteAndVerifiedEndAfterWrite() async throws {
+        let api = client()
+        defer { api.close(); RecordingURLProtocol.respond = nil }
+        let uuid = String(repeating: "c", count: 32)
+        let stop = Int(Date().timeIntervalSince1970) + 600
+        var reads = 0, writes = 0
+        var finishBeforeSave = true
+        RecordingURLProtocol.respond = { request in
+            if request.httpMethod == "POST" {
+                writes += 1
+                return (200, Data("{}".utf8)) // Successful HTTP response, unchanged entry.
+            }
+            reads += 1
+            let row: [String: Any] = ["uuid": uuid, "stop": stop, "stop_real": stop,
+                                      "sched_status": finishBeforeSave && reads >= 2 ? "completed" : "recording"]
+            return (200, try JSONSerialization.data(withJSONObject: ["entries": [row]]))
+        }
+        for expected in ["extendRecordingUnavailable", "extendRecordingUnconfirmed"] {
+            do {
+                _ = try await api.extendRecording(uuid: uuid, by: .thirty)
+                XCTFail("An ended or unchanged recording must not report success")
+            } catch AppError.message(let key, _) { XCTAssertEqual(key, expected) }
+            XCTAssertEqual(writes, finishBeforeSave ? 0 : 1)
+            finishBeforeSave = false
+        }
     }
 
     func testStopUsesGracefulEndpointAndReadsDVRStateByUUID() async throws {

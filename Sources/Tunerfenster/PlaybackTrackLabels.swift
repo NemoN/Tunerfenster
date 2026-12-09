@@ -13,6 +13,22 @@ enum PlaybackTrackLabels {
         return codes
     }()
 
+    static func languageCodes(_ value: String) -> [String] {
+        let english = Locale(identifier: "en")
+        return value.split(separator: ",").compactMap { part in
+            let raw = part.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let code = englishLanguageCodes[raw] ?? raw
+            let language = Locale.LanguageCode(code)
+            guard !["mul", "und", "mis", "zxx"].contains(code) else { return nil }
+            if let known = language.identifier(.alpha2) ?? language.identifier(.alpha3) { return known }
+            // Older broadcasts often use bibliographic codes such as ger, fre or dut.
+            guard let name = english.localizedString(forLanguageCode: code),
+                  let alias = englishLanguageCodes[name.lowercased()] else { return nil }
+            let standard = Locale.LanguageCode(alias)
+            return standard.identifier(.alpha2) ?? standard.identifier(.alpha3)
+        }
+    }
+
     private static func languageName(_ raw: String, language: AppLanguage) -> String? {
         let raw = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if raw == "mul" || raw == "multiple languages" { return text("trackMultilingual", [], language) }
@@ -58,7 +74,7 @@ enum PlaybackTrackLabels {
         let description = String(original[descriptionRange]).trimmingCharacters(in: .whitespaces).lowercased()
         guard let languageName = languageName(String(original[languageRange]), language: language) else { return original }
         let detail: String?
-        if !subtitles && description.range(of: #"^track\s+\d+$"#, options: .regularExpression) != nil {
+        if description.range(of: #"^track\s+\d+$"#, options: .regularExpression) != nil {
             detail = nil
         } else {
             switch (subtitles, description) {

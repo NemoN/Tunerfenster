@@ -123,6 +123,15 @@ final class ServerFleet: ObservableObject {
     var active: Monitor { nodes.first { $0.id == activeID }?.monitor ?? nodes[0].monitor }
     var activeNode: Node { nodes.first { $0.id == activeID } ?? nodes[0] }
     var hasMultipleServers: Bool { nodes.count > 1 }
+    var recordingSources: [RecordingServerSource] {
+        nodes.map { node in
+            RecordingServerSource(id: node.id, name: node.profile.label,
+                                  api: node.monitor.connected ? node.monitor.programmeAPI : nil,
+                                  localScope: SelectionStore.scope(for: Connection(address: node.profile.address,
+                                                                                 username: node.profile.username, password: "")),
+                                  timeZone: node.profile.timerTimeZone)
+        }
+    }
     var tiles: [Tile] {
         nodes.filter { !$0.monitor.connection.isRemote }.flatMap { node in
             node.monitor.tunersByDisplayedInput.map { Tile(server: node, tuner: $0) }
@@ -316,9 +325,13 @@ final class ServerFleet: ObservableObject {
     }
 
     func watch(_ reminder: ProgrammeReminder) -> Bool {
-        guard ready, let node = nodes.first(where: { $0.id == reminder.serverID }),
+        watchChannel(reminder.channelID, on: reminder.serverID)
+    }
+
+    func watchChannel(_ channelID: String, on serverID: String) -> Bool {
+        guard ready, let node = nodes.first(where: { $0.id == serverID }),
               node.monitor.connected,
-              let channel = node.monitor.channels.first(where: { $0.uuid == reminder.channelID && $0.enabled != false }),
+              let channel = node.monitor.channels.first(where: { $0.uuid == channelID && $0.enabled != false }),
               ChannelPlayback.target(channel: channel, tuners: node.monitor.tuners, choices: node.monitor.choices,
                                      preferredID: node.monitor.focusedID) != nil else { return false }
         activate(node.id)

@@ -8,6 +8,10 @@ struct OfflineRecording: Codable, Identifiable, Equatable {
     let date: Date?
     let filename: String
     let duration: Double
+    var seriesTitle: String?
+    var episode: String?
+    var subtitle: String?
+    var progress: RecordingProgress?
 }
 
 private final class LocalDownloadDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
@@ -72,9 +76,13 @@ final class OfflineRecordings: ObservableObject {
     }
     private func recording(_ local: OfflineRecording, id: String) -> (SavedRecording, URL?) {
         let available = availableIDs.contains(local.id)
-        let recording = SavedRecording(uuid: id, disp_title: local.title, channelname: local.channel,
+        let recording = SavedRecording(uuid: id, disp_title: local.title, disp_subtitle: local.subtitle, channelname: local.channel,
                                        start: local.date?.timeIntervalSince1970, duration: local.duration,
-                                       filesize: available ? 1 : 0, sched_status: "completed")
+                                       filesize: available ? 1 : 0, episode_disp: local.episode,
+                                       offlineRecordingID: local.id.components(separatedBy: "\n").last,
+                                       offlineSeriesScope: id.hasPrefix("local-only:") ? local.id.components(separatedBy: "\n").dropLast().joined(separator: "\n") : nil,
+                                       offlineSeriesTitle: local.seriesTitle, sched_status: "completed", playposition: local.progress?.playposition,
+                                       playcount: local.progress?.playcount, watched: local.progress?.watched)
         return (recording, available ? fileURL(for: local) : nil)
     }
     func unmatchedRecordings(knownScopes: Set<String>) -> [(SavedRecording, URL?)] {
@@ -91,8 +99,19 @@ final class OfflineRecordings: ObservableObject {
             return recording(local, id: id)
         }
     }
+    func saveProgress(_ progress: RecordingProgress, recordingID: String, scope: String?) {
+        guard let local = item(recordingID: recordingID, scope: scope),
+              let index = items.firstIndex(where: { $0.id == local.id }), items[index].progress != progress else { return }
+        var updated = items
+        updated[index].progress = progress
+        do {
+            try JSONEncoder().encode(updated).write(to: self.index, options: .atomic)
+            items = updated
+        } catch { self.error = .context("offlineProgressFailed", .wrapping(error)) }
+    }
+
     func remove(_ item: OfflineRecording) throws {
-        guard items.contains(item), let url = fileURL(for: item) else { return }
+        guard items.contains(where: { $0.id == item.id }), let url = fileURL(for: item) else { return }
         let previous = items
         items.removeAll { $0.id == item.id }
         do {
@@ -142,7 +161,8 @@ final class OfflineRecordings: ObservableObject {
                 try FileManager.default.moveItem(at: temporary, to: destination)
                 let item = OfflineRecording(id: identity(recording, api: api), title: recording.name, channel: recording.channelname,
                                             date: recording.start.map(Date.init(timeIntervalSince1970:)), filename: name,
-                                            duration: recording.recordedDuration)
+                                            duration: recording.recordedDuration, seriesTitle: recording.seriesTitle, episode: recording.episode_disp,
+                                            subtitle: recording.subtitleText, progress: recording.progress)
                 items.append(item)
                 do { try saveIndex() }
                 catch { items.removeAll { $0.id == item.id }; try? FileManager.default.removeItem(at: destination); throw error }

@@ -90,7 +90,10 @@ final class Monitor: ObservableObject {
     private var catalogDate = Date.distantPast
     private var profileCatalog: (api: API, profiles: [StreamingProfile], expires: Date)?
     private let selectionStore: SelectionStore
-    @Published private var watchedChannels = [String]()
+    @Published private(set) var watchedChannels = [String]()
+    @Published private(set) var frequentChannels = [String]()
+    private var watchSession = ChannelWatchSession()
+    private var channelVisits = [ChannelWatchVisit]()
     private var selectionScope: String?
     private var focusedAudioPath: String?
     private var programmeTask: Task<Void, Never>?
@@ -106,6 +109,9 @@ final class Monitor: ObservableObject {
         timeshiftMode = TimeshiftMode.load(from: preferences)
         pollingSeconds = PollingInterval.load(from: preferences)
         recordings.didDelete = { [weak self] uuid in self?.recorder.forgetRecording(uuid: uuid) }
+        recordings.didUpdateLocalProgress = { progress, id, scope in
+            OfflineRecordings.shared.saveProgress(progress, recordingID: id, scope: scope)
+        }
         channelIcons.countLimit = 32
         channelIcons.totalCostLimit = 8_000_000
     }
@@ -181,6 +187,7 @@ final class Monitor: ObservableObject {
         } else {
             enableFocusedAudio()
         }
+        if viewingMode != mode { watchSession = ChannelWatchSession() }
         viewingMode = mode
         if mode == .tv {
             ensureTVSelection()
@@ -368,6 +375,10 @@ final class Monitor: ObservableObject {
 
     func loadSelections(for connection: Connection, forceMosaic: Bool = false) {
         selectionScope = SelectionStore.scope(for: connection)
+        watchSession = ChannelWatchSession()
+        let cutoff = Date().addingTimeInterval(-ChannelWatchVisit.lifetime)
+        channelVisits = selectionScope.map { selectionStore.channelVisits(scope: $0).filter { $0.date > cutoff } } ?? []
+        frequentChannels = ChannelWatchVisit.ranking(channelVisits)
         watchedChannels = selectionScope.map { selectionStore.watchedChannels(scope: $0) } ?? []
         savedManual = selectionScope.map { selectionStore.load(scope: $0) } ?? [:]
         manual = [:]
@@ -490,6 +501,17 @@ final class Monitor: ObservableObject {
 
     func playPreviousChannel() {
         if let previousChannel { playTVChannel(previousChannel) }
+    }
+
+    func playChannel(number: Int) -> ChannelNumberMatch? {
+        guard viewingMode == .tv, connected, !paused else { return nil }
+        let match = ChannelNumberMatch.find(number, in: channels) { channel in
+            ChannelPlayback.target(channel: channel, tuners: tuners, choices: choices, preferredID: focusedID) != nil
+        }
+        if case .channel(let channel) = match, programmeChannel?.uuid != channel.uuid {
+            playTVChannel(channel)
+        }
+        return match
     }
 
     func playTVChannel(_ channel: Channel) {
@@ -844,6 +866,7 @@ final class Monitor: ObservableObject {
     }
 
     private func stopPlayers() {
+        watchSession = ChannelWatchSession()
         setAudio(nil)
         for player in players.values { player.stop() }
         focusedAudioPath = nil
@@ -1029,11 +1052,12 @@ final class Monitor: ObservableObject {
             }
             guard generation == token, playbackRevision == revision, !paused, !Task.isCancelled else { return nil }
             let player = Playback(preferences: preferences)
+            let subtitles = SubtitleSource.channel(server: selectionScope, id: channel.uuid)
             if let source {
-                player.start(url: url, key: preview.path, tvTimeshift: mode, server: source,
+                player.start(url: url, key: preview.path, tvTimeshift: mode, server: source, subtitlesFor: subtitles,
                              ticket: { try await client.ticketURL(for: preview) })
             } else {
-                player.start(url: url, key: preview.path, tvTimeshift: mode)
+                player.start(url: url, key: preview.path, tvTimeshift: mode, subtitlesFor: subtitles)
             }
             let clock = ContinuousClock()
             let deadline = clock.now.advanced(by: .seconds(2))
@@ -1083,11 +1107,30 @@ final class Monitor: ObservableObject {
         return profile
     }
 
+    private func sampleChannelVisit() {
+        guard let scope = selectionScope else { return }
+        let tuner = viewingMode == .tv && !previewsSuspended ? tuners.first { $0.id == focusedID } : nil
+        let channel = tuner.flatMap { self.channel(for: $0) }
+        let playing = tuner.flatMap { tuner -> Bool? in
+            guard let preview = preview(for: tuner), let player = players[tuner.id] else { return nil }
+            return player.isWatching(path: preview.path)
+        } ?? false
+        let now = Date()
+        let counted = watchSession.sample(channel: channel?.uuid, playing: playing, uptime: ProcessInfo.processInfo.systemUptime)
+        let cutoff = now.addingTimeInterval(-ChannelWatchVisit.lifetime)
+        guard counted || channelVisits.first.map({ $0.date <= cutoff }) == true else { return }
+        channelVisits.removeAll { $0.date <= cutoff }
+        if counted, let channel { channelVisits.append(.init(channel: channel.uuid, date: now)) }
+        selectionStore.saveChannelVisits(channelVisits, scope: scope)
+        frequentChannels = ChannelWatchVisit.ranking(channelVisits)
+    }
+
     private func reconcile() async {
         guard connected, !paused, let api else { stopPlayers(); return }
         let token = generation
         let revision = playbackRevision
         updateFocusedAudio()
+        defer { sampleChannelVisit() }
         let targets = playbackTuners
         let wanted = Set(targets.filter { preview(for: $0) != nil }.map(\.id))
         for (id, player) in players where !wanted.contains(id) { player.setMuted(true); player.stop() }
@@ -1105,9 +1148,11 @@ final class Monitor: ObservableObject {
             do {
                 let profile = try await selectedProfile(api: api)
                 guard token == generation, revision == playbackRevision, !paused, connected, !Task.isCancelled else { return }
+                let channel = channel(for: tuner)
+                let subtitles = SubtitleSource.channel(server: selectionScope, id: channel?.uuid ?? preview.path)
                 if let source = htspSource(api: api, profile: profile, timeshift: tvMode, preview: preview,
-                                           channel: channel(for: tuner), channels: channels) {
-                    player.start(url: try api.streamURL(for: preview), key: preview.path, tvTimeshift: tvMode, server: source,
+                                           channel: channel, channels: channels) {
+                    player.start(url: try api.streamURL(for: preview), key: preview.path, tvTimeshift: tvMode, server: source, subtitlesFor: subtitles,
                                  ticket: { try await api.ticketURL(for: preview) })
                     player.setMuted(audioID != tuner.id)
                     player.updateStatus()
@@ -1122,7 +1167,7 @@ final class Monitor: ObservableObject {
                 let streamURL = try await api.ticketURL(for: preview, selectedProfile: profile?.id, preferAdaptive: true)
                 guard token == generation, revision == playbackRevision, !paused, connected, !Task.isCancelled else { return }
                 guard let currentTuner = tuners.first(where: { $0.id == tuner.id }), self.preview(for: currentTuner)?.path == preview.path else { continue }
-                player.start(url: streamURL, key: preview.path, tvTimeshift: tvMode)
+                player.start(url: streamURL, key: preview.path, tvTimeshift: tvMode, subtitlesFor: subtitles)
                 player.setMuted(audioID != tuner.id)
                 player.updateStatus()
             } catch {

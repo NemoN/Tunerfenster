@@ -5,6 +5,7 @@ struct WorkspaceSegmentedPicker<Value: Hashable>: View {
     let title: String
     let values: [Value]
     @Binding var selection: Value
+    var symbol: (Value) -> String? = { _ in nil }
     let label: (Value) -> String
 
     var body: some View {
@@ -15,7 +16,13 @@ struct WorkspaceSegmentedPicker<Value: Hashable>: View {
                     ForEach(values.indices, id: \.self) { index in
                         let value = values[index]
                         let selected = value == selection
-                        Text(label(value)).font(.system(size: 14, weight: selected ? .semibold : .medium))
+                        HStack(spacing: 7) {
+                            if let icon = symbol(value) {
+                                Image(systemName: icon)
+                            }
+                            Text(label(value))
+                        }
+                            .font(.system(size: 14, weight: selected ? .semibold : .medium))
                             .lineLimit(1)
                             .foregroundStyle(Color(nsColor: selected ? WorkspacePalette.selectionText : WorkspacePalette.ink))
                             .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -10,6 +10,7 @@ struct ProgrammeGuideView: View {
     var guideServerID: String
     var timeZoneForServer: (String) -> TimeZone
     var compact = false
+    var iconFilters = false
     var liveStream: ServerFleet.GuideStream? = nil
     var hasLiveStream = false
     var playChannel: (Channel) -> Void = { _ in }
@@ -44,26 +45,27 @@ struct ProgrammeGuideView: View {
     private var timeline: GuideTimeline { model.timeline(for: nowOnly ? Date() : day) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: compact ? 7 : 10) {
-                WorkspaceSearch(title: L10n.text("guideSearch"), text: $search, showsShortcut: !compact).frame(minWidth: 100, maxWidth: 395)
+        VStack(alignment: .leading, spacing: 0) {
+            WorkspaceHeaderRow(spacing: compact ? 7 : 10) {
+                WorkspaceSearch(title: L10n.text("guideSearch"), text: $search)
                 channelPicker
-                ChannelGroupFilters(tags: model.tags, group: groupBinding, compact: compact)
+                ChannelGroupFilters(tags: model.tags, group: groupBinding, compact: compact, groupIconOnly: iconFilters)
                 Spacer(minLength: 2)
                 refreshAndCount
-            }.padding(.horizontal, 6).controlSize(.large).buttonStyle(WorkspaceButtonStyle())
-            Divider()
-            dateControls.padding(.horizontal, 6)
-            Divider()
-            if let filterError { Text(filterError).foregroundStyle(.secondary).font(.caption) }
-            if let error = model.error {
-                Label(error.localizedDescription, systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(ThemeColors.warning)
             }
-            GuideLiveSplitView(timeline: { timelinePanel },
-                               details: { programmeDetails.clipShape(RoundedRectangle(cornerRadius: 8)) },
-                               video: liveTile, showsDetails: selected != nil)
-                .padding(.top, 4)
+            dateControls
+            VStack(alignment: .leading, spacing: 9) {
+                if let filterError { Text(filterError).foregroundStyle(.secondary).font(.caption) }
+                if let error = model.error {
+                    Label(error.localizedDescription, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(ThemeColors.warning)
+                }
+                GuideLiveSplitView(timeline: { timelinePanel },
+                                   details: { programmeDetails.clipShape(RoundedRectangle(cornerRadius: 8)) },
+                                   video: liveTile, showsDetails: selected != nil)
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, 8)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .confirmationDialog(L10n.text("cancelPlannedConfirm"), isPresented: $confirmingCancellation, presenting: cancellation) { request in
@@ -200,6 +202,7 @@ struct ProgrammeGuideView: View {
                                                        if sameServer { Task { await model.refreshRecordingIndex(api: api) } }
                                                    }) { actions }
                                 .id(ObjectIdentifier(api))
+                            RecordingDiskSpaceView(api: api)
                         } else {
                             GuideFilterLayout { actions }
                         }
@@ -237,7 +240,12 @@ struct ProgrammeGuideView: View {
         return GuideAlternativeAiringsView(event: selection.event, api: api, language: language.language,
                                           clockFormat: clockFormat, now: date, refreshID: refreshID,
                                           channelNames: sameServer ? channelNames : [:],
-                                          recordingIndex: sameServer ? model.recordingIndex : nil, pending: model.pending) { airing in
+                                          recordingIndex: sameServer ? model.recordingIndex : nil, pending: model.pending,
+                                          recordingOptions: { airing in
+            let target = GuideSelectedProgramme(event: airing, serverID: selection.serverID,
+                                                channelName: airing.channelName ?? (sameServer ? channelNames[airing.channelUuid] : nil) ?? "–")
+            return optionsRequest(for: target, api: api)
+        }) { airing in
             let target = GuideSelectedProgramme(event: airing, serverID: selection.serverID,
                                                 channelName: airing.channelName ?? (sameServer ? channelNames[airing.channelUuid] : nil) ?? "–")
             return await changeSchedule(target, api: api, cancel: false)
@@ -267,12 +275,13 @@ struct ProgrammeGuideView: View {
                                           sourceMonitor: Monitor, sourceChannel: Channel?) -> some View {
         if selection.serverID == guideServerID, let sourceChannel {
             Button { playChannel(sourceChannel) } label: {
-                Label(L10n.text("watchProgramme"), systemImage: "play.fill")
+                Label(L10n.text("watchLive"), systemImage: "play.fill")
             }.buttonStyle(WorkspaceButtonStyle(prominent: true, expands: true))
                 .disabled(!monitor.connected || monitor.paused || ChannelPlayback.target(channel: sourceChannel, tuners: monitor.tuners, choices: monitor.choices, preferredID: nil) == nil)
         }
         if !sourceMonitor.connection.isRemote {
-            ProgrammeRecordingControls(recorder: sourceMonitor.recorder, event: event, connected: sourceMonitor.connected,
+            ProgrammeRecordingControls(recorder: sourceMonitor.recorder, api: sourceMonitor.programmeAPI,
+                                       event: event, connected: sourceMonitor.connected,
                                        startedAt: sourceMonitor.recordingStartedAt(for: event), expands: true) { refreshID = UUID() }
         }
     }
@@ -297,17 +306,36 @@ struct ProgrammeGuideView: View {
             }
             .buttonStyle(WorkspaceButtonStyle(prominent: !scheduled))
             .disabled(model.pending.contains(event.id) || sourceMonitor?.programmeAPI == nil || sourceMonitor?.connected != true)
+            if !scheduled {
+                RecordingOptionsButton(request: sourceMonitor?.programmeAPI.flatMap { optionsRequest(for: selection, api: $0) }) {
+                    Label(L10n.text("recordingOptionsAction"), systemImage: "slider.horizontal.3")
+                }.buttonStyle(WorkspaceButtonStyle())
+            }
+        }
+    }
+
+    private func optionsRequest(for selection: GuideSelectedProgramme, api: API) -> RecordingOptionsView.Request? {
+        let event = selection.event
+        guard !api.connection.isRemote, !model.pending.contains(event.id), event.stopDate > Date() else { return nil }
+        return .init(api: api, target: .programme(title: event.title ?? L10n.text("globalSearchUntitledProgramme"),
+                                                 channel: selection.channelName, startsNow: event.isCurrent(at: Date()))) { options, _ in
+            let source = selection.serverID == guideServerID ? monitor : liveStream?.serverID == selection.serverID ? liveStream?.monitor : nil
+            guard source?.connected == true, source?.programmeAPI === api else { throw AppError.message("recordingChanged") }
+            guard await changeSchedule(selection, api: api, cancel: false, options: options) != nil else {
+                throw model.actionError ?? AppError.message("recordingProgrammeEnded")
+            }
+            refreshID = UUID()
         }
     }
 
     @discardableResult
-    private func changeSchedule(_ selection: GuideSelectedProgramme, api: API, cancel: Bool) async -> Programme? {
+    private func changeSchedule(_ selection: GuideSelectedProgramme, api: API, cancel: Bool, options: RecordingOptions? = nil) async -> Programme? {
         let sameServer = selection.serverID == guideServerID
         let updated: Programme?
         if cancel {
             updated = await model.cancelSchedule(selection.event, api: api, updateLoadedEvents: sameServer)
         } else {
-            updated = await model.schedule(selection.event, api: api, language: language.language, updateLoadedEvents: sameServer)
+            updated = await model.schedule(selection.event, api: api, language: language.language, updateLoadedEvents: sameServer, options: options)
         }
         if let updated, liveProgramme?.serverID == selection.serverID, liveProgramme?.event.id == updated.id {
             liveProgramme = GuideSelectedProgramme(event: updated, serverID: selection.serverID, channelName: selection.channelName)
@@ -319,7 +347,7 @@ struct ProgrammeGuideView: View {
     @State private var choosingDate = false
 
     private var dateControls: some View {
-        HStack(spacing: 6) {
+        WorkspaceHeaderRow(spacing: 6) {
             Button { changeDay(by: -1) } label: { Image(systemName: "chevron.left") }
                 .accessibilityLabel(L10n.text("guidePreviousDay"))
             ViewThatFits(in: .horizontal) {
@@ -361,7 +389,7 @@ struct ProgrammeGuideView: View {
                 Divider().frame(height: 19)
                 zoomButton(direction: 1)
             }.workspaceSegments()
-        }.controlSize(.regular).buttonStyle(WorkspaceButtonStyle())
+        }
     }
 
     private func dayLabel(_ date: Date) -> String {
@@ -422,12 +450,14 @@ struct ProgrammeGuideView: View {
     }
 
     private var channelPicker: some View {
-        WorkspaceMenu(title: model.channels.first(where: { $0.uuid == channel })?.name ?? L10n.text("guideAllChannels"), symbol: "tv") {
+        WorkspaceMenu(title: model.channels.first(where: { $0.uuid == channel })?.name ?? L10n.text("guideAllChannels"),
+                      symbol: "tv", iconOnly: iconFilters) {
             Picker(L10n.text("guideChannel"), selection: $channel) {
                 Text(L10n.text("guideAllChannels")).tag("")
                 ForEach(model.channels, id: \.uuid) { item in Text(item.name).tag(item.uuid) }
             }.pickerStyle(.inline)
-        }.frame(minWidth: 90, idealWidth: 170, maxWidth: 200)
+        }.frame(minWidth: iconFilters ? nil : 90, idealWidth: iconFilters ? nil : 170,
+                maxWidth: iconFilters ? nil : 200)
     }
 
     private var groupBinding: Binding<String> {
@@ -443,11 +473,9 @@ struct ProgrammeGuideView: View {
 
     private var refreshAndCount: some View {
         HStack(spacing: 8) {
-            Text(L10n.text("guideCount", String(model.eventCount(for: query))))
-                .font(.system(size: 12)).foregroundStyle(Color(nsColor: WorkspacePalette.secondary)).fixedSize()
-            Button(action: refreshGuide) { Image(systemName: "arrow.clockwise") }
-                .help(L10n.text("refresh")).accessibilityLabel(L10n.text("refresh"))
             if model.loading { ProgressView().controlSize(.small) }
+            WorkspaceCount(title: L10n.text("guideCount", String(model.eventCount(for: query))))
+            WorkspaceRefreshButton(action: refreshGuide)
         }
     }
 }

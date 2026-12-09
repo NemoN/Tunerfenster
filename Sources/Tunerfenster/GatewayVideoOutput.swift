@@ -36,14 +36,20 @@ final class GatewayVideoOutput: @unchecked Sendable {
         }
     }
 
-    private let aspect: Double
-    private let present: @MainActor (CGImage) -> Void
+    private enum Destination {
+        case live(aspect: Double, present: @MainActor (CGImage) -> Void)
+        case thumbnail(@Sendable (CGImage) -> Void)
+    }
+    private let destination: Destination
     private let lock = NSLock()
     private var pending: CGImage?
 
     init(aspect: Double, present: @escaping @MainActor (CGImage) -> Void) {
-        self.aspect = aspect
-        self.present = present
+        destination = .live(aspect: aspect, present: present)
+    }
+
+    init(thumbnail: @escaping @Sendable (CGImage) -> Void) {
+        destination = .thumbnail(thumbnail)
     }
 
     func install(api: VLC, player: VLCRef) -> Bool {
@@ -53,11 +59,21 @@ final class GatewayVideoOutput: @unchecked Sendable {
             guard let opaque, let context = opaque.pointee, let chroma, let w, let h, let pitch, let lines,
                   (1...8192).contains(w.pointee), (1...4320).contains(h.pointee) else { return 0 }
             let output = Unmanaged<GatewayVideoOutput>.fromOpaque(context).takeUnretainedValue()
-            let width = Int((Double(h.pointee) * output.aspect).rounded())
+            let width: Int, height: Int
+            switch output.destination {
+            case .live(let aspect, _):
+                height = Int(h.pointee)
+                width = Int((Double(height) * aspect).rounded())
+            case .thumbnail:
+                let scale = min(1, 320 / Double(w.pointee), 200 / Double(h.pointee))
+                width = max(1, Int((Double(w.pointee) * scale).rounded()))
+                height = max(1, Int((Double(h.pointee) * scale).rounded()))
+            }
             guard (1...8192).contains(width) else { return 0 }
-            let frame = Format(output: output, width: width, height: Int(h.pointee))
+            let frame = Format(output: output, width: width, height: height)
             memcpy(chroma, "RV32", 4)
             w.pointee = UInt32(width)
+            h.pointee = UInt32(height)
             pitch.pointee = UInt32(frame.pitch)
             lines.pointee = h.pointee
             opaque.pointee = Unmanaged.passRetained(frame).toOpaque()
@@ -79,6 +95,7 @@ final class GatewayVideoOutput: @unchecked Sendable {
 
     /// Keep at most one undisplayed frame while AppKit is busy resizing a window.
     private func enqueue(_ image: CGImage) {
+        if case .thumbnail(let receive) = destination { receive(image); return }
         let schedule = lock.withLock {
             let empty = pending == nil
             pending = image
@@ -88,7 +105,7 @@ final class GatewayVideoOutput: @unchecked Sendable {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 let frame = self.lock.withLock { let frame = self.pending; self.pending = nil; return frame }
-                if let frame { self.present(frame) }
+                if let frame, case .live(_, let present) = self.destination { present(frame) }
             }
         }
     }

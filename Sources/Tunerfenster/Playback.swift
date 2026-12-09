@@ -218,9 +218,19 @@ private final class PlayerHandle: @unchecked Sendable {
         }
     }
 
-    func hasTeletext() -> Bool {
+    func subtitleInfo() -> (tracks: [PlaybackTrack], hasTeletext: Bool) {
         dispatchPrecondition(condition: .onQueue(queue))
-        return tf_teletext_available(api.teletextAPI, media)
+        var tracks = api.tracks(for: pointer, subtitles: true)
+        let hasTeletext = withUnsafeMutablePointer(to: &tracks) { buffer in
+            tf_subtitle_metadata(api.teletextAPI, media, { context, id, language, teletext in
+                guard let context else { return }
+                let tracks = context.assumingMemoryBound(to: [PlaybackTrack].self)
+                guard let index = tracks.pointee.firstIndex(where: { $0.id == id }) else { return }
+                tracks.pointee[index].language = language.map { String(cString: $0) }
+                tracks.pointee[index].isTeletext = teletext
+            }, buffer)
+        }
+        return (tracks, hasTeletext)
     }
 
     func installMedia(_ newMedia: VLCRef, reader: (any LiveInputReader)?) {
@@ -307,6 +317,8 @@ final class VideoCanvas: NSView {
 struct PlaybackTrack: Equatable, Identifiable, Sendable {
     let id: Int32
     let name: String
+    var language: String? = nil
+    var isTeletext = false
 }
 
 @MainActor
@@ -405,6 +417,8 @@ final class Playback: ObservableObject, LiveTeletextTarget {
     private var serverClock: ServerBufferClock?
     @Published private(set) var seekingTimeshift = false
     private var seekRequest: (id: UUID, target: TimeInterval, paused: Bool)?
+    private var queuedTimeshiftTarget: TimeInterval?
+    private var togglePauseAfterSeek = false
     private var pauseAfterSeek: Task<Void, Never>?
     private var serverDelay: TimeInterval = 0
     var usesServerTimeshift: Bool { serverStarted != nil }
@@ -415,6 +429,7 @@ final class Playback: ObservableObject, LiveTeletextTarget {
     @Published private(set) var timeshiftPausedAt: TimeInterval?
     @Published private(set) var watchingLive = true
     private var replayOrigin: TimeInterval = 0
+    private var playingMediaRevision: UUID?
 
     var timeshiftRange: ClosedRange<TimeInterval>? {
         if let serverStarted { return serverClock?.range(since: serverStarted) }
@@ -427,11 +442,13 @@ final class Playback: ObservableObject, LiveTeletextTarget {
         if let timeshiftPausedAt { return max(range.lowerBound, timeshiftPausedAt) }
         if watchingLive { return range.upperBound }
         if usesServerTimeshift { return max(range.lowerBound, range.upperBound - serverDelay) }
-        let seconds = max(0, Double(handle.api.getTime(handle.pointer)) / 1000)
+        // The outgoing VLC clock can still be visible while the replacement reader opens.
+        let seconds = playingMediaRevision == streamRevision ? max(0, Double(handle.api.getTime(handle.pointer)) / 1000) : 0
         return min(range.upperBound, max(range.lowerBound, replayOrigin + seconds))
     }
 
     deinit {
+        trackPolling?.cancel()
         segmentTask?.cancel()
         gateway?.cancel()
         qualityPoll?.cancel()
@@ -442,13 +459,21 @@ final class Playback: ObservableObject, LiveTeletextTarget {
 
     private var trackScope: String?
     private var audioTracksRestored = false
-    private var subtitleTracksRestored = false
+    private var subtitleSource: SubtitleSource?
+    private var hadSubtitlePreference = false
+    private var trackPolling: Task<Void, Never>?
+    var pollsTracks: Bool { trackPolling != nil }
     private var resumeTarget: Double?
     private var resumeRequested: Date?
     private var handle: PlayerHandle?
     var beganWatching: ((String) -> Void)?
     private var watchConfirmation: Task<Void, Never>?
     private var current: String?
+    // Audio-only channels and recordings can also receive transport commands.
+    var isRenderingMedia: Bool {
+        guard current != nil, let handle else { return false }
+        return handle.api.state(handle.pointer) == 3
+    }
     private var isNetworkStream = false
     private var networkSamplePending = false
     private var networkSample: (revision: UUID, counter: StreamThroughputSampler.Counter)?
@@ -480,7 +505,7 @@ final class Playback: ObservableObject, LiveTeletextTarget {
     }
 
     func start(url: URL, key: String, resumeAt: Double = 0, tvTimeshift: TimeshiftMode? = nil,
-               server: HTSPChannel? = nil, ticket: (@MainActor () async throws -> URL)? = nil) {
+               server: HTSPChannel? = nil, subtitlesFor source: SubtitleSource? = nil, ticket: (@MainActor () async throws -> URL)? = nil) {
         guard let handle else { return }
         guard needsStart(key: key, mode: tvTimeshift) else { updateStatus(); return }
         let changed = current != key || tvTimeshift != tvTimeshiftMode
@@ -493,8 +518,10 @@ final class Playback: ObservableObject, LiveTeletextTarget {
         resetTeletext()
         current = key
         isNetworkStream = !url.isFileURL
+        subtitleSource = source
+        trackPolling?.cancel(); trackPolling = nil
         trackScope = [url.host ?? "", url.port.map(String.init) ?? "", key].joined(separator: "|")
-        audioTracksRestored = false; subtitleTracksRestored = false; audioTracks = []; subtitleTracks = []
+        audioTracksRestored = false; hadSubtitlePreference = false; audioTracks = []; subtitleTracks = []
         defaultAudioTrack = nil; selectedAudioTrack = -1; selectedSubtitleTrack = -1
         streamRevision = UUID()
         lastStart = Date()
@@ -551,6 +578,7 @@ final class Playback: ObservableObject, LiveTeletextTarget {
     func moveLiveStream(key: String, to mode: TimeshiftMode?) {
         guard current == key, tvTimeshiftMode != mode else { return }
         tvTimeshiftMode = mode
+        refreshTrackPolling()
         if mode == nil { watchConfirmation?.cancel(); watchConfirmation = nil }
         else { confirmWatching() }
     }
@@ -558,6 +586,10 @@ final class Playback: ObservableObject, LiveTeletextTarget {
     func isPlayingLiveStream(key: String, mode: TimeshiftMode?) -> Bool {
         guard current == key, tvTimeshiftMode == mode, let handle else { return false }
         return seekingTimeshift || timeshiftPausedAt != nil || [3, 4].contains(handle.api.state(handle.pointer))
+    }
+
+    func isWatching(path: String) -> Bool {
+        current == path && playingMediaRevision == streamRevision && timeshiftPausedAt == nil && !seekingTimeshift && isRenderingMedia
     }
 
     private var decoderIsPlaying: Bool {
@@ -659,6 +691,8 @@ final class Playback: ObservableObject, LiveTeletextTarget {
             api.mute(player, muted ? 1 : 0)
             Task { @MainActor [weak self] in
                 guard let self, self.streamRevision == revision else { return }
+                self.playingMediaRevision = revision
+                self.refreshTrackPolling()
                 self.confirmWatching()
             }
         }
@@ -688,7 +722,8 @@ final class Playback: ObservableObject, LiveTeletextTarget {
         localBuffer?.finish(); localBuffer = nil
         timeshiftStream = nil; timeshiftReader = nil; tvTimeshiftMode = nil; streamTimeshiftMode = nil
         serverTimeshift = nil; serverStarted = nil; liveOnly = false; serverDelay = 0; serverClock = nil
-        seekRequest = nil; seekingTimeshift = false; pauseAfterSeek?.cancel(); pauseAfterSeek = nil
+        seekRequest = nil; queuedTimeshiftTarget = nil; togglePauseAfterSeek = false
+        seekingTimeshift = false; pauseAfterSeek?.cancel(); pauseAfterSeek = nil
         timeshiftPausedAt = nil; watchingLive = true
     }
 
@@ -747,12 +782,15 @@ final class Playback: ObservableObject, LiveTeletextTarget {
 
     private func cancelServerSeek() {
         if seekRequest?.paused == true { serverControls?.speed(0) }
+        queuedTimeshiftTarget = nil
+        togglePauseAfterSeek = false
         seekRequest = nil; seekingTimeshift = false
     }
 
     private func finishTimeshiftSeek(at target: TimeInterval, paused: Bool) {
         watchingLive = false
-        guard paused else { seekingTimeshift = false; return }
+        if usesServerTimeshift, let edge = timeshiftRange?.upperBound { serverDelay = max(0, edge - target) }
+        guard paused else { completeTimeshiftSeek(); return }
         seekingTimeshift = true
         timeshiftPausedAt = target
         let revision = streamRevision
@@ -772,7 +810,46 @@ final class Playback: ObservableObject, LiveTeletextTarget {
             }
             guard !Task.isCancelled, self.streamRevision == revision else { return }
             self.serverControls?.speed(0)
-            self.seekingTimeshift = false
+            self.completeTimeshiftSeek()
+        }
+    }
+
+    func skipTimeshift(by seconds: TimeInterval) {
+        guard let range = timeshiftRange,
+              let position = queuedTimeshiftTarget ?? seekRequest?.target ?? timeshiftPosition else { return }
+        let target = min(range.upperBound, max(range.lowerBound, position + seconds))
+        guard target != position else { return }
+        if seekingTimeshift {
+            queuedTimeshiftTarget = target
+        } else {
+            seekTimeshiftFromKeyboard(to: target)
+        }
+    }
+
+    private func completeTimeshiftSeek() {
+        seekingTimeshift = false
+        if let target = queuedTimeshiftTarget {
+            queuedTimeshiftTarget = nil
+            seekTimeshiftFromKeyboard(to: target)
+        }
+        if !seekingTimeshift, togglePauseAfterSeek {
+            togglePauseAfterSeek = false
+            toggleTimeshiftPause()
+        }
+    }
+
+    var timeshiftWantsPause: Bool { (timeshiftPausedAt != nil) != togglePauseAfterSeek }
+
+    func toggleTimeshiftPauseWhenReady() {
+        if seekingTimeshift { togglePauseAfterSeek.toggle() }
+        else { toggleTimeshiftPause() }
+    }
+
+    private func seekTimeshiftFromKeyboard(to target: TimeInterval) {
+        if let edge = timeshiftRange?.upperBound, target >= edge, timeshiftPausedAt == nil {
+            returnToLive()
+        } else {
+            seekTimeshift(to: target)
         }
     }
 
@@ -807,7 +884,7 @@ final class Playback: ObservableObject, LiveTeletextTarget {
         timeshiftReader?.cancel()
         resetTeletext()
         timeshiftReader = reader
-        audioTracksRestored = false; subtitleTracksRestored = false
+        audioTracksRestored = false; hadSubtitlePreference = false
         streamRevision = UUID()
         lastStart = Date()
         isPlaying = false; isPaused = false
@@ -827,7 +904,9 @@ final class Playback: ObservableObject, LiveTeletextTarget {
         resetTimeshift()
         resetTeletext()
         current = nil
-        trackScope = nil; audioTracksRestored = false; subtitleTracksRestored = false; audioTracks = []; subtitleTracks = []
+        trackPolling?.cancel(); trackPolling = nil
+        subtitleSource = nil
+        trackScope = nil; audioTracksRestored = false; hadSubtitlePreference = false; audioTracks = []; subtitleTracks = []
         defaultAudioTrack = nil; selectedAudioTrack = -1; selectedSubtitleTrack = -1
         streamRevision = UUID()
         isPlaying = false; hasVideo = false
@@ -838,19 +917,38 @@ final class Playback: ObservableObject, LiveTeletextTarget {
         handle.queue.async { handle.stopMedia() }
     }
 
+    private func refreshTrackPolling() {
+        trackPolling?.cancel()
+        trackPolling = nil
+        let live = tvTimeshiftMode != nil
+        if !live {
+            guard case .recording = subtitleSource else { return }
+        }
+        // Keep applying preferences in full screen and the mini-player, even with no controls visible.
+        trackPolling = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.updateTracks(live: live)
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            }
+        }
+    }
+
     func updateTracks(live: Bool = false) async {
         guard current != nil, let handle else { return }
         let revision = streamRevision
+        guard playingMediaRevision == revision else { return }
         let result: ([PlaybackTrack], [PlaybackTrack], Int32, Int32, Bool) = await withCheckedContinuation { continuation in
             handle.queue.async {
                 let api = handle.api, player = handle.pointer
-                continuation.resume(returning: (api.tracks(for: player, subtitles: false), api.tracks(for: player, subtitles: true),
+                let info = handle.subtitleInfo()
+                continuation.resume(returning: (api.tracks(for: player, subtitles: false), info.tracks,
                                                 api.currentAudioTrack(player), api.currentSubtitleTrack(player),
-                                                live && handle.hasTeletext()))
+                                                live && info.hasTeletext))
             }
         }
         guard !Task.isCancelled, revision == streamRevision, current != nil else { return }
-        audioTracks = result.0; subtitleTracks = result.1
+        if audioTracks != result.0 { audioTracks = result.0 }
+        if subtitleTracks != result.1 { subtitleTracks = result.1 }
         if live, hasTeletext != result.4 {
             hasTeletext = result.4
             if !hasTeletext { closeTeletext() }
@@ -858,13 +956,12 @@ final class Playback: ObservableObject, LiveTeletextTarget {
         if defaultAudioTrack == nil {
             defaultAudioTrack = result.2 >= 0 ? result.2 : result.0.first(where: { $0.id >= 0 })?.id
         }
-        selectedAudioTrack = result.2; selectedSubtitleTrack = result.3
+        if selectedAudioTrack != result.2 { selectedAudioTrack = result.2 }
+        if selectedSubtitleTrack != result.3 { selectedSubtitleTrack = result.3 }
         if !audioTracksRestored, !audioTracks.isEmpty {
-            audioTracksRestored = restoreTrack(subtitles: false)
+            audioTracksRestored = restoreAudioTrack()
         }
-        if teletext == nil, !subtitleTracksRestored, !subtitleTracks.isEmpty {
-            subtitleTracksRestored = restoreTrack(subtitles: true)
-        }
+        if teletext == nil, !subtitleTracks.isEmpty { applySubtitlePreference() }
     }
 
     func toggleTeletext() {
@@ -903,35 +1000,63 @@ final class Playback: ObservableObject, LiveTeletextTarget {
     }
 
     func chooseTrack(_ track: PlaybackTrack, subtitles: Bool) {
-        guard let handle, let scope = trackScope else { return }
-        var stored = UserDefaults.standard.dictionary(forKey: "playbackTrackPreferences") as? [String: String] ?? [:]
-        stored[scope + (subtitles ? "|subtitle" : "|audio")] = track.id == -1 ? "__off__" : track.name
-        UserDefaults.standard.set(stored, forKey: "playbackTrackPreferences")
-        if subtitles { selectedSubtitleTrack = track.id } else { selectedAudioTrack = track.id }
-        handle.queue.async {
-            if subtitles {
-                if handle.api.selectSubtitleTrack(handle.pointer, track.id) == 0 {
-                    handle.api.updateVideoCrop(for: handle.pointer)
-                }
-            } else { _ = handle.api.selectAudioTrack(handle.pointer, track.id) }
-        }
+        guard let scope = trackScope else { return }
+        var stored = preferences.dictionary(forKey: "playbackTrackPreferences") as? [String: String] ?? [:]
+        let key = subtitles ? subtitleKey : scope + "|audio"
+        stored[key] = track.id == -1 ? SubtitlePreference.off : track.name
+        if subtitles { stored[key + "|id"] = String(track.id) }
+        preferences.set(stored, forKey: "playbackTrackPreferences")
+        selectTrack(track.id, subtitles: subtitles)
     }
 
-    private func restoreTrack(subtitles: Bool) -> Bool {
-        guard let scope = trackScope, let handle else { return false }
-        guard let stored = (UserDefaults.standard.dictionary(forKey: "playbackTrackPreferences") as? [String: String])?[scope + (subtitles ? "|subtitle" : "|audio")] else { return true }
-        let tracks = subtitles ? subtitleTracks : audioTracks
-        let matches = tracks.filter { stored == "__off__" ? $0.id == -1 : $0.name == stored }
+    private var subtitleKey: String { subtitleSource?.preferenceKey ?? (trackScope ?? "") + "|subtitle" }
+
+    func useSubtitleSettings() {
+        guard trackScope != nil else { return }
+        var stored = preferences.dictionary(forKey: "playbackTrackPreferences") as? [String: String] ?? [:]
+        stored[subtitleKey] = SubtitlePreference.followSettings
+        stored.removeValue(forKey: subtitleKey + "|id")
+        preferences.set(stored, forKey: "playbackTrackPreferences")
+        hadSubtitlePreference = true
+        applySubtitlePreference()
+    }
+
+    private func applySubtitlePreference() {
+        guard let scope = trackScope else { return }
+        var stored = preferences.dictionary(forKey: "playbackTrackPreferences") as? [String: String] ?? [:]
+        let key = subtitleKey
+        if stored[key] == nil, let legacy = stored[scope + "|subtitle"] {
+            stored[key] = legacy
+            preferences.set(stored, forKey: "playbackTrackPreferences")
+        }
+        let target = SubtitlePreference.target(tracks: subtitleTracks, manual: stored[key],
+                                              manualID: stored[key + "|id"].flatMap(Int32.init),
+                                              language: preferences.string(forKey: SubtitlePreference.languageKey) ?? "")
+        let desired = target ?? (hadSubtitlePreference ? -1 : nil)
+        hadSubtitlePreference = target != nil
+        if let desired, desired != selectedSubtitleTrack { selectTrack(desired, subtitles: true) }
+    }
+
+    private func restoreAudioTrack() -> Bool {
+        guard let scope = trackScope else { return false }
+        let stored = preferences.dictionary(forKey: "playbackTrackPreferences") as? [String: String]
+        guard let name = stored?[scope + "|audio"] else { return true }
+        let matches = audioTracks.filter { name == SubtitlePreference.off ? $0.id == -1 : $0.name == name }
         guard matches.count == 1, let track = matches.first else { return matches.count > 1 }
-        if subtitles { selectedSubtitleTrack = track.id } else { selectedAudioTrack = track.id }
+        selectTrack(track.id, subtitles: false)
+        return true
+    }
+
+    private func selectTrack(_ id: Int32, subtitles: Bool) {
+        guard let handle else { return }
+        if subtitles { selectedSubtitleTrack = id } else { selectedAudioTrack = id }
         handle.queue.async {
             if subtitles {
-                if handle.api.selectSubtitleTrack(handle.pointer, track.id) == 0 {
-                    handle.api.updateVideoCrop(for: handle.pointer)
+                if handle.api.selectSubtitleTrack(handle.pointer, id) == 0 {
+                    handle.api.updateVideoCrop(for: handle.pointer, subtitle: id)
                 }
-            } else { _ = handle.api.selectAudioTrack(handle.pointer, track.id) }
+            } else { _ = handle.api.selectAudioTrack(handle.pointer, id) }
         }
-        return true
     }
 
     func statisticsSnapshot() async -> StreamStatistics? {

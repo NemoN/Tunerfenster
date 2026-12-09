@@ -15,6 +15,8 @@ struct RecordingProgress: Codable, Equatable, Sendable {
         if let playcount { return playcount > 0 }
         return watched.map { $0.isFinite && $0 > 0 } ?? false
     }
+    var canResume: Bool { position > 0 && !seen }
+    var playLabel: String { canResume ? L10n.text("recordingContinueAt", Self.time(position)) : L10n.text("recordingStartPlayback") }
     var symbol: String { seen ? "eye.fill" : position > 0 ? "circle.lefthalf.filled" : "circle" }
     var label: String {
         let state = L10n.text(seen ? "recordingSeen" : position > 0 ? "recordingStarted" : "recordingUnseen")

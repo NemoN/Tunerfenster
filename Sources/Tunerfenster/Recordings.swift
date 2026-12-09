@@ -1,22 +1,25 @@
 import Foundation
 import Combine
 
-struct RecordingProfile: Decodable, Equatable, Sendable {
+struct RecordingProfile: Decodable, Equatable, Identifiable, Sendable {
     let uuid: String
     var name: String = ""
     var enabled: Bool? = nil
     var storage: String? = nil
+    var id: String { uuid }
 
     var usable: Bool {
         !uuid.isEmpty && enabled != false && storage?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != true
     }
+
+    static func preferred(in profiles: [Self]) -> Self? { profiles.first { $0.name.isEmpty } ?? profiles.first }
 }
 
 protocol RecordingAPI: Sendable {
     func recordingProfiles() async throws -> [RecordingProfile]
     func recordingEvent(_ event: Programme, language: AppLanguage) async throws -> Programme?
     func activeRecordings(for event: Programme) async throws -> [RecordingEntry]
-    func recordProgramme(eventID: Int, profileID: String) async throws -> String
+    func recordProgramme(_ event: Programme, options: RecordingOptions, language: AppLanguage) async throws -> String
     func recordingStatus(uuid: String) async throws -> RecordingEntry?
     func stopRecording(uuid: String) async throws
 }
@@ -30,6 +33,10 @@ struct RecordingEntry: Decodable, Sendable {
     var stop: TimeInterval? = nil
     var create: TimeInterval? = nil
     var start_real: TimeInterval? = nil
+    var stop_real: TimeInterval? = nil
+    var stop_extra: Int? = nil
+    var timerec: String?
+    var config_name: String?
     var autorec: String?
     var isRunning: Bool { ["recording", "recordingError"].contains(sched_status ?? "") }
     var isFinished: Bool { ["completed", "completedError", "completedWarning", "completedRerecord"].contains(sched_status ?? "") }
@@ -50,8 +57,16 @@ struct RecordingEntry: Decodable, Sendable {
 private struct RecordingActionResponse: Decodable {}
 
 struct CreatedRecording: Decodable {
-    let uuid: [String]?
-    var identifier: String? { uuid?.first.flatMap { $0.isEmpty ? nil : $0 } }
+    let identifier: String?
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let uuid = (try? container.decode(String.self, forKey: .uuid)) ??
+            (try? container.decode([String].self, forKey: .uuid))?.first
+        identifier = uuid.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    private enum CodingKeys: String, CodingKey { case uuid }
 }
 
 extension API: RecordingAPI {
@@ -115,7 +130,7 @@ final class Recorder: ObservableObject {
     init(now: @escaping () -> Date = Date.init) { self.now = now }
 
     var profile: RecordingProfile? {
-        profiles.first { $0.name.isEmpty } ?? profiles.first
+        RecordingProfile.preferred(in: profiles)
     }
     static func key(_ event: Programme) -> String { "\(event.channelUuid)/\(event.id)" }
 
@@ -248,7 +263,11 @@ final class Recorder: ObservableObject {
     }
 
     func record(_ event: Programme) async {
-        guard canRecord(event), let api, let profile else { return }
+        _ = await record(event, options: nil, expectedAPI: nil)
+    }
+
+    func record(_ event: Programme, options: RecordingOptions?, expectedAPI: API?) async -> Bool {
+        guard canRecord(event), let api, let profile, expectedAPI == nil || (api as? API) === expectedAPI else { return false }
         let key = Self.key(event)
         let token = generation
         pending.insert(key)
@@ -258,39 +277,43 @@ final class Recorder: ObservableObject {
             // Revalidate after a double click, an EPG boundary or another client's
             // recording request. Never silently record the next programme.
             let fresh = try await api.recordingEvent(event, language: L10n.language)
-            guard token == generation else { return }
+            guard token == generation else { return false }
             guard let fresh, Self.key(fresh) == key, fresh.isCurrent(at: now()) else { throw AppError.message("recordingProgrammeEnded") }
             // EPG may still point to the old, finished UUID. Check all upcoming
             // entries before creating another file, including other clients.
             let active = try await api.activeRecordings(for: fresh)
-            guard token == generation else { return }
+            guard token == generation else { return false }
             if let existing = active.sorted(by: {
                 $0.isRunning == $1.isRunning ? $0.uuid < $1.uuid : $0.isRunning
             }).first {
                 entries[key] = existing
                 stopped.remove(existing.uuid)
                 submitted.insert(key)
-                return
+                if options != nil { throw AppError.message("guideAlreadyScheduled") }
+                return true
             }
             let known = recording(for: fresh)
             if let uuid = known.dvrUuid, !uuid.isEmpty, !known.recordingIsFinished && !stopped.contains(uuid) {
                 entries[key] = RecordingEntry(uuid: uuid, channel: known.channelUuid,
                                               broadcast: known.id, sched_status: known.dvrState)
                 submitted.insert(key)
-                return
+                if options != nil { throw AppError.message("guideAlreadyScheduled") }
+                return true
             }
             guard fresh.isCurrent(at: now()) else { throw AppError.message("recordingProgrammeEnded") }
-            let uuid = try await api.recordProgramme(eventID: fresh.id, profileID: profile.uuid)
-            guard token == generation else { return }
+            let uuid = try await api.recordProgramme(fresh, options: options ?? RecordingOptions(profileID: profile.uuid), language: L10n.language)
+            guard token == generation else { return false }
             guard uuid != fresh.dvrUuid, uuid != entries[key]?.uuid, !stopped.contains(uuid) else {
                 throw AppError.message("recordingRejected")
             }
             entries[key] = RecordingEntry(uuid: uuid, channel: fresh.channelUuid, broadcast: fresh.id, sched_status: "scheduled")
             submitted.insert(key)
             await refreshRecording(fresh)
+            return true
         } catch {
-            guard token == generation else { return }
+            guard token == generation else { return false }
             errors[key] = .context("recordingFailed", .wrapping(error))
+            return false
         }
     }
 

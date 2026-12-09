@@ -2,6 +2,7 @@ import SwiftUI
 
 struct TVWorkspace: View {
     @ObservedObject var monitor: Monitor
+    @ObservedObject var channelSearch: TVChannelSearch
     let tuner: Tuner
     let serverID: String
     let contentInset: CGFloat
@@ -15,7 +16,6 @@ struct TVWorkspace: View {
     @AppStorage(ChannelDisplayPreferences.tvDrawerLogosOnly) private var logosOnly = false
     @AppStorage(TVChannelDrawer.preferredSideKey) private var listSide = TVChannelDrawerPlacement.Side.left
     @State private var fallbackSide: TVChannelDrawerPlacement.Side?
-    @State private var search = ""
     @State private var group = ""
     @State private var tags = [GuideTag]()
     @State private var rows = [TVChannelRow]()
@@ -40,14 +40,13 @@ struct TVWorkspace: View {
             let inlineDetails = canShowInlineDetails && detailsVisible
             let compactControls = width < 820
             let narrowControls = width < 620
-            VStack(spacing: 8 + 4 * layoutProgress(width, from: 800, to: 960)) {
-                HStack(spacing: narrowControls ? 4 : compactControls ? 8 : 10) {
+            VStack(spacing: 0) {
+                WorkspaceHeaderRow(spacing: narrowControls ? 5 : compactControls ? 7 : 10) {
+                    WorkspaceSearch(title: L10n.text("tvChannelListSearch"), text: $channelSearch.query,
+                                    focusRequest: channelSearch.focusRequest)
                     if !externalChannels {
-                        WorkspaceSearch(title: L10n.text("tvChannelSearch"), text: $search)
-                            .frame(minWidth: 110, maxWidth: 356)
-                            .onChange(of: search) { _, value in if !value.isEmpty { listVisible = true } }
-                        ChannelGroupFilters(tags: tags, group: groupBinding, maximumWidth: narrowControls ? 136 : 232,
-                                            compact: compactControls)
+                        ChannelGroupFilters(tags: tags, group: groupBinding, maximumWidth: 200,
+                                            compact: compactControls, groupIconOnly: narrowControls)
                             .onChange(of: group) { _, _ in listVisible = true }
                     }
                     Spacer(minLength: 0)
@@ -57,6 +56,7 @@ struct TVWorkspace: View {
                         .disabled(!monitor.canSwitchFocusedChannel).accessibilityLabel(L10n.text("nextChannel"))
                     ChannelSelectionButton(monitor: monitor, tuner: tuner, presented: $choosingChannel,
                                            title: L10n.text("channelList"), iconOnly: compactControls)
+                    if !monitor.connection.isRemote { ManualRecordingButton(monitor: monitor, iconOnly: true) }
                     HStack(spacing: 4) {
                         sideButton(.left)
                         sideButton(.right)
@@ -66,13 +66,13 @@ struct TVWorkspace: View {
                     } label: { Image(systemName: "info.circle") }
                     .accessibilityLabel(L10n.text("programmeGuide"))
                     .popover(isPresented: $compactDetails) { inspector.frame(width: 310, height: 480).padding(8) }
-                }.controlSize(.large).buttonStyle(WorkspaceButtonStyle())
-                .padding(.horizontal, contentInset)
+                }
                 HStack(spacing: gap) {
                     listPane(on: .left, width: listWidth)
                     TVPlayer(monitor: monitor, tuner: tuner, playback: monitor.player(for: tuner.id),
                              chooseChannel: { choosingChannel = true }, togglePause: togglePause)
                         .recordingPanel()
+                        .overlay(alignment: .topTrailing) { ChannelNumberBadge(entry: window.channelNumberEntry) }
                         .overlay(alignment: listSide == .left ? .leading : .trailing) {
                             if !externalChannels && listVisible {
                                 Button { listVisible = false } label: {
@@ -89,6 +89,7 @@ struct TVWorkspace: View {
                     }
                 }
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: inlineDetails)
+                .padding(.top, 8)
                 .padding(.horizontal, contentInset)
                 .overlay(alignment: .leading) {
                     if externalChannels { sideButton(.left, edgeWidth: contentInset) }
@@ -104,6 +105,9 @@ struct TVWorkspace: View {
                     if newWidth >= 930 { compactDetails = false }
                 }
             }
+        }
+        .onChange(of: channelSearch.term) { _, term in
+            if !term.isEmpty { showSearchResults() }
         }
         .task(id: "\(serverID)|\(monitor.connected)|\(monitor.channelIconRevision)|\(externalChannels)|\(reload)") {
             guard !externalChannels, monitor.connected, let api = monitor.programmeAPI else { return }
@@ -128,9 +132,7 @@ struct TVWorkspace: View {
             while !Task.isCancelled {
                 if let events = try? await api.guideEvents(query: GuideQuery(day: Date(), nowOnly: true), language: language.language) {
                     guard !Task.isCancelled else { return }
-                    let now = Date()
-                    currentEvents = Dictionary(events.filter { $0.isCurrent(at: now) }.map { ($0.channelUuid, $0) },
-                                               uniquingKeysWith: { $0.start > $1.start ? $0 : $1 })
+                    currentEvents = Programme.currentByChannel(events, at: Date())
                 }
                 do { try await Task.sleep(for: .seconds(60)) } catch { return }
             }
@@ -154,20 +156,29 @@ struct TVWorkspace: View {
         }
     }
 
+    private func showSearchResults() {
+        guard externalChannels else {
+            listVisible = true
+            return
+        }
+        guard !window.channelDrawer.isOpen, fallbackSide == nil else { return }
+        if !window.openChannelDrawer(on: listSide, takeFocus: false) { fallbackSide = listSide }
+    }
+
     @ViewBuilder private func listPane(on side: TVChannelDrawerPlacement.Side, width: CGFloat) -> some View {
         if !externalChannels && listVisible && listSide == side {
             channelList(width: width).frame(width: width).recordingPanel()
         } else if externalChannels && fallbackSide == side {
-            TVChannelGroupView(monitor: monitor, serverID: serverID, logosOnly: logosOnly) { fallbackSide = nil }
+            TVChannelGroupView(monitor: monitor, channelSearch: channelSearch,
+                               serverID: serverID, logosOnly: logosOnly) { fallbackSide = nil }
                 .frame(width: width).recordingPanel()
         }
     }
 
     private func channelList(width: CGFloat) -> some View {
         let active = monitor.channel(for: tuner)?.uuid
-        let visible = rows.filter {
-            (!logosOnly || $0.channel.hasLogoReference && !failedLogos.contains($0.id)) &&
-            (search.isEmpty || $0.channel.name.localizedStandardContains(search))
+        let visible = TVChannelRow.matching(channelSearch.term, in: rows, locale: language.language.locale).filter {
+            !logosOnly || $0.channel.hasLogoReference && !failedLogos.contains($0.id)
         }
         return VStack(spacing: 0) {
             if groupError {
@@ -182,8 +193,12 @@ struct TVWorkspace: View {
                         guard let id, id != active, let row = visible.first(where: { $0.id == id }) else { return }
                         monitor.playTVChannel(row.channel)
                     })) {
-                        ForEach(visible) { row in
-                            channelRow(row, selected: row.id == active, width: width)
+                        TVChannelSections(rows: visible, history: channelSearch.term.isEmpty ? monitor.watchedChannels : [],
+                                          frequent: channelSearch.term.isEmpty ? monitor.frequentChannels : [],
+                                          compact: logosOnly) { row in
+                            ChannelQualityContent(channel: row.channel, api: monitor.programmeAPI, revision: monitor.channelIconRevision) { quality in
+                                channelRow(row, selected: row.id == active, width: width, quality: quality)
+                            }
                                 .tag(row.id)
                                 .listRowInsets(EdgeInsets())
                                 .listRowSeparator(.hidden)
@@ -199,7 +214,8 @@ struct TVWorkspace: View {
         }.disabled(!monitor.connected || monitor.paused)
     }
 
-    private func channelRow(_ row: TVChannelRow, selected: Bool, width: CGFloat) -> some View {
+    private func channelRow(_ row: TVChannelRow, selected: Bool, width: CGFloat, quality: ChannelPictureQuality?) -> some View {
+        let channelTitle = row.title(locale: language.language.locale)
         let event = currentEvents[row.id]
         let title = event?.isCurrent(at: Date()) == true ? event?.title : nil
         let expansion = layoutProgress(width, from: 200, to: 242)
@@ -207,9 +223,10 @@ struct TVWorkspace: View {
             WorkspaceChannelLogo(monitor: monitor, channel: row.channel,
                                  unavailable: { failedLogos.insert(row.id) })
                 .frame(width: logosOnly ? 70 : 42 + 21 * expansion, height: 34)
+                .overlay(alignment: .bottomTrailing) { if let quality { ChannelQualityBadge(quality: quality) } }
             if !logosOnly {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(row.channel.name).font(.system(size: 14, weight: .semibold))
+                    Text(channelTitle).font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(Color(nsColor: .labelColor))
                     if let title {
                         Text(title).font(.system(size: 12)).foregroundStyle(Color(nsColor: WorkspacePalette.secondary))
@@ -219,7 +236,7 @@ struct TVWorkspace: View {
             }
         }
         .padding(.horizontal, 8).frame(maxWidth: .infinity, alignment: .leading).frame(height: logosOnly ? 46 : 50)
-        .help([row.channel.name, title].compactMap { $0 }.joined(separator: " · "))
+        .help([channelTitle, title].compactMap { $0 }.joined(separator: " · "))
         .contentShape(Rectangle())
         .listRowBackground(Group {
             if selected {
@@ -230,8 +247,8 @@ struct TVWorkspace: View {
             }
         })
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(row.channel.name)
-        .accessibilityValue(title ?? "")
+        .accessibilityLabel(channelTitle)
+        .accessibilityValue([quality?.rawValue, title].compactMap { $0 }.joined(separator: " · "))
     }
 
     private var inspector: some View {

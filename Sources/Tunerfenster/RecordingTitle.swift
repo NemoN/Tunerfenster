@@ -51,6 +51,8 @@ enum RecordingTitle {
         return title
     }
 
+    static func explicitSeries(in detail: String?) -> String? { Metadata(detail).series.first }
+
     private struct Metadata {
         var series = [String]()
         var episodes = [String]()

@@ -56,6 +56,15 @@ The channel logo comes from TVHeadend, including setups that use SRP picons.
 A red dot in a mosaic tile or in the TV player controls marks an active
 recording on that input.
 
+The TV icon in the macOS menu bar shows active recordings, what's on each
+channel and how many minutes are left. If you have several servers, the entries
+are grouped by server. Click a channel to play it in the TV window, or
+**Option-click** to open it in the mini player. **Recently watched** lists
+the last six channels for each server and user. The same history appears in
+the built-in and docked TV channel lists.
+
+Once you’ve watched a channel for at least 15 minutes, open **Recently watched** and choose **Frequently watched**. The list ranks up to six channels by qualifying visits in the past 30 days, separately for each server and user on this Mac. A label on the channel logo shows SD, HD, FHD or UHD when TVHeadend reports a consistent resolution for the channel’s services.
+
 Follow mode shows channels already running on the server. Idle tuners and EPG
 scans have their own labels. To choose a channel yourself, open the selector
 for a tile. It opens at the current channel; double-click a row or click
@@ -75,7 +84,10 @@ time in the buffer and release it to jump there. **Jump to programme start**
 takes you to the start of the programme you're watching if it's still in the
 buffer. In the mini player, the rewind button opens the timeline.
 
-Press **0** to switch between your two most recently watched TV channels.
+In live TV, type a channel number such as **123**. The channel changes one
+second after the last digit. Press **Return** to switch immediately or **Esc**
+to cancel. This also works in full screen and in the mini player. Press **0**
+on its own to switch straight back to the last channel you watched.
 Tunerfenster remembers them for each server and user. In the guide, select an
 upcoming programme and click **Remind me**. macOS notifies you five minutes
 before it starts, or straight away if it starts sooner. **Watch now** opens
@@ -105,7 +117,9 @@ drag an edge to resize it. The title bar also has a mute button and a
 
 The two sidebar buttons beside it open the channel sidebar on the left or right.
 Click the same button again to close it. In the sidebar, you can filter by group
-or favourites and click a channel to tune in. To dock the sidebar outside the
+or favourites and click a channel to tune in. The channel number appears before
+the name. In both the built-in and docked lists, press **⌘F** to search by name
+or by the first digits of a channel number. To dock the sidebar outside the
 window, enable **Dock the TV channel list outside the window** in **Settings → General**.
 You can then also click the dots on the left and right edges of the window to
 open or close the sidebar.
@@ -126,6 +140,10 @@ The elapsed recording time appears next to the stop button as hours:minutes:seco
 
 ### Programme guide and recording schedule
 
+The guide, recording options and auto timer editor show how much recording
+space the server has left. Under **Planned**, you can see the value for each
+selected server. Individual DVR profiles may use a different drive.
+
 Open **EPG** and filter by channel, group, favourites or programme title.
 **Now** jumps to the current time. **20:15** jumps to that evening on the selected
 day. Select an upcoming programme to schedule a recording. If it is already
@@ -136,15 +154,26 @@ Open **Other airings** in the programme details to see when and on which channel
 the same programme will air again. Click **Record** next to the airing you want.
 These times come from TVHeadend’s programme guide.
 
+When TVHeadend is recording the current programme, choose **Watch recording from the start** in the live TV or guide details. The same action appears for matching search results (⌘K). Choose **Watch live** or press Return on a channel or current programme in search to tune in live.
+
+To open a search result in the mini-player, select a channel or a programme that’s on now, then click **Watch in mini-player** or press **⌥↩**.
+
+The ⌘K search opens with **All** selected. Choose **Channels**, **Programmes** or **Recordings** to narrow the results and keep your search text.
+
 Create an auto timer from the programme details to start with its title and
 channel. If a rule matches, you can edit or delete it there, even before
 TVHeadend schedules the recording. Choose a channel or channel group, weekdays
-and a start-time window. As you edit, the EPG preview shows matches for the
+and a start-time window. You can find channels by name or number. Under
+**Recording options**, choose the DVR profile, pre-roll, post-roll and which
+episodes to record. You can also filter for repeats or premieres and include
+episode titles and descriptions in the search. As you edit, the EPG preview shows matches for the
 next 14 days using the time zone in **Settings → Server**.
 
 In TV and recording playback, the waveform button selects an audio track and
 the captions button selects subtitles. The app remembers each choice for that
 channel or recording.
+
+Under **Settings → General → Subtitles**, choose a language to turn on matching subtitles automatically. If there is no matching track, subtitles stay off. Choosing a track or **Off** in the player overrides the setting for that channel or recording. Choose **Use global setting** in the subtitle menu to follow the language preference again.
 
 On live channels with teletext, **TXT** opens page 100. Type a three-digit page
 number or follow one of the colour buttons. The half-filled square shows or
@@ -153,19 +182,25 @@ previous subtitle selection.
 
 ### Recordings
 
+Under **Settings → Recordings → Recording notifications**, you can turn on alerts for starts, completions and errors separately. Click a notification to open the recording in the library. Tunerfenster reports changes while the app is running and connected to the recording server.
+
 Under **Planned**, select a recording to change its start or end time or cancel
 it. If an auto timer scheduled it, you can open the rule from here. Under
 **Auto timers**, select a rule to edit or delete it or open a recording it
 has scheduled. **Failed** lists unsuccessful recordings.
 
 The list shows completed and ongoing recordings from TVHeadend. Search by
-title, channel or folder name, or filter by channel and **Unwatched**.
+title, channel or folder name. Under **Filter**, choose **Continue watching**
+for recordings with a saved position. **On this Mac** shows available downloads
+and can be combined with **Continue watching** or **Unwatched**.
 Click a recording to read its programme
 information. Double-click it, choose **Play recording** or press **⌘P** to play
 from the saved position with audio. The player has pause, seeking and mute
 controls. Selecting another recording stops playback and shows its information
 without starting it. Switching to Recordings stops the app's live streams and
 keeps your channel assignments.
+
+Drag the playhead to find a scene. A preview frame above it shows the scene and its time. Release the playhead to seek there. This also works in full screen.
 
 Comskip commercial markers appear as orange sections on the timeline, in the
 window and in full screen. You can turn on automatic skipping in Settings.
@@ -189,6 +224,15 @@ above the programme information to give the text more space and make the video
 smaller. The app saves both divider positions and the expanded folders.
 
 #### Folders, titles and sorting
+
+Switch between **Folders** and **Series** above the list. **Series** shows
+groups with at least two recordings from the same server. If only one episode
+matches a search, it still appears under its series. You can find standalone
+recordings in **Folders**. Numbered episodes follow season and episode order.
+Episodes without a number keep
+their place by air date. When playback ends, you can start the next unwatched
+episode. To play it automatically in Series view, turn on the option in
+**Settings → Recordings**. You have five seconds to cancel.
 
 Server folders appear as expandable groups with recording counts and
 subfolders. Recordings in the storage root or alone in a folder appear directly
@@ -234,6 +278,13 @@ can mute it manually or press **M**. If every stream in Mosaic is muted,
 - **↑ / ↓** or the arrow buttons: change channels in the enlarged view, in
   list order, wrapping at either end.
 - **⌘P**: start the selected recording, or pause/resume during playback.
+- Press **Space** to pause or resume a recording or live TV with timeshift
+  active. Press **←** or **→** to jump back or forward ten seconds, even
+  while paused.
+- When watching a recording or using live timeshift, you can use the media
+  controls on your Mac or headphones while you work in another app.
+  **Play/Pause** pauses or resumes playback. **Previous** and **Next** skip
+  back or forward ten seconds.
 - **M**: mute or unmute.
 - Double-click the video to enter or leave full screen. **Esc** or **⌃⌘F**
   also leaves full screen. In the enlarged live view, a second **Esc** returns
@@ -305,10 +356,12 @@ Passwords are stored in macOS Keychain. Saved channel and viewing preferences
 contain service IDs and tuner names, with no passwords or playback tickets.
 Enter your connection details in the app; an MCP server is not required.
 
+In **Settings → Server**, choose **Find on LAN** to see TVHeadend servers advertised over Bonjour. Select a server to use its address. **Test connection** checks whether the account can read the channel list. You can test the internal and external addresses separately before saving.
+
 ## Build from source
 
 Build with Xcode or Command Line Tools that include the macOS 26 SDK or later.
-Version 3.3.0 was built with Xcode 27.2.
+Version 3.4.0 was built with Xcode 27.2.
 The DMG scripts require the macOS 27 `diskutil image` commands.
 
 ```bash

@@ -45,7 +45,7 @@ struct SelectionStore {
     func recordWatched(_ channelID: String, scope: String) -> [String] {
         var histories = defaults.dictionary(forKey: "watchedChannelsV1") as? [String: [String]] ?? [:]
         let previous = histories[scope] ?? []
-        let channels = [channelID] + previous.filter { $0 != channelID }.prefix(1)
+        let channels = [channelID] + previous.filter { $0 != channelID }.prefix(5)
         if previous != channels {
             histories[scope] = channels
             defaults.set(histories, forKey: "watchedChannelsV1")

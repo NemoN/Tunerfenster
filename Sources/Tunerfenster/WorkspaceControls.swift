@@ -5,11 +5,50 @@ func layoutProgress(_ value: CGFloat, from lower: CGFloat, to upper: CGFloat) ->
     min(1, max(0, (value - lower) / (upper - lower)))
 }
 
+struct WorkspaceHeaderRow<Content: View>: View {
+    var spacing: CGFloat = 10
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: spacing, content: content)
+                .frame(maxWidth: .infinity, minHeight: 33, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .controlSize(.large)
+                .buttonStyle(WorkspaceButtonStyle())
+            Divider()
+        }
+    }
+}
+
+private struct WorkspaceSearchAction: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
+extension FocusedValues {
+    var focusWorkspaceSearch: (() -> Void)? {
+        get { self[WorkspaceSearchAction.self] }
+        set { self[WorkspaceSearchAction.self] = newValue }
+    }
+}
+
+struct WorkspaceSearchCommand: View {
+    @FocusedValue(\.focusWorkspaceSearch) private var focusSearch
+
+    var body: some View {
+        Button(L10n.text("findInWorkspace")) { focusSearch?() }
+            .keyboardShortcut("f")
+            .disabled(focusSearch == nil)
+    }
+}
+
 struct WorkspaceSearch: View {
     let title: String
     @Binding var text: String
-    var showsShortcut = false
+    var focusRequest: UUID? = nil
     @FocusState private var focused: Bool
+    @Environment(\.isEnabled) private var enabled
 
     var body: some View {
         HStack(spacing: 7) {
@@ -25,21 +64,45 @@ struct WorkspaceSearch: View {
                 }
                 TextField("", text: $text).textFieldStyle(.plain).focused($focused)
                     .accessibilityLabel(title)
+                    .accessibilityIdentifier("workspaceSearch")
             }
             if !text.isEmpty {
                 Button { text = ""; focused = true } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel(L10n.text("clearSearch"))
-            } else if showsShortcut && !focused {
+            } else if enabled && !focused {
                 Text(verbatim: "⌘F").font(.callout).foregroundStyle(.secondary).accessibilityHidden(true)
             }
         }
         .font(.system(size: 14.5)).padding(.horizontal, 12).frame(height: 33)
+        .frame(minWidth: 128, idealWidth: 350, maxWidth: 350)
         .background(Color(nsColor: WorkspacePalette.searchField), in: RoundedRectangle(cornerRadius: 6))
         .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: focused ? WorkspacePalette.blue : WorkspacePalette.controlBorder)) }
+        .contentShape(Rectangle())
+        .onTapGesture { if enabled { focused = true } }
         .help(title)
-        .background {
-            Button(title) { focused = true }.keyboardShortcut("f").opacity(0).accessibilityHidden(true)
-        }
+        .opacity(enabled ? 1 : 0.6)
+        .focusedSceneValue(\.focusWorkspaceSearch, enabled ? { focused = true } : nil)
+        .onChange(of: focusRequest) { _, _ in if enabled { focused = true } }
+    }
+}
+
+struct WorkspaceRefreshButton: View {
+    var title = L10n.text("refresh")
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) { Image(systemName: "arrow.clockwise") }
+            .help(title).accessibilityLabel(title)
+    }
+}
+
+struct WorkspaceCount: View {
+    let title: String
+
+    var body: some View {
+        Text(title).font(.system(size: 12).monospacedDigit())
+            .foregroundStyle(Color(nsColor: WorkspacePalette.secondary))
+            .lineLimit(1).fixedSize()
     }
 }
 
@@ -78,14 +141,17 @@ struct ChannelGroupFilters: View {
     @Binding var group: String
     var maximumWidth: CGFloat = 208
     var compact = false
+    var groupIconOnly = false
 
     var body: some View {
-        WorkspaceMenu(title: tags.first(where: { $0.key == group })?.val ?? L10n.text("guideAllGroups"), symbol: "square.3.layers.3d") {
+        WorkspaceMenu(title: tags.first(where: { $0.key == group })?.val ?? L10n.text("guideAllGroups"),
+                      symbol: "square.3.layers.3d", iconOnly: groupIconOnly) {
             Picker(L10n.text("guideGroup"), selection: $group) {
                 Text(L10n.text("guideAllGroups")).tag("")
                 ForEach(tags) { Text($0.val).tag($0.key) }
             }.pickerStyle(.inline)
-        }.frame(minWidth: 95, idealWidth: 176, maxWidth: maximumWidth)
+        }.frame(minWidth: groupIconOnly ? nil : 95, idealWidth: groupIconOnly ? nil : 176,
+                maxWidth: groupIconOnly ? nil : maximumWidth)
         let favorite = tags.first(where: \.isFavorites)
         Button {
             if let favorite { group = group == favorite.key ? "" : favorite.key }
@@ -116,7 +182,7 @@ struct ProgrammeProgressLine: View {
                     ProgressView(value: event.progress(at: date))
                         .accessibilityLabel(L10n.text("programmeProgress"))
                 }
-            Text(L10n.text("minutesRemaining", String(max(0, Int(ceil((event.stop - date.timeIntervalSince1970) / 60))))))
+            Text(L10n.text("minutesRemaining", String(event.remainingMinutes(at: date))))
                 .font(.system(size: 12)).foregroundStyle(Color(nsColor: WorkspacePalette.secondary)).monospacedDigit()
         }
     }

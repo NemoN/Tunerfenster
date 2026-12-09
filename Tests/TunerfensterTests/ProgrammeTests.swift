@@ -2,6 +2,21 @@ import XCTest
 @testable import Tunerfenster
 
 final class ProgrammeTests: XCTestCase {
+    func testMenuGuideUsesLatestCurrentAiringPerChannelAndRoundsMinutesUp() {
+        let earlier = Programme(eventId: 1, channelUuid: "one", start: 100, stop: 320)
+        let current = Programme(eventId: 2, channelUuid: "one", start: 200, stop: 300)
+        let next = Programme(eventId: 3, channelUuid: "one", start: 300, stop: 450)
+        let other = Programme(eventId: 4, channelUuid: "two", start: 150, stop: 300)
+        let guide = [next, current, other, earlier]
+        let now = Date(timeIntervalSince1970: 239)
+        XCTAssertEqual(Programme.currentByChannel(guide, at: now), ["one": current, "two": other])
+        XCTAssertEqual(current.remainingMinutes(at: now), 2)
+        XCTAssertEqual(current.remainingMinutes(at: Date(timeIntervalSince1970: 240)), 1)
+        let boundary = Date(timeIntervalSince1970: 300)
+        XCTAssertEqual(Programme.currentByChannel(guide, at: boundary), ["one": next])
+        XCTAssertEqual(current.remainingMinutes(at: boundary), 0)
+    }
+
     func testNowNextBoundaryProgressAndUntrustedChannelFiltering() {
         let current = Programme(eventId: 1, channelUuid: "channel", start: 100, stop: 200, title: "Current")
         let next = Programme(eventId: 2, channelUuid: "channel", start: 200, stop: 300, title: "Next")

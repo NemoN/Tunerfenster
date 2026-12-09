@@ -51,18 +51,26 @@ final class LiveTVFeatureTests: XCTestCase {
         XCTAssertEqual(other.isTransportStream, false)
     }
 
-    func testWatchedChannelsRememberTwoDistinctStationsPerAccount() throws {
+    func testWatchedChannelsExtendTheSavedLastChannelPairToSixPerAccount() throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = SelectionStore(defaults: defaults)
-        XCTAssertEqual(store.recordWatched("A", scope: "server/user"), ["A"])
-        XCTAssertEqual(store.recordWatched("B", scope: "server/user"), ["B", "A"])
+        defaults.set(["server/user": ["B", "A"]], forKey: "watchedChannelsV1")
         XCTAssertEqual(store.recordWatched("B", scope: "server/user"), ["B", "A"])
         XCTAssertEqual(store.recordWatched("A", scope: "server/user"), ["A", "B"])
-        XCTAssertEqual(store.recordWatched("C", scope: "server/user"), ["C", "A"])
-        XCTAssertEqual(SelectionStore(defaults: defaults).watchedChannels(scope: "server/user"), ["C", "A"])
+        for id in ["C", "D", "E", "F", "G"] { _ = store.recordWatched(id, scope: "server/user") }
+        XCTAssertEqual(store.recordWatched("C", scope: "server/user"), ["C", "G", "F", "E", "D", "A"])
+        XCTAssertEqual(SelectionStore(defaults: defaults).watchedChannels(scope: "server/user"), ["C", "G", "F", "E", "D", "A"])
         XCTAssertTrue(store.watchedChannels(scope: "server/other").isEmpty)
+    }
+
+    func testRecentChannelSectionsRespectVisibleRowsAndAvoidDuplicates() {
+        let rows = ["a", "b", "c", "d"].map { TVChannelRow(channel: Channel(uuid: $0, name: $0)) }
+        let grouped = TVChannelRow.partition(rows, history: ["d", "hidden", "a"])
+        XCTAssertEqual(grouped.recent.map(\.id), ["d", "a"])
+        XCTAssertEqual(grouped.others.map(\.id), ["b", "c"])
+        XCTAssertEqual(TVChannelRow.partition(rows, history: []).others.map(\.id), ["a", "b", "c", "d"])
     }
 
     @MainActor func testReminderAuthorizationReschedulingAndRemovalSurviveRestart() async throws {

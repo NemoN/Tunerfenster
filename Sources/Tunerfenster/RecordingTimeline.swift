@@ -14,6 +14,7 @@ struct RecordingTimeline: NSViewRepresentable {
     var accessibilityTitle = L10n.text("recordingPosition")
     var commercialBreaks: [CommercialBreak] = []
     var style: Style = .recording
+    var previewSource: RecordingPreviewSource? = nil
     var onEditingChanged: (Bool) -> Void = { _ in }
     var onEditingEnded: () -> Void
 
@@ -94,7 +95,7 @@ struct RecordingTimeline: NSViewRepresentable {
         }
     }
 
-    final class Control: NSSlider {
+    class Control: NSSlider {
         var onEditingEnded: (() -> Void)?
         var onEditingChanged: ((Bool) -> Void)?
         override func mouseDown(with event: NSEvent) {
@@ -112,12 +113,19 @@ struct RecordingTimeline: NSViewRepresentable {
     final class Coordinator: NSObject {
         var parent: RecordingTimeline
         init(_ parent: RecordingTimeline) { self.parent = parent }
-        @objc func changed(_ sender: NSSlider) { parent.value = sender.doubleValue }
+        @objc func changed(_ sender: NSSlider) {
+            guard (sender as? RecordingScrubSlider)?.isScrubbing != true else { return }
+            parent.value = sender.doubleValue
+        }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeNSView(context: Context) -> Control {
-        let control = Control()
+        let control: Control
+        switch style {
+        case .recording: control = RecordingScrubSlider()
+        case .timeshift: control = Control()
+        }
         control.cell = Cell()
         control.sliderType = .linear
         control.isVertical = false
@@ -131,9 +139,14 @@ struct RecordingTimeline: NSViewRepresentable {
 
     func updateNSView(_ control: Control, context: Context) {
         context.coordinator.parent = self
-        control.minValue = 0
-        control.maxValue = max(1, maximum)
-        control.doubleValue = max(0, min(control.maxValue, value))
+        let scrubber = control as? RecordingScrubSlider
+        scrubber?.source = previewSource
+        if !enabled { scrubber?.cancelScrub() }
+        if scrubber?.isScrubbing != true {
+            control.minValue = 0
+            control.maxValue = max(1, maximum)
+            control.doubleValue = max(0, min(control.maxValue, value))
+        }
         control.isEnabled = enabled
         if let cell = control.cell as? Cell {
             cell.commercialBreaks = commercialBreaks

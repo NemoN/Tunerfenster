@@ -1,7 +1,22 @@
 import SwiftUI
 import AppKit
 
-private enum TrackMenuKind { case audio, subtitles }
+private enum TrackMenuKind {
+    case audio, subtitles
+
+    // A menu command outside the range of VLC track identifiers.
+    private static let settingsID = Int32.min
+
+    @MainActor func options(_ playback: Playback) -> [PlaybackTrack] {
+        if self == .audio { return playback.audioTracks }
+        return playback.subtitleTracks + [PlaybackTrack(id: Self.settingsID, name: L10n.text("useSubtitleSettings"))]
+    }
+
+    @MainActor func choose(_ track: PlaybackTrack, in playback: Playback) {
+        if self == .subtitles && track.id == Self.settingsID { playback.useSubtitleSettings() }
+        else { playback.chooseTrack(track, subtitles: self == .subtitles) }
+    }
+}
 
 private struct TrackRowFrames: PreferenceKey {
     static var defaultValue: [Int32: CGRect] = [:]
@@ -34,7 +49,7 @@ private final class TrackMenuPresenter: ObservableObject {
         if backdrop != nil { close(); return }
         guard let anchor = kind == .audio ? audioAnchor : subtitleAnchor,
               let window = anchor.window, let content = window.contentView else { return }
-        let tracks = kind == .audio ? playback.audioTracks : playback.subtitleTracks
+        let tracks = kind.options(playback)
         guard !tracks.isEmpty else { return }
 
         let backdrop = TrackMenuBackdrop(frame: content.bounds)
@@ -69,7 +84,7 @@ private final class TrackMenuPresenter: ObservableObject {
             guard event.window === window, let self, let playback,
                   event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else { return event }
             return MainActor.assumeIsolated {
-                let currentTracks = kind == .audio ? playback.audioTracks : playback.subtitleTracks
+                let currentTracks = kind.options(playback)
                 switch event.keyCode {
                 case 53:
                     self.close(); return nil
@@ -81,7 +96,7 @@ private final class TrackMenuPresenter: ObservableObject {
                     return nil
                 case 36, 76, 49:
                     if let track = currentTracks.first(where: { $0.id == self.highlightedID }) {
-                        playback.chooseTrack(track, subtitles: kind == .subtitles)
+                        kind.choose(track, in: playback)
                         self.close()
                     }
                     return nil
@@ -110,9 +125,9 @@ private final class TrackMenuPresenter: ObservableObject {
                     self.pressedID = hit
                 } else {
                     if let hit, hit == self.pressedID {
-                        let currentTracks = kind == .audio ? playback.audioTracks : playback.subtitleTracks
+                        let currentTracks = kind.options(playback)
                         if let track = currentTracks.first(where: { $0.id == hit }) {
-                            playback.chooseTrack(track, subtitles: kind == .subtitles)
+                            kind.choose(track, in: playback)
                             self.close()
                         }
                     }
@@ -157,7 +172,7 @@ private struct TrackMenuList: View {
     let kind: TrackMenuKind
     let colorScheme: ColorScheme
     let dismiss: () -> Void
-    private var tracks: [PlaybackTrack] { kind == .audio ? playback.audioTracks : playback.subtitleTracks }
+    private var tracks: [PlaybackTrack] { kind.options(playback) }
     private var selected: Int32 { kind == .audio ? playback.selectedAudioTrack : playback.selectedSubtitleTrack }
     private var titles: [Int32: String] { PlaybackTrackLabels.titles(tracks, subtitles: kind == .subtitles, language: L10n.language) }
 
@@ -168,7 +183,7 @@ private struct TrackMenuList: View {
                     ForEach(tracks) { track in
                         TrackMenuRow(title: titles[track.id] ?? track.name, selected: selected == track.id,
                                      highlighted: presenter.highlightedID == track.id) {
-                            playback.chooseTrack(track, subtitles: kind == .subtitles)
+                            kind.choose(track, in: playback)
                             dismiss()
                         }
                         .background(GeometryReader { geometry in
@@ -272,7 +287,7 @@ struct PlaybackTrackMenu: View {
         .task(id: playback.streamRevision) {
             presenter.close()
             while !Task.isCancelled {
-                await playback.updateTracks(live: live)
+                if !playback.pollsTracks { await playback.updateTracks(live: live) }
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
             }
         }

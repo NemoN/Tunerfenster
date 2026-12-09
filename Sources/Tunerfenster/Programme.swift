@@ -1,6 +1,6 @@
 import Foundation
 
-struct Programme: Decodable, Identifiable, Equatable, Sendable {
+struct Programme: Decodable, Identifiable, Hashable, Sendable {
     let eventId: Int
     let channelUuid: String
     let start: TimeInterval
@@ -34,6 +34,14 @@ struct Programme: Decodable, Identifiable, Equatable, Sendable {
     var recordingIsFinished: Bool { hasRecording && ["completed", "completedError", "completedWarning", "completedRerecord"].contains(dvrState ?? "") }
     var recordingHasError: Bool { hasRecording && ["recordingError", "completedError", "completedWarning"].contains(dvrState ?? "") }
     func isCurrent(at date: Date) -> Bool { start <= date.timeIntervalSince1970 && stop > date.timeIntervalSince1970 }
+    func remainingMinutes(at date: Date) -> Int {
+        max(0, Int(ceil((stop - date.timeIntervalSince1970) / 60)))
+    }
+
+    static func currentByChannel(_ events: [Programme], at date: Date) -> [String: Programme] {
+        Dictionary(events.filter { $0.isCurrent(at: date) }.map { ($0.channelUuid, $0) },
+                   uniquingKeysWith: { $0.start > $1.start ? $0 : $1 })
+    }
     var details: String? {
         [description, summary].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
     }

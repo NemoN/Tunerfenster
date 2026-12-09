@@ -89,6 +89,38 @@ final class GuideAutoTimerTests: XCTestCase {
         for edit in invalid { XCTAssertThrowsError(try edit.writeSchedule(to: &node)) }
     }
 
+    func testRecordingOptionsUseServerChoicesAndLeaveLegacyValuesUntouched() throws {
+        let data = Data(#"""
+        {"props":[{"id":"config_name","default":"","enum":{"type":"api"}},
+                  {"id":"record","default":15,"enum":[{"key":15,"val":"Profile"},{"key":16,"val":"Future mode"}]},
+                  {"id":"start_extra","enum":[{"key":120,"val":"120 min"},{"key":120,"val":"2 hr"}]},
+                  {"id":"fulltext","default":false},{"id":"btype","rdonly":true}]}
+        """#.utf8)
+        let schema = try JSONDecoder().decode(AutoTimerSchema.self, from: data)
+        XCTAssertEqual(schema["record"]?.defaultValue, 15)
+        XCTAssertEqual(schema["record"]?.choices.last?.val, "Future mode")
+        XCTAssertEqual(schema["start_extra"]?.choices.map(\.key), [120])
+        XCTAssertNotNil(schema["fulltext"])
+        XCTAssertNil(schema["stop_extra"])
+        XCTAssertNil(schema["btype"])
+        let rule = AutoRecordingRule(uuid: "saved", btype: 44, record: 37, config_name: "removed")
+        var node = [String: Any]()
+        try AutoRecordingRuleEdits(duplicateMode: 37, postRoll: 8).pending(on: rule).writeSchedule(to: &node)
+        XCTAssertEqual(node as? [String: Int], ["stop_extra": 8])
+    }
+
+    func testDraftPreviewTracksFullTextAndBroadcastTypeIndependentlyOfDVRSettings() {
+        let saved = AutoRecordingRule(uuid: "rule", title: "Küste")
+        var repeatEvent = event
+        repeatEvent.repeat = 1
+        let edits = AutoRecordingRuleEdits(duplicateMode: 8, profileID: "archive", postRoll: 30, broadcastType: 2, fullText: true)
+        let draft = edits.previewRule(basedOn: saved)
+        XCTAssertTrue(AutoTimerPreviewSearch(rule: draft, language: .german).fullText)
+        XCTAssertTrue(draft.covers(repeatEvent, channelTags: [], linkedIDs: []))
+        XCTAssertFalse(draft.covers(event, channelTags: [], linkedIDs: []))
+        XCTAssertFalse(saved.covers(repeatEvent, channelTags: [], linkedIDs: []))
+    }
+
     func testPlannedRecordingLinksOnlyToItsOwnServersAutoTimer() throws {
         let uuid = String(repeating: "a", count: 32)
         let data = Data(#"[{"uuid":"generated","autorec":"\#(uuid)"},{"uuid":"manual"},{"uuid":"time","autorec":"","timerec":"\#(uuid)"},{"uuid":"broken","autorec":"?"}]"#.utf8)

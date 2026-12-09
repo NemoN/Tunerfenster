@@ -30,15 +30,20 @@ final class ProgrammeImages {
         return url
     }
 
-    func load(_ references: [String], serverURL: (String) -> URL?, serverSession: URLSession) async -> CGImage? {
+    func load(_ references: [String], serverURL: (String) -> URL?,
+              serverDownload: (URL) async throws -> (URL, URLResponse)) async -> CGImage? {
         for reference in references {
             guard !Task.isCancelled else { return nil }
             let local = serverURL(reference)
             guard let url = local ?? Self.providerURL(for: reference) else { continue }
             if let cached = thumbnails.object(forKey: url as NSURL) { return cached }
-            let session = local == nil ? Self.providerSession : serverSession
             do {
-                let (file, response) = try await session.download(from: url)
+                let (file, response): (URL, URLResponse)
+                if local != nil {
+                    (file, response) = try await serverDownload(url)
+                } else {
+                    (file, response) = try await Self.providerSession.download(from: url)
+                }
                 defer { try? FileManager.default.removeItem(at: file) }
                 guard !Task.isCancelled, (response as? HTTPURLResponse)?.statusCode == 200,
                       let image = Self.thumbnail(at: file) else { continue }

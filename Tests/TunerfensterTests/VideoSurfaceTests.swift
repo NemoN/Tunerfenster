@@ -3,6 +3,38 @@ import XCTest
 @testable import Tunerfenster
 
 final class VideoSurfaceTests: XCTestCase {
+    @MainActor func testMenuMiniPlayerFollowsTheSelectedTunerAndReusesItsPlayer() throws {
+        _ = NSApplication.shared
+        let main = NSWindow(contentRect: NSRect(x: 60, y: 60, width: 700, height: 460),
+                            styleMask: [.titled, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        main.isReleasedWhenClosed = false
+        main.makeKeyAndOrderFront(nil)
+        let controller = PlaybackWindow(), monitor = Monitor()
+        controller.attach(main)
+        defer { controller.detach(); main.close(); monitor.shutdown() }
+        let tuners = ["A", "B"].map { id in
+            Tuner(input: Input(uuid: id, input: id),
+                  previews: [Preview(id: 1, title: id, path: "stream/service/" + id, sourceState: "")],
+                  hasEPG: false, unresolvedTV: false)
+        }
+        monitor.tuners = tuners
+        monitor.connected = true
+        monitor.setViewingMode(.tv, tvTunerID: "A")
+        XCTAssertTrue(controller.openMenuMiniPlayer(on: monitor))
+        let first = try XCTUnwrap(controller.miniPlayer)
+        XCTAssertTrue(controller.openMenuMiniPlayer(on: monitor))
+        XCTAssertTrue(controller.miniPlayer === first)
+        monitor.setViewingMode(.tv, tvTunerID: "B")
+        XCTAssertTrue(controller.openMenuMiniPlayer(on: monitor))
+        let second = try XCTUnwrap(controller.miniPlayer)
+        XCTAssertFalse(first.isVisible)
+        XCTAssertEqual(second.title, "B")
+        XCTAssertTrue(second.playback === monitor.player(for: "B"))
+        controller.closeMenuMiniPlayer()
+        XCTAssertFalse(second.isVisible)
+        XCTAssertNil(controller.miniPlayer)
+    }
+
     @MainActor func testMiniPlayerRetainsCanvasWhenTheTVSurfaceIsRebuilt() {
         let canvas = VideoCanvas()
         let original = VideoHost(canvas: canvas)
