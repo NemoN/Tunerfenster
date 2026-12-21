@@ -1,6 +1,6 @@
 # Tunerfenster
 
-<a href="https://www.buymeacoffee.com/nemon" target="_blank"><img src="https://www.buymeacoffee.com/assets/img/custom_images/white_img.png" alt="Buy Me A Coffee" style="height: auto !important;width: auto !important;" ></a>
+<a href="https://www.buymeacoffee.com/NemoN"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-343a40?style=for-the-badge&logo=buymeacoffee&logoColor=FFDD00"></a> <a href="https://paypal.me/nemon317"><img src="https://img.shields.io/badge/PayPal-343a40?style=for-the-badge&logo=paypal&logoColor=009CDE"></a>
 
 [English](README.md) · [Deutsch](README.de.md)
 
