@@ -123,11 +123,13 @@ struct ProgrammeView: View {
                         let next = monitor.programme?.next(at: context.date)
                         VStack(alignment: .leading, spacing: 8) {
                             if let current {
-                                programme(current, label: "programmeNow", prominent: true)
+                                ProgrammeHeading(api: monitor.programmeAPI, references: current.imageReferences) {
+                                    programme(current, label: "programmeNow", prominent: true)
+                                }
                                 ProgrammeProgressLine(event: current, date: context.date)
                                 if !monitor.connection.isRemote { recordingControls(current) }
                                 ProgrammeArtwork(api: monitor.programmeAPI, references: current.imageReferences,
-                                                 detail: current.details)
+                                                 detail: current.details, hasHeading: true)
                             } else {
                                 message(L10n.text("programmeNoCurrent"))
                             }
@@ -156,6 +158,9 @@ struct ProgrammeView: View {
                     .font(.headline).lineLimit(1)
             }
             Spacer()
+            if let channel = monitor.programmeChannel {
+                PlayerGuideButton(monitor: monitor, channel: channel, player: monitor.player(for: tuner.id))
+            }
             if current != nil && monitor.connected && !monitor.paused { LiveIndicator() }
         }
     }
@@ -228,11 +233,18 @@ struct ProgrammeRecordingControls: View {
     private var busy: Bool { recorder.pending.contains(key) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 0) {
             if connected, let api {
-                RunningRecordingButton(api: api, target: .programme(current))
+                // The lookup stays mounted while the button is hidden. Only a visible button needs a gap.
+                RunningRecordingButton(api: api, target: .programme(current), bottomSpacing: 7)
                     .buttonStyle(WorkspaceButtonStyle(expands: expands))
             }
+            recordingActions
+        }
+    }
+
+    private var recordingActions: some View {
+        VStack(alignment: .leading, spacing: 7) {
             if recording {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     HStack(spacing: 8) {
@@ -349,7 +361,7 @@ struct ProgrammeRecordingControls: View {
                 RecordingStartLabel(title: title)
             }
         }
-        .buttonStyle(RecordingButtonStyle(color: tint, compact: compact, expands: expands && !recording))
+        .buttonStyle(WorkspaceButtonStyle(expands: expands && !recording, compact: compact, labelColor: tint))
         .fixedSize(horizontal: !expands || recording, vertical: true)
         .focused($buttonFocused)
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(buttonFocused ? Color.accentColor : .clear, lineWidth: 2))
@@ -368,29 +380,7 @@ struct RecordingStartLabel: View {
         Label {
             Text(title).foregroundStyle(colorScheme == .dark ? Color.white : red)
         } icon: {
-            Image(systemName: "record.circle").foregroundStyle(red)
+            Image(systemName: "record.circle").foregroundStyle(ThemeColors.recording)
         }
-    }
-}
-
-struct RecordingButtonStyle: ButtonStyle {
-    let color: Color
-    var compact = false
-    var expands = false
-    @Environment(\.isEnabled) private var enabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: compact ? 12 : 14, weight: .medium))
-            .padding(.horizontal, compact ? 8 : 12)
-            .frame(maxWidth: expands ? .infinity : nil, minHeight: compact ? 26 : 34)
-            .foregroundStyle(color)
-            .background {
-                RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: WorkspacePalette.control))
-                    .brightness(configuration.isPressed ? -0.08 : 0)
-            }
-            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: WorkspacePalette.controlBorder)) }
-            .contentShape(RoundedRectangle(cornerRadius: 6))
-            .opacity(enabled ? 1 : 0.45)
     }
 }

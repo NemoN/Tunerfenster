@@ -3,7 +3,24 @@ import SwiftUI
 struct SubtitleLanguageSettings: View {
     let language: AppLanguage
     @AppStorage(SubtitlePreference.languageKey) private var selection = ""
+    @AppStorage(AudioPreference.languageKey) private var audio = ""
 
+    var body: some View {
+        Text(L10n.text("audioTracks")).font(.headline)
+        TrackLanguagePicker(language: language, selection: $audio, key: AudioPreference.languageKey, fallback: "audioDefault")
+        Text(L10n.text("audioPreferenceNote")).font(.caption).foregroundStyle(.secondary)
+        Divider()
+        Text(L10n.text("subtitleTracks")).font(.headline)
+        TrackLanguagePicker(language: language, selection: $selection, key: SubtitlePreference.languageKey, fallback: "trackOff")
+        Text(L10n.text("subtitlePreferenceNote")).font(.caption).foregroundStyle(.secondary)
+    }
+}
+
+private struct TrackLanguagePicker: View {
+    let language: AppLanguage
+    @Binding var selection: String
+    let key: String
+    let fallback: String
     private struct Option: Identifiable {
         let id: String
         let title: String
@@ -21,11 +38,10 @@ struct SubtitleLanguageSettings: View {
     })
 
     var body: some View {
-        Text(L10n.text("subtitleTracks")).font(.headline)
         HStack {
-            Text(L10n.text("automaticSubtitleLanguage"))
-            Menu(selection.isEmpty ? L10n.text("trackOff") : title(selection)) {
-                option("", title: L10n.text("trackOff"))
+            Text(L10n.text(key))
+            Menu(selection.isEmpty ? L10n.text(fallback) : title(selection)) {
+                option("", title: L10n.text(fallback))
                 Divider()
                 ForEach(Self.common, id: \.self) { code in option(code, title: title(code)) }
                 Menu(L10n.text("otherSubtitleLanguages")) {
@@ -37,11 +53,10 @@ struct SubtitleLanguageSettings: View {
                 }
             }
             .fixedSize()
-            .accessibilityIdentifier("automaticSubtitleLanguage")
-            .accessibilityLabel(L10n.text("automaticSubtitleLanguage"))
-            .accessibilityValue(selection.isEmpty ? L10n.text("trackOff") : title(selection))
+            .accessibilityIdentifier(key)
+            .accessibilityLabel(L10n.text(key))
+            .accessibilityValue(selection.isEmpty ? L10n.text(fallback) : title(selection))
         }
-        Text(L10n.text("subtitlePreferenceNote")).font(.caption).foregroundStyle(.secondary)
     }
 
     private func title(_ code: String) -> String { language.locale.localizedString(forLanguageCode: code) ?? code }

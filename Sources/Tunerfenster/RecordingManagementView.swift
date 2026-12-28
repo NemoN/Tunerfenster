@@ -1,7 +1,13 @@
 import SwiftUI
 
 struct RecordingManagementView<Sections: View>: View {
+    @Environment(\.workspaceAccent) private var accent
+    @ObservedObject private var notifications = RecordingNotifications.shared
     @ObservedObject private var language = LanguageStore.shared
+    @ObservedObject var fleet: ServerFleet
+    @State private var seriesTarget: Row?
+    @AppStorage(BrowserListStyle.key) private var listStyle = BrowserListStyle.automatic
+    @State private var listSize = CGSize.zero
     let sources: [RecordingServerSource]
     let preferredServerID: String
     let showServerNames: Bool
@@ -51,7 +57,7 @@ struct RecordingManagementView<Sections: View>: View {
                     let channel = rule.channel.flatMap { id in id.isEmpty ? nil :
                         group.channelOptions?.channels.first { $0.uuid == id }?.name ?? L10n.text("managementUnknownChannel") }
                     let tag = rule.tag.flatMap { id in id.isEmpty ? nil :
-                        group.channelOptions?.tags.first { $0.key == id }?.val ?? L10n.text("ruleUnknownGroup") }
+                        group.channelOptions?.tags.first { $0.key == id }?.displayName ?? L10n.text("ruleUnknownGroup") }
                     let channelName = [tag, channel].compactMap { $0 }.joined(separator: " · ")
                     return Row(serverID: group.id, serverName: group.name, recording: nil, rule: rule,
                         channelName: channelName.isEmpty ? L10n.text("guideAllChannels") : channelName)
@@ -102,6 +108,21 @@ struct RecordingManagementView<Sections: View>: View {
             sections
             managementSplit.recordingWorkspaceInsets()
         }
+        .sheet(item: $seriesTarget) { row in
+            if let source = sources.first(where: { $0.id == row.serverID }),
+               let monitor = fleet.nodes.first(where: { $0.id == row.serverID })?.monitor,
+               let title = row.recording?.seriesTitle {
+                SeriesOverviewView(title: title, episodes: nil, source: source, monitor: monitor,
+                    progress: { $0.progress }, play: { item in
+                        guard monitor.programmeAPI === source.api else { return }
+                        fleet.activate(row.serverID)
+                        guard fleet.activeID == row.serverID else { return }
+                        openSection(.recordings)
+                        monitor.recordings.reveal(item, fromServer: true)
+                        Task { await monitor.recordings.play(item) }
+                    }, changed: { localRefreshID = UUID() })
+            }
+        }
         .onChange(of: section) { _, section in
             resetSelection()
             search = ""
@@ -110,6 +131,19 @@ struct RecordingManagementView<Sections: View>: View {
         .onChange(of: sourceIdentity) { _, _ in
             resetSelection()
             if let linkedItem, !sources.contains(where: { $0.id == linkedItem.id.serverID }) { self.linkedItem = nil }
+        }
+        .onChange(of: notifications.planningSelection, initial: true) { _, target in
+            guard section == .planned, let target, sources.contains(where: { target.matches($0) }) else { return }
+            notifications.planningSelection = nil
+            search = ""
+            let id = RecordingServerItemID(serverID: target.serverID, itemID: target.recordingID)
+            if rows.contains(where: { $0.id == id }) {
+                linkedItem = nil
+                selection = id
+            } else {
+                linkedItem = LinkedItem(id: id, section: .planned)
+                localRefreshID = UUID()
+            }
         }
         .onChange(of: selection) { _, id in
             creationID = nil
@@ -155,8 +189,16 @@ struct RecordingManagementView<Sections: View>: View {
                 }.padding(.horizontal, RecordingWorkspaceLayout.panelInset).padding(.top, RecordingWorkspaceLayout.panelInset)
                 if section == .planned {
                     ForEach(sources, id: \.id) { source in
-                        RecordingDiskSpaceView(api: source.api, serverName: showServerNames ? source.name : nil)
-                            .padding(.horizontal, RecordingWorkspaceLayout.panelInset)
+                        HStack {
+                            RecordingDiskSpaceView(api: source.api, serverName: showServerNames ? source.name : nil)
+                            Spacer()
+                            if let group = visibleGroups.first(where: { $0.id == source.id }), source.api != nil {
+                                RecordingForecastButton(source: source, items: group.recordings, refresh: { localRefreshID = UUID() }) { id in
+                                    search = ""
+                                    selection = RecordingServerItemID(serverID: source.id, itemID: id)
+                                }
+                            }
+                        }.padding(.horizontal, RecordingWorkspaceLayout.panelInset)
                     }
                 }
                 Divider().padding(.horizontal, RecordingWorkspaceLayout.panelInset)
@@ -165,7 +207,7 @@ struct RecordingManagementView<Sections: View>: View {
                         .foregroundStyle(ThemeColors.warning).font(.callout).padding(.horizontal, 12)
                 }
                 ForEach(visibleGroups.filter { $0.error != nil }) { group in
-                    Label(showServerNames ? "\(group.name): \(group.error ?? "")" : group.error ?? "", systemImage: "exclamationmark.triangle")
+                    Label(showServerNames ? "\(group.name): \(group.error?.localizedDescription ?? "")" : group.error?.localizedDescription ?? "", systemImage: "exclamationmark.triangle")
                         .foregroundStyle(ThemeColors.warning).font(.caption).padding(.horizontal, 12)
                 }
                 if activeSources.isEmpty {
@@ -184,6 +226,7 @@ struct RecordingManagementView<Sections: View>: View {
                                 managementRow(row).tag(row.id).id(row.id)
                             }
                         }.listStyle(.inset)
+                            .onGeometryChange(for: CGSize.self) { $0.size } action: { listSize = $0 }
                             .padding(.horizontal, RecordingWorkspaceLayout.listInset)
                             .scrollContentBackground(.hidden)
                         .onChange(of: selection, initial: true) { _, id in
@@ -208,19 +251,24 @@ struct RecordingManagementView<Sections: View>: View {
 
     private func managementRow(_ row: Row) -> some View {
         let selected = selection == row.id
+        let compact = listStyle.compact(width: listSize.width, height: listSize.height, minimumWidth: 420)
         return HStack(spacing: 9) {
+            if let item = row.recording {
+                RecordingRowPicture(monitor: fleet.nodes.first { $0.id == row.serverID }?.monitor, item: item, compact: compact)
+            } else {
             Image(systemName: row.rule != nil ? "repeat" : section == .failed ? "exclamationmark.triangle" : "calendar")
                 .foregroundStyle(Color(nsColor: WorkspacePalette.secondary))
-            VStack(alignment: .leading, spacing: 4) {
+            }
+            VStack(alignment: .leading, spacing: compact ? 1 : 4) {
                 Text(row.name).font(.system(size: 14, weight: selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? Color(nsColor: WorkspacePalette.selectionText) : .primary)
+                    .foregroundStyle(selected ? Color(nsColor: accent.workspace.text) : .primary)
                 Text([row.channelName, row.recording?.compactDateLabel, row.rule?.enabled == false ? L10n.text("ruleDisabled") : nil,
                       row.recording?.isRunning == true ? L10n.text("recordingInProgress") : nil, showServerNames ? row.serverName : nil]
                     .compactMap { $0 }.joined(separator: " · "))
                     .font(.caption).foregroundStyle(Color(nsColor: WorkspacePalette.secondary))
             }.lineLimit(1)
         }
-        .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: compact ? 34 : 50, alignment: .leading)
         .recordingSelection(selected)
         .help([row.name, row.channelName, row.recording?.dateLabel].compactMap { $0 }.joined(separator: " · "))
     }
@@ -247,14 +295,22 @@ struct RecordingManagementView<Sections: View>: View {
             }.frame(maxWidth: wide ? 790 : 530, alignment: .leading).id(creationID)
         } else if let item = recording, let row = selectedRow {
             VStack(alignment: .leading, spacing: 14) {
-                detailHeader(item.programmeTitle, metadata: [item.channelname, item.dateLabel, showServerNames ? row.serverName : nil])
+                ProgrammeHeading(api: targetAPI, references: item.imageReferences) {
+                    detailHeader(item.programmeTitle, metadata: [item.channelname, item.dateLabel, showServerNames ? row.serverName : nil])
+                }
                 Divider()
                 Label(section == .planned ? L10n.text(item.isRunning ? "recordingInProgress" : "guideScheduled") :
-                        (item.status ?? L10n.text("management_failed")), systemImage: section == .planned ? "record.circle" : "exclamationmark.triangle")
+                        item.failureReason, systemImage: section == .planned ? "record.circle" : "exclamationmark.triangle")
                     .font(.callout.weight(.medium))
                 if section == .planned, item.isRunning, let api = targetAPI, !api.connection.isRemote {
+                    RunningRecordingButton(api: api, target: .recording(item.id))
                     RecordingExtensionControl(api: api, uuid: item.id, stop: item.stop_real) { localRefreshID = UUID() }
                         .id(row.id).id(ObjectIdentifier(api))
+                }
+                if section == .planned, item.seriesTitle != nil {
+                    Button { seriesTarget = row } label: {
+                        Label(L10n.text("seriesOverview"), systemImage: "rectangle.stack")
+                    }.buttonStyle(WorkspaceButtonStyle())
                 }
                 if section == .planned, let target = item.autoTimerID(on: row.serverID) {
                     Button {
@@ -281,7 +337,7 @@ struct RecordingManagementView<Sections: View>: View {
                 if item.detail != nil || item.subtitleText != nil || !item.imageReferences.isEmpty {
                     Divider()
                     if let subtitle = item.subtitleText { Text(subtitle).font(.headline).textSelection(.enabled) }
-                    ProgrammeArtwork(api: targetAPI, references: item.imageReferences, detail: item.detail)
+                    ProgrammeArtwork(api: targetAPI, references: item.imageReferences, detail: item.detail, hasHeading: true)
                 }
             }
         } else if let row = selectedRow, let rule = row.rule {
@@ -316,7 +372,7 @@ struct RecordingManagementView<Sections: View>: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(L10n.text("plannedRecordings")).font(.headline)
             if let error = group.plannedError {
-                Label(error, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(ThemeColors.warning)
+                Label(error.localizedDescription, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(ThemeColors.warning)
             } else if recordings.isEmpty {
                 Text(L10n.text("ruleNoPlannedRecordings")).font(.callout).foregroundStyle(.secondary)
             } else {

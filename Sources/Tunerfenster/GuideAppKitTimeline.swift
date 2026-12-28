@@ -40,17 +40,20 @@ struct GuideAppKitTimelineView: NSViewRepresentable {
     var recordingIndex: GuideRecordingIndex?
     var zoomScale: Double
     var playChannel: (Channel) -> Void
+    var compactRows: Bool
+    var preview: (Programme) -> Void
 
     func makeNSView(context: Context) -> GuideNativeTimeline {
         GuideNativeTimeline()
     }
 
     func updateNSView(_ view: GuideNativeTimeline, context: Context) {
+        view.accent = context.environment.workspaceAccent
         view.update(timeline: timeline, monitor: monitor, selectedID: selectedID,
                     dataReady: dataReady, navigation: navigation, hasLiveStream: hasLiveStream,
                     recordingIndex: recordingIndex, zoomScale: zoomScale, logosOnly: logosOnly,
                     clockFormat: clockFormat, language: language.language,
-                    select: { selectedID = $0 }, playChannel: playChannel)
+                    select: { selectedID = $0 }, playChannel: playChannel, compactRows: compactRows, preview: preview)
     }
 }
 
@@ -59,9 +62,12 @@ final class GuideNativeTimeline: NSView {
     static let channelWidth: CGFloat = 201
     static let channelLogoWidth: CGFloat = 51
     static let headerHeight: CGFloat = 30
-    static let rowHeight: CGFloat = 49
+    private(set) var compactRows = false
+    var rowHeight: CGFloat { compactRows ? 32 : 49 }
+    private var preview: (Programme) -> Void = { _ in }
     static let basePointsPerSecond: CGFloat = 166 / 3600
     private let scroll = NSScrollView()
+    var accent = AppAccent.blue { didSet { if oldValue != accent { canvas.needsDisplay = true } } }
     private let canvas = GuideNativeCanvas()
     private let headers = GuideNativeHeaders()
     private let clock = GuideNativeClock()
@@ -71,6 +77,8 @@ final class GuideNativeTimeline: NSView {
     private var completedNavigation: UUID?
     private var pendingNavigation: GuideNavigation?
     private var dataReady = false
+    private var applyingTimeline = false
+    private var restorePosition = true
     private var followsNow = false
     private var lastScrollX: CGFloat = 0
     private var didChangeHorizontalOffset = false
@@ -98,23 +106,23 @@ final class GuideNativeTimeline: NSView {
     var offset: NSPoint { scroll.contentView.bounds.origin }
     var viewport: NSSize { scroll.contentView.bounds.size }
     var contentWidth: CGFloat { CGFloat(timeline.end.timeIntervalSince(timeline.start)) * pointsPerSecond }
-    var contentHeight: CGFloat { CGFloat(timeline.rows.count) * Self.rowHeight }
+    var contentHeight: CGFloat { CGFloat(timeline.rows.count) * rowHeight }
     private var headerExpansion: CGFloat { layoutProgress(bounds.width, from: 525, to: 700) }
-    private var numberAlignment: CGFloat { layoutProgress(headerExpansion, from: 0.65, to: 1) }
+    private var numberAlignment: CGFloat { compactRows ? 1 : layoutProgress(headerExpansion, from: 0.65, to: 1) }
     private var logoWidth: CGFloat {
         let narrow = max(32, numberColumnWidth)
         return logosOnly ? Self.channelLogoWidth : narrow + (Self.channelLogoWidth - narrow) * headerExpansion
     }
     var logoRect: NSRect {
-        let fullHeight = Self.rowHeight - 10
+        let fullHeight = rowHeight - 10
         return NSRect(x: 8, y: 5, width: logoWidth, height: logosOnly ? fullHeight : 22 + (fullHeight - 22) * numberAlignment)
     }
     var numberRect: NSRect {
         // Move the number clear of the logo before bringing it up beside the name.
         let belowX = logoRect.midX - numberColumnWidth / 2
         let besideX = logoRect.maxX + 6
-        let x = belowX + (besideX - belowX) * layoutProgress(headerExpansion, from: 0, to: 0.65)
-        let y = 28 + ((Self.rowHeight - 16) / 2 - 28) * numberAlignment
+        let x = compactRows ? besideX : belowX + (besideX - belowX) * layoutProgress(headerExpansion, from: 0, to: 0.65)
+        let y = 28 + ((rowHeight - 16) / 2 - 28) * numberAlignment
         return NSRect(x: x, y: y, width: numberColumnWidth, height: 16)
     }
     var channelNameX: CGFloat { max(logoRect.maxX, numberRect.maxX) + 6 }
@@ -178,7 +186,16 @@ final class GuideNativeTimeline: NSView {
     func update(timeline source: GuideTimeline, monitor: Monitor, selectedID: Int?, dataReady: Bool,
                 navigation: GuideNavigation, hasLiveStream: Bool, recordingIndex: GuideRecordingIndex?, zoomScale: Double = 1,
                 logosOnly: Bool = false, clockFormat: ClockFormat, language: AppLanguage, now: Date = Date(),
-                select: @escaping (Int?) -> Void, playChannel: @escaping (Channel) -> Void) {
+                select: @escaping (Int?) -> Void, playChannel: @escaping (Channel) -> Void,
+                compactRows: Bool = false, preview: @escaping (Programme) -> Void = { _ in }) {
+        applyingTimeline = true
+        let previousSignature = signature
+        let contentChanged = timeline.start != source.start || timeline.day != source.day
+        let becameReady = dataReady && !self.dataReady
+        self.preview = preview
+        let densityChanged = compactRows != self.compactRows
+        let topRow = offset.y / rowHeight
+        self.compactRows = compactRows
         let newGeneration = "\(monitor.connection.baseURL?.absoluteString ?? "")|\(monitor.connection.username)|\(monitor.channelIconRevision)|\(monitor.connected)"
         let logoSourceChanged = logoGeneration != newGeneration
         if logoSourceChanged {
@@ -208,8 +225,8 @@ final class GuideNativeTimeline: NSView {
             if newWidth != numberColumnWidth { numberColumnWidth = newWidth; needsLayout = true }
         }
         let changed = newSignature != signature || self.selectedID != selectedID || self.recordingIndex != recordingIndex ||
-            self.clockFormat != clockFormat || self.language != language || logoSourceChanged || zoomChanged
-        if self.logosOnly != logosOnly {
+            self.clockFormat != clockFormat || self.language != language || logoSourceChanged || zoomChanged || densityChanged
+        if self.logosOnly != logosOnly || densityChanged {
             self.logosOnly = logosOnly
             needsLayout = true
             headers.needsDisplay = true
@@ -231,6 +248,10 @@ final class GuideNativeTimeline: NSView {
         pendingNavigation = navigation
         if changed {
             sizeCanvas()
+            if densityChanged {
+                canvas.clearHover()
+                scrollTo(x: offset.x, y: topRow * rowHeight)
+            }
             if let anchor {
                 let x = GuideTimelineZoom.offset(keeping: anchor.time, timelineStart: timeline.start,
                                                   scale: pointsPerSecond, anchorX: anchor.x)
@@ -239,6 +260,8 @@ final class GuideNativeTimeline: NSView {
             canvas.needsDisplay = true; headers.needsDisplay = true; clock.needsDisplay = true
             loadVisibleLogos()
         }
+        if becameReady || contentChanged || newSignature != previousSignature { restorePosition = true }
+        applyingTimeline = false
         positionTimeline()
     }
 
@@ -275,11 +298,25 @@ final class GuideNativeTimeline: NSView {
         // Cards whose titles begin outside the viewport retain a visible title.
         canvas.needsDisplay = true
         loadVisibleLogos()
+        rememberPosition()
+    }
+
+    private func rememberPosition(manual: Bool = false) {
+        guard dataReady || manual, !applyingTimeline, !restorePosition, viewport.width > 0,
+              let navigation = pendingNavigation, navigation.id == completedNavigation,
+              let session = monitor?.guideSession else { return }
+        let location = max(0, offset.y / rowHeight)
+        let index = Int(location)
+        guard timeline.rows.indices.contains(index) else { return }
+        session.position = GuideSession.Position(navigationID: navigation.id,
+            time: timeline.start.addingTimeInterval(offset.x / pointsPerSecond),
+            followsNow: followsNow, channel: timeline.rows[index].id, row: index, fraction: location - CGFloat(index))
     }
 
     private func userScrolled() {
         if didChangeHorizontalOffset { followsNow = false }
         didChangeHorizontalOffset = false
+        rememberPosition(manual: true)
     }
 
     private var nowScrollOffset: CGFloat? {
@@ -297,13 +334,26 @@ final class GuideNativeTimeline: NSView {
             guard followsNow || dataReady else { return }
             completedNavigation = navigation.id
         }
+        var restoredTime = false
+        if restorePosition, dataReady, !timeline.rows.isEmpty {
+            if let saved = monitor?.guideSession.position {
+                let row = timeline.rows.firstIndex { $0.id == saved.channel } ?? saved.row
+                let y = (CGFloat(row) + saved.fraction) * rowHeight
+                let sameTarget = saved.navigationID == navigation.id
+                if sameTarget { followsNow = saved.followsNow; restoredTime = true }
+                let x = sameTarget && !followsNow ? saved.time.timeIntervalSince(timeline.start) * pointsPerSecond : offset.x
+                scrollTo(x: x, y: y)
+            }
+            restorePosition = false
+        }
         if followsNow, let x = nowScrollOffset {
             if x + viewport.width > canvas.frame.width { sizeCanvas() }
             if abs(x - offset.x) >= 0.5 { scrollTo(x: x, y: offset.y) }
-        } else if newNavigation, !followsNow {
+        } else if newNavigation, !followsNow, !restoredTime {
             let x = CGFloat(navigation.target.timeIntervalSince(timeline.start)) * pointsPerSecond
             scrollTo(x: x, y: offset.y)
         }
+        rememberPosition()
     }
     private func scrollTo(x: CGFloat, y: CGFloat) {
         let point = NSPoint(x: min(max(0, canvas.frame.width - viewport.width), max(0, x)),
@@ -318,19 +368,19 @@ final class GuideNativeTimeline: NSView {
     }
     func visibleRows(in rect: NSRect) -> Range<Int> {
         let count = timeline.rows.count
-        let first = min(count, max(0, Int(floor(rect.minY / Self.rowHeight))))
-        let last = min(count, max(first, Int(ceil(rect.maxY / Self.rowHeight))))
+        let first = min(count, max(0, Int(floor(rect.minY / rowHeight))))
+        let last = min(count, max(first, Int(ceil(rect.maxY / rowHeight))))
         return first..<last
     }
     func eventRect(_ event: Programme, row: Int) -> NSRect? {
         guard let bounds = timeline.bounds(for: event) else { return nil }
         return NSRect(x: CGFloat(bounds.offset) * pointsPerSecond + 1,
-                      y: CGFloat(row) * Self.rowHeight + 2,
+                      y: CGFloat(row) * rowHeight + 2,
                       width: max(0, CGFloat(bounds.duration) * pointsPerSecond - 2),
-                      height: Self.rowHeight - 4)
+                      height: rowHeight - 4)
     }
     func event(at point: NSPoint) -> (Programme, Channel?)? {
-        let index = Int(floor(point.y / Self.rowHeight))
+        let index = Int(floor(point.y / rowHeight))
         guard index >= 0, index < timeline.rows.count else { return nil }
         let row = timeline.rows[index]
         guard let event = row.events.first(where: { eventRect($0, row: index)?.contains(point) == true }) else { return nil }
@@ -368,10 +418,21 @@ final class GuideNativeTimeline: NSView {
             else if rect.maxY > y + viewport.height { y = rect.maxY - viewport.height }
             let previousX = offset.x
             scrollTo(x: x, y: y)
-            if offset.x != previousX { followsNow = false }
+            if offset.x != previousX { followsNow = false; rememberPosition(manual: true) }
         }
         return true
     }
+    func previewSelection() -> Bool {
+        guard let id = selectedID else { return false }
+        for row in timeline.rows {
+            if let event = row.events.first(where: { $0.id == id }) {
+                preview(event)
+                return true
+            }
+        }
+        return false
+    }
+
     func playSelection() -> Bool {
         guard let id = selectedID else { return false }
         for row in timeline.rows {
@@ -477,21 +538,21 @@ private final class GuideNativeCanvas: NSView {
         let lineColor = WorkspacePalette.border
         for index in owner.visibleRows(in: paint) {
             let row = owner.timeline.rows[index]
-            let y = CGFloat(index) * GuideNativeTimeline.rowHeight
+            let y = CGFloat(index) * owner.rowHeight
             lineColor.setStroke()
-            let separator = NSBezierPath(); separator.move(to: NSPoint(x: paint.minX, y: y + GuideNativeTimeline.rowHeight - 0.5))
-            separator.line(to: NSPoint(x: paint.maxX, y: y + GuideNativeTimeline.rowHeight - 0.5)); separator.lineWidth = 0.5; separator.stroke()
+            let separator = NSBezierPath(); separator.move(to: NSPoint(x: paint.minX, y: y + owner.rowHeight - 0.5))
+            separator.line(to: NSPoint(x: paint.maxX, y: y + owner.rowHeight - 0.5)); separator.lineWidth = 0.5; separator.stroke()
             for event in row.events {
                 guard let rect = owner.eventRect(event, row: index), rect.intersects(paint) else { continue }
                 let status = GuideRecordingIndex.status(for: event, index: owner.recordingIndex)
                 let path = NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4)
                 WorkspacePalette.panel.setFill(); path.fill()
                 let fill: NSColor = status == .scheduled ? .systemRed.withAlphaComponent(0.14) :
-                    owner.selectedID == event.id ? WorkspacePalette.selection :
+                    owner.selectedID == event.id ? owner.accent.workspace.selection :
                     event.isCurrent(at: now) ? WorkspacePalette.onAir : WorkspacePalette.upcoming
                 fill.setFill(); path.fill()
                 if owner.selectedID == event.id {
-                    WorkspacePalette.selectionBorder.setStroke(); path.lineWidth = 1.5; path.stroke()
+                    owner.accent.workspace.outline.setStroke(); path.lineWidth = 1.5; path.stroke()
                 }
                 NSGraphicsContext.saveGraphicsState()
                 path.addClip()
@@ -503,10 +564,10 @@ private final class GuideNativeCanvas: NSView {
                     textX += 11
                 }
                 let textWidth = max(0, visibleEvent.maxX - textX - 6)
-                let subtitle = event.subtitle.flatMap { !$0.isEmpty && $0 != event.title ? $0 : nil }
+                let subtitle = owner.compactRows ? nil : event.subtitle.flatMap { !$0.isEmpty && $0 != event.title ? $0 : nil }
                 let top = subtitle == nil ? rect.midY - 9 : rect.minY + 5
                 guideText(event.title ?? "–", in: NSRect(x: textX, y: top, width: textWidth, height: 18),
-                          font: .systemFont(ofSize: 15, weight: .semibold), color: WorkspacePalette.ink)
+                          font: .systemFont(ofSize: owner.compactRows ? 14 : 15, weight: .semibold), color: WorkspacePalette.ink)
                 if let subtitle {
                     guideText(subtitle, in: NSRect(x: textX, y: rect.minY + 24, width: textWidth, height: 16),
                               font: .systemFont(ofSize: 13), color: WorkspacePalette.secondary)
@@ -530,6 +591,9 @@ private final class GuideNativeCanvas: NSView {
         owner.selectEvent(programme, channel: channel, double: event.clickCount >= 2)
     }
     override func keyDown(with event: NSEvent) {
+        if event.keyCode == 49, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
+            if event.isARepeat || owner?.previewSelection() == true { return }
+        }
         if owner?.moveSelection(keyCode: event.keyCode) == true { return }
         if (event.keyCode == 36 || event.keyCode == 76), owner?.playSelection() == true { return }
         super.keyDown(with: event)
@@ -565,7 +629,7 @@ private final class GuideNativeHeaders: NSView, NSViewToolTipOwner {
         let visible = NSRect(x: 0, y: owner.offset.y, width: bounds.width, height: bounds.height)
         for index in owner.visibleRows(in: visible) {
             let row = owner.timeline.rows[index]
-            let y = CGFloat(index) * GuideNativeTimeline.rowHeight - owner.offset.y
+            let y = CGFloat(index) * owner.rowHeight - owner.offset.y
             let logo = owner.logo(for: row.id)
             if let image = logo {
                 let box = owner.logoRect.offsetBy(dx: 0, dy: y)
@@ -591,11 +655,11 @@ private final class GuideNativeHeaders: NSView, NSViewToolTipOwner {
             }
             if !owner.logosOnly {
                 let nameX = owner.channelNameX
-                guideText(row.name, in: NSRect(x: nameX, y: y + (GuideNativeTimeline.rowHeight - 19) / 2, width: max(0, bounds.width - 8 - nameX), height: 19),
+                guideText(row.name, in: NSRect(x: nameX, y: y + (owner.rowHeight - 19) / 2, width: max(0, bounds.width - 8 - nameX), height: 19),
                           font: .systemFont(ofSize: 14), color: WorkspacePalette.ink)
             }
             WorkspacePalette.border.setFill()
-            NSRect(x: 0, y: y + GuideNativeTimeline.rowHeight - 0.5, width: bounds.width, height: 0.5).fill()
+            NSRect(x: 0, y: y + owner.rowHeight - 0.5, width: bounds.width, height: 0.5).fill()
         }
     }
     override func mouseDown(with event: NSEvent) {
@@ -606,7 +670,7 @@ private final class GuideNativeHeaders: NSView, NSViewToolTipOwner {
 
     private func channelIndex(at point: NSPoint) -> Int? {
         guard let owner else { return nil }
-        return Int(floor((point.y + owner.offset.y) / GuideNativeTimeline.rowHeight))
+        return Int(floor((point.y + owner.offset.y) / owner.rowHeight))
     }
 }
 
@@ -623,10 +687,16 @@ private final class GuideNativeClock: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let owner else { return }
         WorkspacePalette.chromeBottom.setFill(); dirtyRect.fill()
-        guideText(L10n.text("guideChannel"), in: NSRect(x: 8, y: 7, width: owner.channelColumnWidth - 16, height: 17),
-                  font: .systemFont(ofSize: 12, weight: .medium), color: WorkspacePalette.secondary)
-        guideText(String(owner.timeline.rows.count), in: NSRect(x: owner.channelColumnWidth - 40, y: 7, width: 34, height: 17),
-                  font: .systemFont(ofSize: 12, weight: .medium), color: WorkspacePalette.secondary)
+        let headingFont = NSFont.systemFont(ofSize: 12, weight: .medium)
+        let count = String(owner.timeline.rows.count)
+        let countWidth = ceil((count as NSString).size(withAttributes: [.font: headingFont]).width) + 2
+        let countX = owner.logosOnly ? (owner.channelColumnWidth - countWidth) / 2 : owner.channelColumnWidth - countWidth - 8
+        if !owner.logosOnly {
+            guideText(L10n.text("guideChannel"), in: NSRect(x: 8, y: 7, width: countX - 14, height: 17),
+                      font: headingFont, color: WorkspacePalette.secondary)
+        }
+        guideText(count, in: NSRect(x: countX, y: 7, width: countWidth, height: 17),
+                  font: headingFont, color: WorkspacePalette.secondary, alignment: .center)
         NSGraphicsContext.saveGraphicsState()
         let visibleTimes = NSRect(x: owner.channelColumnWidth, y: 0, width: owner.viewport.width, height: bounds.height)
         visibleTimes.clip()
@@ -637,7 +707,8 @@ private final class GuideNativeClock: NSView {
         let style: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold),
                                                         .foregroundColor: NSColor.white]
         let size = label.size(withAttributes: style)
-        let badgeWidth = size.width + 16
+        let badgeWidth = min(visibleTimes.width, ceil(size.width) + 16)
+        let showBadge = showsNow && badgeWidth >= ceil(size.width) + 4
         let badgeX = max(visibleTimes.minX, min(nowX - badgeWidth / 2, visibleTimes.maxX - badgeWidth))
         let badge = NSRect(x: badgeX, y: 4, width: badgeWidth, height: 20)
         let tickFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
@@ -652,11 +723,11 @@ private final class GuideNativeClock: NSView {
             let time = owner.timeLabel(date)
             let textWidth = ceil((time as NSString).size(withAttributes: [.font: tickFont]).width)
             let labelRect = NSRect(x: x + 5, y: 7, width: textWidth + 1, height: 17)
-            if labelRect.minX >= owner.channelColumnWidth && (!showsNow || !labelRect.intersects(badge.insetBy(dx: -3, dy: 0))) {
+            if visibleTimes.contains(labelRect) && (!showBadge || !labelRect.intersects(badge.insetBy(dx: -3, dy: 0))) {
                 guideText(time, in: labelRect, font: tickFont, color: WorkspacePalette.secondary)
             }
         }
-        if showsNow {
+        if showBadge {
             WorkspacePalette.timeBadge.setFill()
             NSBezierPath(roundedRect: badge, xRadius: 6, yRadius: 6).fill()
             WorkspacePalette.live.setFill()

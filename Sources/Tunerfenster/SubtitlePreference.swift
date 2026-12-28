@@ -33,14 +33,7 @@ enum SubtitlePreference {
             let name = track.name.lowercased()
             // The main teletext service opens the index page. Dedicated caption pages can be selected.
             if (track.isTeletext || name.hasPrefix("teletext -")) && !name.contains("subtitle") { return false }
-            let codes = track.language.map(PlaybackTrackLabels.languageCodes) ?? []
-            if !codes.isEmpty { return codes.contains(language) }
-            // VLC also puts the broadcast language in the player-facing track name.
-            if name.hasSuffix("]"), let bracket = name.lastIndex(of: "[") {
-                let tag = name[name.index(after: bracket)..<name.index(before: name.endIndex)]
-                return PlaybackTrackLabels.languageCodes(String(tag)).contains(language)
-            }
-            return PlaybackTrackLabels.languageCodes(name).contains(language)
+            return PlaybackTrackLabels.languages(of: track).contains(language)
         }?.id ?? -1
     }
 }

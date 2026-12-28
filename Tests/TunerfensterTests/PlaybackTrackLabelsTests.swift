@@ -66,4 +66,24 @@ final class PlaybackTrackLabelsTests: XCTestCase {
         XCTAssertEqual(en[1], "German [ Subtitles for the hearing impaired ]")
         XCTAssertEqual(en[2], "German [ Teletext ]")
     }
+
+    func testPlayerMenuSeparatesSubtitleLanguageFromTeletextVariant() {
+        let tracks = [
+            PlaybackTrack(id: -1, name: "Off"),
+            PlaybackTrack(id: 1, name: "Teletext - [German]"),
+            PlaybackTrack(id: 2, name: "Teletext subtitles: hearing impaired - [German]"),
+            PlaybackTrack(id: 3, name: "Teletext subtitles: hearing impaired - [German]"),
+            PlaybackTrack(id: 4, name: "Local captions - [German]")
+        ]
+        let de = PlaybackTrackLabels.labels(tracks, subtitles: true, language: .german)
+        XCTAssertEqual(de[-1], .init(title: "Aus"))
+        XCTAssertEqual(de[1], .init(title: "Deutsch", detail: "Videotext"))
+        XCTAssertEqual(de[2], .init(title: "Deutsch", detail: "Videotext für Hörgeschädigte"))
+        XCTAssertEqual(de[3]?.detail, "Videotext für Hörgeschädigte · Spur 2")
+        XCTAssertEqual(de[4]?.title, tracks[4].name)
+        XCTAssertNil(de[4]?.detail)
+        let en = PlaybackTrackLabels.labels(tracks, subtitles: true, language: .english)
+        XCTAssertEqual(en[2], .init(title: "German", detail: "Teletext for the hearing impaired"))
+        XCTAssertEqual(en[2]?.fullTitle, "German [ Teletext for the hearing impaired ]")
+    }
 }

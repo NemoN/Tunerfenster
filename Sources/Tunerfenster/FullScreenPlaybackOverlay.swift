@@ -2,45 +2,18 @@ import SwiftUI
 
 struct FullScreenPlaybackOverlay<Transport: View>: View {
     @ObservedObject var visibility: PlaybackControlsVisibility
-    @EnvironmentObject private var window: PlaybackWindow
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-    let title: String
-    var detail: String? = nil
-    var encrypted = false
-    var liveMonitor: Monitor? = nil
     @ViewBuilder let transport: () -> Transport
 
     var body: some View {
         Group {
             if visibility.visible {
-                VStack(spacing: 12) {
-                    HStack(alignment: .center, spacing: 16) {
-                        if let liveMonitor { FullScreenChannelLogo(monitor: liveMonitor) }
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(title).font(.headline).lineLimit(1)
-                            if let detail {
-                                HStack(spacing: 6) {
-                                    Text(detail).lineLimit(1)
-                                    if encrypted {
-                                        Image(systemName: "key.horizontal.fill")
-                                            .help(L10n.text("encryptedStream")).accessibilityLabel(L10n.text("encryptedStream"))
-                                            .accessibilityIdentifier("encryptedStream")
-                                    }
-                                }.font(.caption).foregroundStyle(.secondary)
-                            }
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                        Button { window.toggleFullScreen() } label: {
-                            Image(systemName: "arrow.down.right.and.arrow.up.left").frame(width: 28, height: 28)
-                        }.buttonStyle(.plain).help(L10n.text("exitFullScreen"))
-                            .accessibilityLabel(L10n.text("exitFullScreen"))
-                    }
-                    if let liveMonitor { FullScreenLiveProgramme(monitor: liveMonitor) }
+                VStack(spacing: 4) {
                     transport()
                 }
-                .frame(maxWidth: 980)
-                .padding(.horizontal, 28).padding(.top, 24).padding(.bottom, 24)
                 .frame(maxWidth: .infinity)
+                .padding(.horizontal, 24).padding(.top, 4).padding(.bottom, 16)
                 .background { VideoControlsBackground(edge: .bottom) }
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel(L10n.text("playbackControls"))
@@ -55,55 +28,72 @@ struct FullScreenPlaybackOverlay<Transport: View>: View {
     }
 }
 
-private struct FullScreenChannelLogo: View {
-    @ObservedObject var monitor: Monitor
-    @State private var logo: (key: String, image: NSImage)?
-
-    private var logoKey: String {
-        [monitor.connection.baseURL?.absoluteString ?? "", monitor.connection.username,
-         monitor.programmeChannel?.uuid ?? "", monitor.programmeChannel?.icon_public_url ?? "",
-         String(monitor.channelIconRevision), monitor.connected ? "online" : "offline"].joined(separator: "\n")
-    }
+/// Keep title, playback and track controls in the same places for TV and recordings.
+struct FullScreenControlRow<Info: View, PlaybackButtons: View, Tools: View>: View {
+    @EnvironmentObject private var window: PlaybackWindow
+    @ViewBuilder let info: () -> Info
+    @ViewBuilder let playback: () -> PlaybackButtons
+    @ViewBuilder let tools: () -> Tools
 
     var body: some View {
-        ZStack {
-            if let logo, logo.key == logoKey {
-                Image(nsImage: logo.image).resizable().scaledToFit()
-                    .frame(maxWidth: 80, maxHeight: 40)
-                    .accessibilityLabel(L10n.text("channelLogo", monitor.programmeChannel?.name ?? ""))
+        FullScreenControlLayout {
+            info().frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 4) { playback() }
+            HStack(spacing: 4) {
+                tools()
+                Button(action: window.toggleFullScreen) {
+                    Image(systemName: "arrow.down.right.and.arrow.up.left")
+                        .frame(width: 30, height: 30).contentShape(Rectangle())
+                }
+                .help(L10n.text("exitFullScreen"))
+                .accessibilityLabel(L10n.text("exitFullScreen"))
             }
         }
-        .frame(width: logo?.key == logoKey ? 80 : 0, height: 40)
-        .task(id: logoKey) {
-            let key = logoKey
-            guard let channel = monitor.programmeChannel else { logo = nil; return }
-            let image = await monitor.channelIcon(for: channel)
-            guard !Task.isCancelled else { return }
-            logo = image.map { (key, $0) }
-        }
+        .buttonStyle(LiveTransportButtonStyle())
+        .font(.system(size: 15, weight: .medium))
     }
 }
 
-private struct FullScreenLiveProgramme: View {
-    @ObservedObject var monitor: Monitor
-    @AppStorage(ClockFormat.preferenceKey) private var clockFormat = ClockFormat.twentyFourHour
+/// Move metadata above the buttons on narrow displays without replacing the controls
+/// or dismissing an open popover when the window changes size.
+struct FullScreenControlLayout: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 980
+        let frames = frames(width: width, subviews: subviews)
+        return CGSize(width: width, height: frames.map(\.maxY).max() ?? 0)
+    }
 
-    var body: some View {
-        TimelineView(.periodic(from: .now, by: 15)) { context in
-            if let event = monitor.programme?.current(at: context.date) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(event.title ?? L10n.text("programmeUntitled"))
-                        .font(.callout.weight(.medium)).lineLimit(2)
-                    HStack(spacing: 10) {
-                        Text(L10n.time(event.startDate, seconds: false, format: clockFormat))
-                        ProgressView(value: event.progress(at: context.date))
-                            .accessibilityLabel(L10n.text("programmeProgress"))
-                        Text(L10n.time(event.stopDate, seconds: false, format: clockFormat))
-                    }
-                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (view, frame) in zip(subviews, frames(width: bounds.width, subviews: subviews)) {
+            view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                       anchor: .topLeading, proposal: ProposedViewSize(frame.size))
         }
+    }
+
+    private func frames(width: CGFloat, subviews: Subviews) -> [CGRect] {
+        Self.frames(width: width, playback: subviews[1].sizeThatFits(.unspecified),
+                    tools: subviews[2].sizeThatFits(.unspecified)) { available in
+            subviews[0].sizeThatFits(ProposedViewSize(width: available, height: nil)).height
+        }
+    }
+
+    static func frames(width: CGFloat, playback: CGSize, tools: CGSize, infoHeight: (CGFloat) -> CGFloat) -> [CGRect] {
+        let gap: CGFloat = 14
+        let toolsX = max(0, width - tools.width)
+        let playbackX = min((width - playback.width) / 2, toolsX - gap - playback.width)
+        let available = (playback.width > 0 ? playbackX : toolsX) - gap
+        let stacked = available < 280
+        let infoWidth = stacked ? width : available
+        let height = infoHeight(infoWidth)
+        let rowHeight = max(playback.height, tools.height, stacked ? 0 : height)
+        let buttonsY = stacked ? height + 6 : 0
+        let separateTools = playback.width > 0 && toolsX < playback.width + gap
+        return [
+            CGRect(x: 0, y: stacked ? 0 : (rowHeight - height) / 2, width: infoWidth, height: height),
+            CGRect(x: stacked ? 0 : playbackX, y: buttonsY + (rowHeight - playback.height) / 2,
+                   width: playback.width, height: playback.height),
+            CGRect(x: toolsX, y: buttonsY + (rowHeight - tools.height) / 2 + (separateTools ? rowHeight + 4 : 0),
+                   width: tools.width, height: tools.height)
+        ]
     }
 }

@@ -4,8 +4,8 @@
 
 ## Requirements
 
-- Xcode or Command Line Tools with the macOS 26 SDK or later. Version 3.4.0
-  was built with Xcode 27.2. The deployment target is macOS 14.
+- Xcode or Command Line Tools with the macOS 26 SDK or later. Version 3.5.0
+  was built with Xcode 27.3. The deployment target is macOS 14.
 - macOS 27 or later for the current DMG packaging commands.
 - A Developer ID Application certificate and its private key in Keychain to
   sign a release. Local builds can use a pinned signing certificate or an ad-hoc

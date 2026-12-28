@@ -131,7 +131,7 @@ enum Keychain {
     }
 }
 
-enum AppError: LocalizedError {
+enum AppError: LocalizedError, Equatable {
     case message(String, [String] = [])
     indirect case context(String, AppError)
     var errorDescription: String? { description(language: L10n.language) }
@@ -141,9 +141,18 @@ enum AppError: LocalizedError {
         case .context(let key, let error): return L10n.text(key, arguments: [error.description(language: language)], language: language)
         }
     }
-    static func wrapping(_ error: Error) -> AppError {
+    static func wrapping(_ error: Error, retrying: Bool = false) -> AppError {
         if let error = error as? AppError { return error }
-        if error is URLError { return .message("networkUnavailable") }
+        if let failure = error as? TuningFailure { return .message(failure.rawValue) }
+        if error is URLError { return .message(retrying ? "networkUnavailable" : "serverUnreachable") }
+        if let file = error as? CocoaError {
+            switch file.code {
+            case .fileReadNoPermission, .fileWriteNoPermission: return .message("fileNoAccess")
+            case .fileWriteOutOfSpace: return .message("fileNoSpace")
+            case .fileNoSuchFile, .fileReadNoSuchFile: return .message("fileMissing")
+            default: break
+            }
+        }
         let error = error as NSError
         return .message("unexpectedError", [error.domain, String(error.code)])
     }
@@ -151,6 +160,8 @@ enum AppError: LocalizedError {
 
 final class API: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     let connection: Connection
+    // Set by Monitor before publishing the client to other tasks.
+    var serverID = ""
     private var session: URLSession!
     private let sessionLock = NSLock()
     private var closed = false

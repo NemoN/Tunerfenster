@@ -1,8 +1,92 @@
 import AppKit
+import SwiftUI
 import XCTest
 @testable import Tunerfenster
 
 final class VideoSurfaceTests: XCTestCase {
+    @MainActor private func workspaceWindow() -> NSWindow {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 850, height: 600),
+                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        return window
+    }
+
+    @MainActor func testTransientGuidePreviewDoesNotLeaveLiveVideoDetached() throws {
+        let window = workspaceWindow()
+        defer { window.close() }
+        let content = try XCTUnwrap(window.contentView)
+        let canvas = VideoCanvas()
+        let tv = VideoHost(canvas: canvas)
+        tv.frame = content.bounds
+        content.addSubview(tv)
+        let preview = VideoHost(canvas: canvas)
+        XCTAssertTrue(canvas.superview === tv)
+        preview.frame = NSRect(x: 0, y: 0, width: 320, height: 180)
+        content.addSubview(preview)
+        XCTAssertTrue(canvas.superview === preview)
+        preview.removeFromSuperview()
+        XCTAssertTrue(canvas.superview === tv)
+        XCTAssertTrue(canvas.window === window)
+        XCTAssertEqual(canvas.frame, tv.bounds)
+    }
+
+    private struct GuideTransition: View {
+        @ObservedObject var monitor: Monitor
+        let tuner: Tuner
+        let controller: PlaybackWindow
+        var body: some View {
+            Group {
+                if monitor.viewingMode == .epg {
+                    GuideLiveSplitView(timeline: { Color.gray }, details: { Color.blue },
+                        video: AnyView(GuideLivePreview(tuner: tuner, monitor: monitor,
+                            playback: monitor.player(for: tuner.id), stop: {}, openTV: {})))
+                } else {
+                    GeometryReader { _ in
+                        TVWorkspace(monitor: monitor, channelSearch: controller.channelDrawer.channelSearch,
+                            tuner: tuner, serverID: "test", contentInset: 10, externalChannels: true,
+                            choosingChannel: .constant(false), togglePause: {})
+                    }
+                }
+            }.environmentObject(controller)
+        }
+    }
+
+    @MainActor func testVideoCanvasFollowsTVAndGuideTransitions() async throws {
+        let window = workspaceWindow()
+        let monitor = Monitor()
+        defer { window.close(); monitor.shutdown() }
+        let tuner = Tuner(input: Input(uuid: "A", input: "A"),
+                          previews: [Preview(id: 1, title: "Test", path: "stream/service/A", sourceState: "")],
+                          hasEPG: true, unresolvedTV: false)
+        monitor.tuners = [tuner]
+        monitor.connected = true
+        monitor.setViewingMode(.tv)
+        let canvas = monitor.player(for: tuner.id).canvas
+        let output = NSView(frame: canvas.bounds)
+        output.autoresizingMask = [.width, .height]
+        canvas.addSubview(output)
+        let host = NSHostingView(rootView: GuideTransition(monitor: monitor, tuner: tuner, controller: PlaybackWindow()))
+        host.sizingOptions = []
+        window.contentView = host
+        window.orderFront(nil)
+        for mode in [ViewingMode.tv, .epg, .tv, .epg, .tv] {
+            monitor.setViewingMode(mode)
+            for _ in 0..<50 {
+                host.layoutSubtreeIfNeeded()
+                let width = output.visibleRect.width
+                if output.window === window, mode == .tv ? width > 600 : (100...500).contains(width) { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertTrue(canvas.window === window, "Video detached in \(mode)")
+            XCTAssertFalse(canvas.isHiddenOrHasHiddenAncestor)
+            XCTAssertEqual(output.frame, canvas.bounds)
+            XCTAssertFalse(output.visibleRect.isEmpty)
+            if mode == .tv { XCTAssertGreaterThan(canvas.bounds.width, 600) }
+            else { XCTAssertTrue((100...500).contains(canvas.bounds.width)) }
+        }
+    }
+
     @MainActor func testMenuMiniPlayerFollowsTheSelectedTunerAndReusesItsPlayer() throws {
         _ = NSApplication.shared
         let main = NSWindow(contentRect: NSRect(x: 60, y: 60, width: 700, height: 460),
@@ -36,13 +120,17 @@ final class VideoSurfaceTests: XCTestCase {
     }
 
     @MainActor func testMiniPlayerRetainsCanvasWhenTheTVSurfaceIsRebuilt() {
+        let window = workspaceWindow()
+        defer { window.close() }
         let canvas = VideoCanvas()
         let original = VideoHost(canvas: canvas)
+        window.contentView?.addSubview(original)
         let mini = NSView(frame: NSRect(x: 0, y: 0, width: 384, height: 216))
         canvas.showInMiniPlayer(mini)
         XCTAssertTrue(canvas.superview === mini)
         let replacement = VideoHost(canvas: canvas)
         replacement.frame = NSRect(x: 0, y: 0, width: 720, height: 480)
+        window.contentView?.addSubview(replacement)
         replacement.layoutSubtreeIfNeeded()
         XCTAssertTrue(canvas.superview === mini)
         XCTAssertEqual(canvas.frame, mini.bounds)
@@ -420,13 +508,17 @@ final class VideoSurfaceTests: XCTestCase {
     }
 
     @MainActor func testCurrentSurfaceOwnsDoubleClicksAndReplacesItsActionWithoutAddingRecognizers() {
+        let window = workspaceWindow()
+        defer { window.close() }
         let canvas = VideoCanvas(frame: .zero)
         let original = VideoHost(canvas: canvas)
+        window.contentView?.addSubview(original)
         var first = 0, second = 0
         original.setDoubleClickAction { first += 1 }
         original.invokeDoubleClick()
         XCTAssertEqual(first, 1)
         let fullscreen = VideoHost(canvas: canvas)
+        window.contentView?.addSubview(fullscreen)
         fullscreen.setDoubleClickAction { second += 1 }
         original.invokeDoubleClick()
         fullscreen.invokeDoubleClick()
@@ -444,8 +536,11 @@ final class VideoSurfaceTests: XCTestCase {
     }
 
     @MainActor func testUnroundedFullscreenSurfaceIsOpaqueClippedAndAvoidsRedundantCanvasResizing() {
+        let window = workspaceWindow()
+        defer { window.close() }
         let canvas = VideoCanvas(frame: .zero)
         let surface = VideoHost(canvas: canvas)
+        window.contentView?.addSubview(surface)
         surface.setCornerRadius(0)
         surface.frame = NSRect(x: 0, y: 0, width: 640.5, height: 360.5)
         surface.layoutSubtreeIfNeeded()
@@ -462,13 +557,17 @@ final class VideoSurfaceTests: XCTestCase {
     }
 
     @MainActor func testOnlyTheCurrentHostResizesTheCanvasDuringAFullScreenTransition() {
+        let window = workspaceWindow()
+        defer { window.close() }
         let canvas = VideoCanvas(frame: .zero)
         let windowed = VideoHost(canvas: canvas)
+        window.contentView?.addSubview(windowed)
         windowed.frame = NSRect(x: 0, y: 0, width: 640, height: 360)
         windowed.layoutSubtreeIfNeeded()
         XCTAssertEqual(canvas.frame, windowed.bounds)
 
         let fullScreen = VideoHost(canvas: canvas)
+        window.contentView?.addSubview(fullScreen)
         fullScreen.frame = NSRect(x: 0, y: 0, width: 1920, height: 1080)
         fullScreen.layoutSubtreeIfNeeded()
         windowed.frame = NSRect(x: 0, y: 0, width: 320, height: 180)

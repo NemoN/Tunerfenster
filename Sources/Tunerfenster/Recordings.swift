@@ -130,7 +130,7 @@ final class Recorder: ObservableObject {
     init(now: @escaping () -> Date = Date.init) { self.now = now }
 
     var profile: RecordingProfile? {
-        RecordingProfile.preferred(in: profiles)
+        (api as? API)?.recordingDefaults.preferred(profiles) ?? RecordingProfile.preferred(in: profiles)
     }
     static func key(_ event: Programme) -> String { "\(event.channelUuid)/\(event.id)" }
 
@@ -301,7 +301,7 @@ final class Recorder: ObservableObject {
                 return true
             }
             guard fresh.isCurrent(at: now()) else { throw AppError.message("recordingProgrammeEnded") }
-            let uuid = try await api.recordProgramme(fresh, options: options ?? RecordingOptions(profileID: profile.uuid), language: L10n.language)
+            let uuid = try await api.recordProgramme(fresh, options: options ?? (api as? API)?.recordingDefaults.options(profile, startsNow: true) ?? RecordingOptions(profileID: profile.uuid), language: L10n.language)
             guard token == generation else { return false }
             guard uuid != fresh.dvrUuid, uuid != entries[key]?.uuid, !stopped.contains(uuid) else {
                 throw AppError.message("recordingRejected")

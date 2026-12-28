@@ -116,13 +116,13 @@ struct AutoTimerEditor: View {
                 }
             })) {
                 Text(L10n.text("guideAllGroups")).tag("")
-                ForEach(tags) { Text($0.val).tag($0.key) }
+                ForEach(tags) { Text($0.displayName).tag($0.key) }
                 if !tag.wrappedValue.isEmpty && !tags.contains(where: { $0.key == tag.wrappedValue }) {
                     Text(L10n.text("ruleUnknownGroup")).tag(tag.wrappedValue)
                 }
             }.disabled(options == nil || options?.tagError != nil)
             if let error = options?.tagError {
-                Label(error, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(ThemeColors.warning)
+                Label(error.localizedDescription, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(ThemeColors.warning)
             }
             RecordingChannelPicker(channels: visibleChannels, selection: channel, showingChannels: $showingChannels,
                                    unrestrictedTitle: L10n.text(tag.wrappedValue.isEmpty ? "guideAllChannels" : "ruleGroupChannels"),

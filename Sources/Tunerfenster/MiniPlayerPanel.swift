@@ -53,7 +53,7 @@ final class MiniPlayerPanel: NSPanel, NSWindowDelegate {
 
         let titlebar = NSHostingView(rootView: MiniPlayerTitlebar(monitor: monitor, playback: playback, tunerID: tuner.id) { [weak self] in
             self?.performClose(nil)
-        })
+        }.modifier(WindowAppearance()))
         titlebar.sizingOptions = []
         titlebar.translatesAutoresizingMaskIntoConstraints = false
         chrome.translatesAutoresizingMaskIntoConstraints = false
@@ -188,6 +188,10 @@ final class MiniPlayerPanel: NSPanel, NSWindowDelegate {
 
     override func keyDown(with event: NSEvent) {
         if event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
+            if monitor.viewingMode == .tv, monitor.focusedID == tunerID, let direction = ChannelKeys.direction(event.keyCode) {
+                if !event.isARepeat { monitor.switchFocusedChannel(direction: direction) }
+                return
+            }
             if event.charactersIgnoringModifiers == "0", monitor.previousChannel != nil {
                 if !event.isARepeat { monitor.playPreviousChannel() }
                 return
@@ -265,14 +269,15 @@ private struct MiniPlayerTitlebar: View {
                     else { monitor.playPreviousChannel() }
                 }
                 .disabled(!canControl || (timeshiftEnabled ? preview == nil : monitor.previousChannel == nil))
-                .popover(isPresented: $showsHistory, arrowEdge: .top) {
+                .playerDialog(isPresented: $showsHistory, width: 330) {
                     VStack(spacing: 8) {
+                        TimeshiftBufferDetails(playback: playback, schedule: monitor.programme, mini: true) { showsHistory = false }
                         TimeshiftTimeline(playback: playback, monitor: monitor)
                         TimeshiftControls(playback: playback)
                         Divider()
                         PreviousChannelButton(monitor: monitor)
                     }
-                    .padding(14).frame(width: 330)
+                    .padding(14)
                 }
 
                 control(audible ? "speaker.wave.2.fill" : "speaker.slash.fill", L10n.text(audible ? "muteHelp" : "unmuteHelp")) {
@@ -286,7 +291,7 @@ private struct MiniPlayerTitlebar: View {
             .padding(.leading, 39)
             .padding(.trailing, 8)
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(WorkspacePalette.chrome)
         .overlay(alignment: .bottom) { Divider().allowsHitTesting(false) }
         .onChange(of: timeshiftEnabled) { _, enabled in
             if !enabled { showsHistory = false }

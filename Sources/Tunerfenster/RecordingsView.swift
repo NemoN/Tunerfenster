@@ -1,15 +1,15 @@
 import SwiftUI
 
 struct LocalRecordingBadge: View {
-    @Environment(\.colorScheme) private var scheme
+    @Environment(\.workspaceAccent) private var accent
 
     var body: some View {
-        Text("LOCAL")
+        Text(verbatim: L10n.text("localBadge"))
             .font(.system(size: 9, weight: .semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 3)
+            .foregroundStyle(Color(nsColor: accent.workspace.text))
+            .padding(.horizontal, 4)
             .padding(.vertical, 1)
-            .background(Color(nsColor: scheme == .dark ? WorkspacePalette.tab : .systemRed), in: RoundedRectangle(cornerRadius: 2))
+            .background(Color(nsColor: accent.workspace.tab), in: RoundedRectangle(cornerRadius: 2))
             .fixedSize()
             .layoutPriority(1)
             .help(L10n.text("offlineAvailable"))
@@ -27,6 +27,7 @@ struct RecordingsView: View {
     @Binding var serverFilter: RecordingServerFilter
     @Binding var totalCount: Int
     @Binding var managementRefreshID: UUID
+    @AppStorage(BrowserListStyle.key) private var listStyle = BrowserListStyle.automatic
     @AppStorage(RecordingSort.preferenceKey) private var sort = RecordingSort.dateNewest
     @State private var filters = RecordingFilters()
     @AppStorage(RecordingGrouping.preferenceKey) private var grouping = RecordingGrouping.folders
@@ -42,7 +43,7 @@ struct RecordingsView: View {
     var body: some View {
         Group {
             if let management = section.managementSection {
-                RecordingManagementView(sources: sources, preferredServerID: fleet.activeID,
+                RecordingManagementView(fleet: fleet, sources: sources, preferredServerID: fleet.activeID,
                                         showServerNames: fleet.hasMultipleServers,
                                         section: management, refreshID: managementRefreshID,
                                         openSection: { section = $0 }, sections: sectionBar)
@@ -84,23 +85,25 @@ struct RecordingsView: View {
         .onChange(of: serverFilter) { _, _ in syncLocalRecordings() }
     }
 
+    @State private var compactSections = true
+
     private var sectionBar: some View {
         WorkspaceHeaderRow {
             WorkspaceSegmentedPicker(title: L10n.text("recordingsMode"), values: RecordingWorkspaceSection.allCases,
-                                     selection: $section) { item in
-                item == .recordings ? item.title + " " + String(totalCount) : item.title
-            }.frame(minWidth: 400, idealWidth: 490, maxWidth: 500)
+                                     selection: $section, count: { $0 == .recordings ? String(totalCount) : nil }) {
+                $0.title
+            }.frame(minWidth: 440, idealWidth: 506, maxWidth: 540)
             Spacer(minLength: 0)
-            ManualRecordingButton(monitor: monitor, iconOnly: fleet.hasMultipleServers) {
+            ManualRecordingButton(monitor: monitor, iconOnly: compactSections || fleet.hasMultipleServers) {
                 managementRefreshID = UUID()
                 section = .planned
-            }
+            }.fixedSize()
             if fleet.hasMultipleServers {
                 let serverName = switch serverFilter {
                 case .all: L10n.text("allServers")
                 case .server(let id): fleet.nodes.first { $0.id == id }?.profile.label ?? L10n.text("allServers")
                 }
-                WorkspaceMenu(title: serverName, symbol: "server.rack") {
+                WorkspaceMenu(title: serverName, symbol: "server.rack", iconOnly: compactSections) {
                     Picker(L10n.text("serverList"), selection: Binding(get: { serverFilter }, set: { filter in
                         serverFilter = filter
                         if case .server(let id) = filter { fleet.activate(id) }
@@ -112,12 +115,13 @@ struct RecordingsView: View {
                         }
                     }.pickerStyle(.inline)
                 }
-                .frame(minWidth: 110, idealWidth: 160, maxWidth: 180)
+                .frame(minWidth: compactSections ? nil : 110, idealWidth: compactSections ? nil : 160, maxWidth: compactSections ? nil : 180)
                 .accessibilityLabel(L10n.text("serverList"))
                 .accessibilityValue(serverName)
                 .help(L10n.text("selectServerHelp"))
             }
         }
+        .onGeometryChange(for: Bool.self) { $0.size.width < 760 } action: { compactSections = $0 }
     }
 
     @ViewBuilder private var recordingsContent: some View {
@@ -202,7 +206,8 @@ struct RecordingsView: View {
                     }
                 } else {
                     GeometryReader { geometry in
-                        let visibility = columns.visibility(inListWidth: geometry.size.width - 2 * RecordingWorkspaceLayout.listInset)
+                        let compactRows = listStyle.compact(width: geometry.size.width, height: geometry.size.height, minimumWidth: 450)
+                        let visibility = columns.visibility(inListWidth: geometry.size.width - 2 * RecordingWorkspaceLayout.listInset - (compactRows ? 39 : 78))
                         ScrollViewReader { proxy in
                         List(selection: Binding<String?>(get: { library.selected?.id }, set: { id in
                             guard let item = library.displayItems.first(where: { $0.id == id }) else { return }
@@ -210,22 +215,24 @@ struct RecordingsView: View {
                         })) {
                             if grouping == .series {
                                 RecordingSeriesRows(index: snapshot.catalogue.series, groups: series, selectedID: library.selected?.id,
-                                                    progress: library.progress(for:), expanded: $expandedSeries) { item in
-                                    recordingRow(snapshot.rows[item.id]!, columns: columns, visibility: visibility, inFolder: false, localScope: localScope, inSeries: true)
+                                                    progress: library.progress(for:), expanded: $expandedSeries,
+                                                    source: sources.first { $0.id == fleet.activeID }, monitor: monitor,
+                                                    play: { item in Task { await library.play(item) } }) { item in
+                                    recordingRow(snapshot.rows[item.id]!, columns: columns, visibility: visibility, compactRows: compactRows, inFolder: false, localScope: localScope, inSeries: true)
                                 }
                             } else if filters.active {
                                 ForEach(filtered) { item in
-                                    recordingRow(snapshot.rows[item.id]!, columns: columns, visibility: visibility, inFolder: false, localScope: localScope)
+                                    recordingRow(snapshot.rows[item.id]!, columns: columns, visibility: visibility, compactRows: compactRows, inFolder: false, localScope: localScope)
                                 }
                             } else {
                                 ForEach(snapshot.rootEntries) { entry in
                                     switch entry {
                                     case .folder(let folder):
                                         RecordingFolderGroup(folder: folder, snapshot: snapshot, expanded: $expandedFolders) { item in
-                                            recordingRow(snapshot.rows[item.id]!, columns: columns, visibility: visibility, inFolder: true, localScope: localScope)
+                                            recordingRow(snapshot.rows[item.id]!, columns: columns, visibility: visibility, compactRows: compactRows, inFolder: true, localScope: localScope)
                                         }
                                     case .recording(let item):
-                                        recordingRow(snapshot.rows[item.id]!, columns: columns, visibility: visibility, inFolder: false, localScope: localScope)
+                                        recordingRow(snapshot.rows[item.id]!, columns: columns, visibility: visibility, compactRows: compactRows, inFolder: false, localScope: localScope)
                                     }
                                 }
                             }
@@ -301,7 +308,7 @@ struct RecordingsView: View {
         localDeletionCandidate = nil
     }
 
-    private func recordingRow(_ row: RecordingListRow, columns: RecordingMetadataColumns, visibility: RecordingMetadataColumns.Visibility, inFolder: Bool, localScope: String?, inSeries: Bool = false) -> some View {
+    private func recordingRow(_ row: RecordingListRow, columns: RecordingMetadataColumns, visibility: RecordingMetadataColumns.Visibility, compactRows: Bool, inFolder: Bool, localScope: String?, inSeries: Bool = false) -> some View {
         let item = row.item
         let duration = row.duration
         let progress = library.progress(for: item)
@@ -311,6 +318,7 @@ struct RecordingsView: View {
         let local = offline.isAvailable(recordingID: item.id, scope: localScope)
         let localDescription = local ? " · " + L10n.text("offlineAvailable") : ""
         return HStack(spacing: 6) {
+            RecordingRowPicture(monitor: monitor, item: item, compact: compactRows)
             Image(systemName: progressUnknown ? "questionmark.circle" : progress.symbol).foregroundStyle(Color(nsColor: WorkspacePalette.secondary))
                 .frame(width: 14).help(progressLabel).accessibilityLabel(progressLabel)
             HStack(spacing: 5) {
@@ -505,18 +513,18 @@ struct RecordingPlayerView: View {
             if let item = library.selected {
                 GeometryReader { geometry in
                     let expansion = layoutProgress(geometry.size.width, from: 410, to: 540)
-                    if item.subtitleText != nil || item.detail != nil || (monitor.connected && !item.imageReferences.isEmpty) {
+                    if item.subtitleText != nil || item.detail != nil || item.isRunning || item.hasError || (monitor.connected && !item.imageReferences.isEmpty) {
                         // Keep room for two rows of controls and the scrollable programme details.
                         let minimumPlayer = max(165, min(250 - 85 * expansion, geometry.size.height - 71))
                         RecordingSplitView(name: "TunerfensterRecordingPlayerWorkspace", isVertical: false,
                                            minimumFirst: minimumPlayer, minimumSecond: 60, initialFraction: 0.78,
                                            initialLength: geometry.size.height, proportionalResize: true) {
-                            playbackPanel(item, headerExpansion: expansion).frame(maxHeight: .infinity)
+                            playbackPanel(item, headerExpansion: expansion, hasDetails: true).frame(maxHeight: .infinity)
                         } second: {
                             programmeDetails(item).frame(maxHeight: .infinity).recordingPanel()
                         }
                     } else {
-                        playbackPanel(item, headerExpansion: expansion)
+                        playbackPanel(item, headerExpansion: expansion, hasDetails: false)
                     }
                 }
             } else {
@@ -532,21 +540,40 @@ struct RecordingPlayerView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func playbackPanel(_ item: SavedRecording, headerExpansion: CGFloat) -> some View {
+    @State private var compactHeader = false
+
+    private func playbackPanel(_ item: SavedRecording, headerExpansion: CGFloat, hasDetails: Bool) -> some View {
+        GeometryReader { space in
+            let tight = space.size.height < 230
+            let compact = hasDetails && (tight || (space.size.height < 300 && (item.isRunning || item.hasError)))
+            VStack(alignment: .leading, spacing: tight ? 4 : 8) {
+                recordingHeader(item, expansion: headerExpansion, compact: compact)
+                player(item)
+            }
+            .padding(tight ? 6 : RecordingWorkspaceLayout.panelInset)
+            .onChange(of: compact, initial: true) { _, value in compactHeader = value }
+        }
+        .recordingPanel()
+    }
+
+    private func recordingHeader(_ item: SavedRecording, expansion headerExpansion: CGFloat, compact: Bool) -> some View {
         let metadata = [item.subtitleText, item.channelname, item.dateLabel].compactMap { $0 }.joined(separator: " · ")
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8 + 4 * headerExpansion) {
-                if let channel = monitor.recordingChannel(for: item), channel.hasLogoReference {
+                if !compact, let channel = monitor.recordingChannel(for: item), channel.hasLogoReference {
                     WorkspaceChannelLogo(monitor: monitor, channel: channel).frame(width: 40 + 24 * headerExpansion, height: 34)
                     Divider().frame(height: 32)
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     RecordingHeaderLine {
-                        Text(item.programmeTitle).font(.system(size: 18, weight: .bold)).lineLimit(2).textSelection(.enabled)
+                        Text(item.programmeTitle).font(.system(size: compact ? 16 : 18, weight: .bold))
+                            .lineLimit(2).minimumScaleFactor(0.82).textSelection(.enabled).help(item.programmeTitle)
                     }
-                    RecordingHeaderLine {
-                        Text(metadata).font(.system(size: 13)).foregroundStyle(Color(nsColor: WorkspacePalette.secondary))
-                            .lineLimit(2).help(metadata)
+                    if !compact {
+                        RecordingHeaderLine {
+                            Text(metadata).font(.system(size: 13)).foregroundStyle(Color(nsColor: WorkspacePalette.secondary))
+                                .lineLimit(2).minimumScaleFactor(0.9).help(metadata)
+                        }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 Menu {
@@ -556,20 +583,21 @@ struct RecordingPlayerView: View {
                     Button(L10n.text("deleteRecording"), role: .destructive) { library.requestDeletion(item) }.disabled(!library.canDelete(item))
                 } label: { Image(systemName: "ellipsis") }.menuIndicator(.hidden).fixedSize().accessibilityLabel(L10n.text("moreActions"))
             }
-            if item.hasError, let status = item.status, !status.isEmpty {
-                Label(status, systemImage: "exclamationmark.triangle")
-                    .font(.callout).foregroundStyle(ThemeColors.warning)
-            }
-            if item.isRunning, monitor.connected, let api = monitor.programmeAPI, !api.connection.isRemote {
-                RecordingExtensionControl(api: api, uuid: item.id, stop: item.stop_real) {
-                    Task { await library.refresh(background: true) }
-                }
-                .id(item.id).id(ObjectIdentifier(api))
-            }
-            player(item)
+            if !compact { recordingStatus(item) }
         }
-        .padding(RecordingWorkspaceLayout.panelInset)
-        .recordingPanel()
+    }
+
+    @ViewBuilder private func recordingStatus(_ item: SavedRecording) -> some View {
+        if item.hasError {
+            Label(item.failureReason, systemImage: "exclamationmark.triangle")
+                .font(.callout).foregroundStyle(ThemeColors.warning)
+        }
+        if item.isRunning, monitor.connected, let api = monitor.programmeAPI, !api.connection.isRemote {
+            RecordingExtensionControl(api: api, uuid: item.id, stop: item.stop_real) {
+                Task { await library.refresh(background: true) }
+            }
+            .id(item.id).id(ObjectIdentifier(api))
+        }
     }
 
     private func player(_ item: SavedRecording) -> some View {
@@ -591,7 +619,7 @@ struct RecordingPlayerView: View {
                             Text(playerMessage).font(.callout).multilineTextAlignment(.center)
                             RecordingEpisodeEndView(library: library, playback: playback)
                         }.padding(20).foregroundStyle(.white)
-                            .background(.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 6))
+                            .background { VideoBackdrop().clipShape(RoundedRectangle(cornerRadius: 6)) }
                     }
                 }
             }
@@ -606,18 +634,29 @@ struct RecordingPlayerView: View {
         }
     }
 
+    @AppStorage(TitlePictureStyle.key) private var pictureStyle = TitlePictureStyle.card
     private func programmeDetails(_ item: SavedRecording) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 7) {
-                Text(L10n.text("recordingProgrammeDetails")).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                    .accessibilityAddTraits(.isHeader)
+                // Keep the entire header reachable when the upper pane is too short
+                // for both the metadata and the playback controls.
+                if compactHeader {
+                    recordingStatus(item)
+                    Text([item.channelname, item.dateLabel].compactMap { $0 }.joined(separator: " · "))
+                        .font(.callout).foregroundStyle(Color(nsColor: WorkspacePalette.secondary))
+                }
+                ProgrammeHeading(api: monitor.connected ? monitor.programmeAPI : nil, references: item.imageReferences) {
+                    Text(compactHeader || pictureStyle == .wide ? item.programmeTitle : L10n.text("recordingProgrammeDetails"))
+                        .font(pictureStyle == .wide ? .title2.bold() : .subheadline.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
+                }
                 if let subtitle = item.subtitleText {
                     Text(subtitle).font(.system(size: 15, weight: .bold)).textSelection(.enabled)
                 }
                 ProgrammeArtwork(api: monitor.connected ? monitor.programmeAPI : nil,
-                                 references: item.imageReferences, detail: item.detail)
+                                 references: item.imageReferences, detail: item.detail, hasHeading: true)
             }
-                .frame(maxWidth: 760, alignment: .leading)
+                .frame(maxWidth: pictureStyle == .wide ? .infinity : 760, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(RecordingWorkspaceLayout.panelInset)
                 .background(AutomaticScrollIndicators())

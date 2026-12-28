@@ -3,7 +3,9 @@ import SwiftUI
 /// Snapshot the selected programme and its connection before the next EPG or live update.
 struct GuideAutoTimerRequest: Identifiable {
     let id = UUID()
-    let selection: GuideSelectedProgramme
+    let serverID: String
+    let title: String?
+    let channel: String?
     let api: API
     let timeZone: TimeZone
     let cachedOptions: AutoTimerChannelOptions?
@@ -29,8 +31,8 @@ struct GuideAutoTimerSheet: View {
             }
             if let options = request.cachedOptions ?? loadedOptions {
                 AutoTimerEditor(rule: request.rule, options: options, api: request.api, previewBesideFields: true,
-                                scrollsFields: true, serverID: request.selection.serverID, busy: saving, timeZone: request.timeZone,
-                                initialEdits: request.rule == nil ? .init(title: request.selection.event.title, channel: request.selection.event.channelUuid) : .init(),
+                                scrollsFields: true, serverID: request.serverID, busy: saving, timeZone: request.timeZone,
+                                initialEdits: request.rule == nil ? .init(title: request.title, channel: request.channel) : .init(),
                                 save: save, cancel: { dismiss() })
                     .frame(height: 470)
             } else {

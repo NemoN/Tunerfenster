@@ -1,23 +1,24 @@
 import SwiftUI
 
-private struct PlayRunningRecordingKey: EnvironmentKey {
+private struct PlayGuideRecordingKey: EnvironmentKey {
     static let defaultValue: @MainActor (SavedRecording, API) -> Bool = { _, _ in false }
 }
 
 extension EnvironmentValues {
-    var playRunningRecording: @MainActor (SavedRecording, API) -> Bool {
-        get { self[PlayRunningRecordingKey.self] }
-        set { self[PlayRunningRecordingKey.self] = newValue }
+    var playGuideRecording: @MainActor (SavedRecording, API) -> Bool {
+        get { self[PlayGuideRecordingKey.self] }
+        set { self[PlayGuideRecordingKey.self] = newValue }
     }
 }
 
 struct RunningRecordingButton: View {
     let api: API
     let target: RunningRecordingTarget
+    var bottomSpacing: CGFloat = 0
     var didPlay: () -> Void = {}
 
     var body: some View {
-        Control(api: api, target: target, didPlay: didPlay)
+        Control(api: api, target: target, bottomSpacing: bottomSpacing, didPlay: didPlay)
             .id(target)
             .id(ObjectIdentifier(api))
     }
@@ -25,8 +26,9 @@ struct RunningRecordingButton: View {
     private struct Control: View {
         let api: API
         let target: RunningRecordingTarget
+        let bottomSpacing: CGFloat
         let didPlay: () -> Void
-        @Environment(\.playRunningRecording) private var play
+        @Environment(\.playGuideRecording) private var play
         @State private var availableID: String?
         @State private var requestedID: String?
         @State private var unavailable = false
@@ -39,6 +41,7 @@ struct RunningRecordingButton: View {
                     }
                     .accessibilityIdentifier("watchRecordingFromStart")
                     .disabled(requestedID != nil)
+                    .padding(.bottom, bottomSpacing)
                 }
             }
             .task(id: requestedID) {

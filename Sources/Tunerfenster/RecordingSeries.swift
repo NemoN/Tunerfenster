@@ -14,6 +14,12 @@ struct RecordingEpisodeNumber: Equatable, Comparable, Hashable {
         #"(?i)^\s*(\d+)x(\d+)\s*$"#
     ].map { try! NSRegularExpression(pattern: $0) }
 
+    init?(season: Int?, episode: Int?) {
+        guard let episode, episode > 0 else { return nil }
+        self.season = max(0, season ?? 0)
+        self.episode = episode
+    }
+
     init?(_ text: String?) {
         guard let text else { return nil }
         let string = text as NSString
@@ -55,6 +61,14 @@ struct RecordingSeriesIndex {
     private let groups: [Key: Group]
     private let numbers: [String: RecordingEpisodeNumber]
 
+    init(_ items: [SavedRecording], storageRoots: [RecordingStorage]) {
+        let folders = RecordingFolderTree(items: items, storageRoots: storageRoots)
+        let names = folders.folderNames
+        self.init(items) { item in
+            item.seriesTitle(in: (folders.ancestors[item.id] ?? []).compactMap { names[$0] })
+        }
+    }
+
     init(_ items: [SavedRecording], seriesTitle: (SavedRecording) -> String? = { $0.seriesTitle }) {
         var keys = [String: Key]()
         var grouped = [Key: [SavedRecording]]()
@@ -62,7 +76,7 @@ struct RecordingSeriesIndex {
         var numbers = [String: RecordingEpisodeNumber]()
         for item in items {
             let title = seriesTitle(item)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let normalized = title?.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
+            let normalized = title.map(Self.normalizedTitle)
             let key = Key(scope: item.offlineSeriesScope, title: normalized, singleID: (normalized ?? "").isEmpty ? item.id : nil)
             keys[item.id] = key
             grouped[key, default: []].append(item)
@@ -85,6 +99,30 @@ struct RecordingSeriesIndex {
             return Group(id: key, title: titles[key] ?? items[0].programmeTitle, episodes: ordered)
         }
     }
+
+    static func normalizedTitle(_ title: String) -> String {
+        title.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
+    }
+
+    // The EPG also offers a single recorded episode, even when the library
+    // has too few episodes to show a group in the series view.
+    func episodes(titled title: String) -> [SavedRecording] {
+        groups[Key(scope: nil, title: Self.normalizedTitle(title), singleID: nil)]?.episodes ?? []
+    }
+
+    /// Some providers combine series and episode names. Prefer the whole
+    /// title, then the longest prefix actually present in this library.
+    func matchingTitle(_ title: String) -> String {
+        guard !title.isEmpty, episodes(titled: title).isEmpty else { return title }
+        for index in title.indices.reversed() where ":–—".contains(title[index]) || title[index...].hasPrefix(" - ") {
+            let prefix = title[..<index].trimmingCharacters(in: .whitespaces)
+            if !episodes(titled: prefix).isEmpty,
+               RecordingTitle.withoutFolderPrefix(title, folders: [prefix]) != title { return prefix }
+        }
+        return title
+    }
+
+    func group(for key: Key) -> Group? { groups[key] }
 
     func key(for id: String?) -> Key? { id.flatMap { keys[$0] } }
 

@@ -1,6 +1,7 @@
 import Foundation
 
 struct RecordingFile: Decodable, Equatable, Sendable {
+    var start: Double? = nil
     var filename: String? = nil
 }
 
@@ -23,6 +24,15 @@ struct RecordingFolderTree {
     private(set) var unfiled = [SavedRecording]()
     private(set) var paths = [String: String]()
     private(set) var ancestors = [String: [String]]()
+
+    var folderNames: [String: String] {
+        var names = [String: String]()
+        func collect(_ folders: [RecordingFolder]) {
+            for folder in folders { names[folder.id] = folder.name; collect(folder.folders) }
+        }
+        collect(folders)
+        return names
+    }
 
     func sorted(using order: RecordingSort) -> Self {
         var result = self

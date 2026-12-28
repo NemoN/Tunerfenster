@@ -4,13 +4,32 @@ import SwiftUI
 enum AppLanguage: String, CaseIterable, Identifiable {
     case english = "en"
     case german = "de"
+    case french = "fr"
+    case dutch = "nl"
+    case spanish = "es"
+    case italian = "it"
     var id: String { rawValue }
-    var name: String { self == .german ? "Deutsch (DE)" : "English (EN)" }
-    var locale: Locale { Locale(identifier: self == .german ? "de_DE" : "en_GB") }
+    var name: String {
+        switch self {
+        case .english: "English (EN)"
+        case .german: "Deutsch (DE)"
+        case .french: "Français (FR)"
+        case .dutch: "Nederlands (NL)"
+        case .spanish: "Español (ES)"
+        case .italian: "Italiano (IT)"
+        }
+    }
+    var locale: Locale { Locale(identifier: ["de": "de_DE", "fr": "fr_FR", "nl": "nl_NL", "es": "es_ES", "it": "it_IT"][rawValue] ?? "en_GB") }
+    var guideCode: String { ["de": "deu", "fr": "fra", "nl": "nld", "es": "spa", "it": "ita"][rawValue] ?? "eng" }
+    var recordingCode: String { ["de": "ger", "fr": "fre", "nl": "dut", "es": "spa", "it": "ita"][rawValue] ?? "eng" }
 
     static func initial(defaults: UserDefaults = .standard, preferredLanguages: [String] = Locale.preferredLanguages) -> AppLanguage {
         if let value = defaults.string(forKey: "interfaceLanguage"), let language = AppLanguage(rawValue: value) { return language }
-        return preferredLanguages.first?.lowercased().hasPrefix("de") == true ? .german : .english
+        for preference in preferredLanguages {
+            if let code = Locale(identifier: preference).language.languageCode?.identifier,
+               let match = AppLanguage(rawValue: code) { return match }
+        }
+        return .english
     }
 }
 
@@ -37,16 +56,26 @@ enum L10n {
     }
 
     private static let english = translations(for: .english)
-    private static let german = translations(for: .german)
+    private static let tables = Dictionary(uniqueKeysWithValues: AppLanguage.allCases.map { ($0, translations(for: $0)) })
 
     static func text(_ key: String, _ arguments: String...) -> String {
         text(key, arguments: arguments, language: language)
     }
 
     static func text(_ key: String, arguments: [String], language: AppLanguage) -> String {
-        let table = language == .german ? german : english
+        let table = tables[language] ?? english
         let format = table[key] ?? english[key] ?? key
         return String(format: format, locale: language.locale, arguments: arguments)
+    }
+
+    static func count(_ value: Int, one: String, many: String, language: AppLanguage = language) -> String {
+        text(value == 1 ? one : many, arguments: [String(value)], language: language)
+    }
+
+    static func dateTime(_ date: Date, zone: TimeZone, language: AppLanguage = language,
+                         clock: ClockFormat = .current) -> String {
+        date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened,
+                                        locale: clock.locale(language.locale), timeZone: zone))
     }
 
     static func decimal(_ value: Double) -> String {
@@ -74,51 +103,46 @@ final class LanguageStore: ObservableObject {
         }
     }
 
+    private let delegates = NSMapTable<NSMenu, LocalizedMenuDelegate>.weakToStrongObjects()
+
     private init() {
-        // SwiftUI can rebuild AppKit's standard menus after a scene update.
-        // Translate newly inserted or renamed items as well as existing ones.
+        // Attach only to the main menu bar. A menu's item notifications also
+        // fire halfway through SwiftUI's updates, while items are being removed.
         for name in [NSMenu.didAddItemNotification, NSMenu.didChangeItemNotification] {
-            menuObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.localizeNativeMenus() }
+            menuObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                MainActor.assumeIsolated {
+                    guard let self, !self.translatingMenus, let menu = note.object as? NSMenu,
+                          menu === NSApp.mainMenu else { return }
+                    self.localizeNativeMenus()
+                }
             })
         }
+        menuObservers.append(NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] note in
+            MainActor.assumeIsolated {
+                guard let window = note.object as? NSWindow else { return }
+                self?.localizeWindow(window)
+            }
+        })
+    }
+
+    private func localizeWindow(_ window: NSWindow) {
+        let title = NativeMenuTranslation.windowTitle(window.title, language: language)
+        if title != window.title { window.title = title }
     }
 
     func localizeNativeMenus() {
-        guard !translatingMenus else { return }
+        guard !translatingMenus, let bar = NSApp.mainMenu else { return }
         translatingMenus = true
         defer { translatingMenus = false }
-        func translate(_ menu: NSMenu) {
-            for item in menu.items {
-                if let key = Self.nativeTitles[item.title] {
-                    let title = L10n.text(key)
-                    if item.title != title { item.title = title }
-                }
-                if let submenu = item.submenu {
-                    if let key = Self.nativeTitles[submenu.title] {
-                        let title = L10n.text(key)
-                        if submenu.title != title { submenu.title = title }
-                    }
-                    translate(submenu)
-                }
-            }
+        NativeMenuTranslation.apply(to: bar, language: language)
+        for item in bar.items {
+            guard let menu = item.submenu, let original = menu.delegate,
+                  !(original is LocalizedMenuDelegate),
+                  original.responds(to: #selector(NSMenuDelegate.menuNeedsUpdate(_:))) else { continue }
+            let translator = LocalizedMenuDelegate(original: original) { L10n.language }
+            delegates.setObject(translator, forKey: menu)
+            menu.delegate = translator
         }
-        if let menu = NSApp.mainMenu { translate(menu) }
-        for window in NSApp.windows where Self.nativeTitles[window.title] == "softwareUpdates" {
-            window.title = L10n.text("softwareUpdates")
-        }
+        for window in NSApp.windows { localizeWindow(window) }
     }
-
-    private static let nativeTitles: [String: String] = {
-        let keys = ["menuEdit", "menuView", "menuWindow", "menuHelp", "menuServices", "menuUndo", "menuRedo", "menuCut", "menuCopy", "menuPaste", "menuPasteStyle", "menuDelete", "menuSelectAll", "menuMinimize", "menuZoom", "menuBringAll", "menuEnterFullScreen", "menuExitFullScreen", "menuShowToolbar", "menuHideToolbar", "menuCustomizeToolbar", "menuAbout", "settingsMenu", "menuHideApp", "menuHideOthers", "menuShowAll", "menuQuit", "menuAppHelp", "softwareUpdates"]
-        var result = [String: String]()
-        for language in AppLanguage.allCases {
-            let table = L10n.translations(for: language)
-            for key in keys { if let title = table[key] { result[title] = key } }
-        }
-        for title in ["Settings…", "Settings …", "Einstellungen…", "Einstellungen …"] {
-            result[title] = "settingsMenu"
-        }
-        return result
-    }()
 }

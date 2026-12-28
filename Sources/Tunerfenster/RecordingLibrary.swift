@@ -10,7 +10,7 @@ struct RecordingText: Decodable, Equatable, Sendable {
         else { values = try value.decode([String: String].self) }
     }
     var localized: String? {
-        [values[L10n.language == .german ? "ger" : "eng"], values[L10n.language.rawValue], values[""],
+        [values[L10n.language.recordingCode], values[L10n.language.guideCode], values[L10n.language.rawValue], values[""],
          values["eng"], values.keys.sorted().compactMap { values[$0] }.first]
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
     }
@@ -36,6 +36,18 @@ struct SavedRecording: Decodable, Equatable, Identifiable, Sendable {
     var broadcast: Int? = nil
     var start: Double? = nil
     var stop: Double? = nil
+    var start_real: Double? = nil
+    var create: Double? = nil
+
+    func liveDelay(position: Double, now: Date) -> Double? {
+        let first = files?.compactMap(\.start).filter { $0.isFinite && $0 > 0 }.min()
+        let scheduled = start_real.flatMap { $0 > 0 ? $0 : nil } ?? start
+        guard let origin = first ?? [scheduled, create].compactMap({ $0 }).filter({ $0.isFinite && $0 > 0 }).max(),
+              position.isFinite, position >= 0 else { return nil }
+        return max(0, now.timeIntervalSince1970 - origin - position)
+    }
+    var start_extra: Int? = nil
+    var stop_extra: Int? = nil
     var stop_real: Double? = nil
     var duration: Double? = nil
     var fileDuration: Double? = nil
@@ -613,6 +625,12 @@ final class RecordingLibrary: ObservableObject {
         playback.stop()
     }
 
+    func silenceForTVWindow() {
+        guard playbackRequested, !muted else { return }
+        muted = true
+        playback.setMuted(true)
+    }
+
     func toggleMute() {
         guard selected != nil, playbackRequested else { return }
         muted.toggle(); playback.setMuted(muted)
@@ -630,6 +648,18 @@ final class RecordingLibrary: ObservableObject {
         else { playback.togglePaused(); checkpointProgress(force: true) }
     }
 
+    var openLive: ((String) -> Bool)?
+    var liveChannel: String? {
+        guard let selected, selected.isRunning || progressSession?.running == true,
+              playingLocalURL == nil, let channel = selected.channel, !channel.isEmpty else { return nil }
+        return channel
+    }
+
+    @discardableResult func returnToLive() -> Bool {
+        guard let channel = liveChannel else { return false }
+        return openLive?(channel) == true
+    }
+
     func updatePlayback() async {
         let request = playRequest
         await playback.updateTimeline(fallbackDuration: commercialFileDuration ?? selected?.recordedDuration ?? 0)
@@ -637,6 +667,9 @@ final class RecordingLibrary: ObservableObject {
         let sample = RecordingPlaybackSample(position: playback.positionSeconds, duration: playback.durationSeconds,
             playing: playback.isPlaying, paused: playback.isPaused, ended: playback.ended,
             failed: playback.failed || playback.resumeFailed, restoring: playback.restoringPosition || playback.resumeFailed)
+        let atLiveEdge = selected?.liveDelay(position: sample.position, now: Date()).map { $0 <= 10 } ?? false
+        if sample.ended, !sample.failed, !sample.restoring, (!sample.prematurelyEnded || atLiveEdge),
+           preferences.bool(forKey: "returnLiveAfterRecording"), returnToLive() { return }
         if await recoverPlaybackIfNeeded(sample) { return }
         if commercialPreferences.automatic, commercialsError == nil, !commercialsLoading, !timelineEditing,
            playbackRequested, !opening, playback.isPlaying, !playback.isPaused,

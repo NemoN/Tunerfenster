@@ -64,10 +64,15 @@ final class RecordingPreviewDecoder {
     }
 }
 
-/// A silent, offscreen VLC player for one drag on the recording timeline.
-private final class VLCPreviewDecoder: @unchecked Sendable {
+/// A silent, offscreen decoder. Recordings reuse the player across seeks,
+/// while a finite timeshift sample is closed as soon as its first frame arrives.
+final class VLCPreviewDecoder: @unchecked Sendable {
     private static let worker = DispatchQueue(label: "de.local.Tunerfenster.recordingPreview", qos: .userInitiated)
-    private let url: URL
+    private enum Input {
+        case recording(URL)
+        case timeshift(any LiveInputReader)
+    }
+    private let input: Input
     private let estimated: Bool
     private let frames = NSCondition()
     private var latest: CGImage?
@@ -76,8 +81,18 @@ private final class VLCPreviewDecoder: @unchecked Sendable {
     private var player: Player?
 
     init(url: URL, estimated: Bool) {
-        self.url = url
+        input = .recording(url)
         self.estimated = estimated
+    }
+
+    init(timeshift reader: any LiveInputReader) {
+        input = .timeshift(reader)
+        estimated = false
+    }
+
+    func firstFrame() async -> CGImage? {
+        guard case .timeshift = input else { return nil }
+        return await run { self.open(duration: nil, until: Date().addingTimeInterval(2.5)) }
     }
 
     deinit {
@@ -86,13 +101,18 @@ private final class VLCPreviewDecoder: @unchecked Sendable {
 
     func image(at seconds: Double, duration: Double) async -> CGImage? {
         guard seconds.isFinite, duration.isFinite, duration > 0 else { return nil }
+        return await run { self.decode(seconds: seconds, duration: duration) }
+    }
+
+    private func run(_ work: @escaping @Sendable () -> CGImage?) async -> CGImage? {
         return await withTaskCancellationHandler {
             await withCheckedContinuation { result in
                 Self.worker.async {
-                    result.resume(returning: self.decode(seconds: seconds, duration: duration))
+                    result.resume(returning: self.frames.withLock({ self.cancelled }) ? nil : work())
                 }
             }
         } onCancel: {
+            if case .timeshift(let reader) = self.input { reader.cancel() }
             self.frames.withLock {
                 self.cancelled = true
                 self.frames.broadcast()
@@ -118,22 +138,26 @@ private final class VLCPreviewDecoder: @unchecked Sendable {
         return cancelled ? nil : image
     }
 
+    private func open(duration: Double?, until deadline: Date) -> CGImage? {
+        frames.withLock { latest = nil }
+        player = Player(input: input, duration: duration) { [weak self] image in self?.receive(image) }
+        guard let player else { return nil }
+        let first = nextFrame(until: deadline)
+        if first == nil || duration == nil {
+            player.close()
+            self.player = nil
+        }
+        return first
+    }
+
     private func decode(seconds: Double, duration: Double) -> CGImage? {
-        guard !frames.withLock({ cancelled }) else { return nil }
         let deadline = Date().addingTimeInterval(4)
         if let player, [5, 6, 7].contains(player.api.state(player.handle)) {
             player.close()
             self.player = nil
         }
         if player == nil {
-            frames.withLock { latest = nil }
-            player = Player(url: url, duration: duration) { [weak self] image in self?.receive(image) }
-            guard let player else { return nil }
-            guard let first = nextFrame(until: deadline) else {
-                player.close()
-                self.player = nil
-                return nil
-            }
+            guard let first = open(duration: duration, until: deadline), let player else { return nil }
             if seconds <= 0 {
                 player.api.setPause(player.handle, 1)
                 return first
@@ -190,17 +214,23 @@ private final class VLCPreviewDecoder: @unchecked Sendable {
         private let media: VLCRef
         private let output: GatewayVideoOutput
 
-        init?(url: URL, duration: Double, receive: @escaping @Sendable (CGImage) -> Void) {
-            guard case .success(let api) = VLC.shared,
-                  let media = url.absoluteString.withCString({ api.mediaNew(api.instance, $0) }) else { return nil }
+        init?(input: Input, duration: Double?, receive: @escaping @Sendable (CGImage) -> Void) {
+            guard case .success(let api) = VLC.shared else { return nil }
+            let source: VLCRef?
+            switch input {
+            case .recording(let url): source = url.absoluteString.withCString { api.mediaNew(api.instance, $0) }
+            case .timeshift(let reader): source = api.media(for: reader)
+            }
+            guard let media = source else { return nil }
             guard let handle = api.playerNew(api.instance) else { api.mediaRelease(media); return nil }
             self.api = api
             self.media = media
             self.handle = handle
             output = GatewayVideoOutput(thumbnail: receive)
-            for option in [":no-audio", ":no-spu", ":avcodec-hw=none", ":no-sub-autodetect-file",
-                           ":network-caching=150", ":file-caching=100", duration > 3 ? ":rate=4" : ":rate=1",
-                           ":clock-jitter=0"] {
+            let options = duration.map { [":network-caching=150", ":file-caching=100", $0 > 3 ? ":rate=4" : ":rate=1"] }
+                ?? [":demux=ts", ":live-caching=40", ":file-caching=40", ":network-caching=40",
+                    ":no-ts-trust-pcr", ":avcodec-threads=1", ":no-drop-late-frames"]
+            for option in options + [":no-audio", ":no-spu", ":avcodec-hw=none", ":no-sub-autodetect-file", ":clock-jitter=0"] {
                 option.withCString { api.mediaOption(media, $0) }
             }
             api.setMedia(handle, media)

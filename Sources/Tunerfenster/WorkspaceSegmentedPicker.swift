@@ -2,34 +2,52 @@ import SwiftUI
 import AppKit
 
 struct WorkspaceSegmentedPicker<Value: Hashable>: View {
+    @Environment(\.workspaceAccent) private var accent
     let title: String
     let values: [Value]
     @Binding var selection: Value
     var symbol: (Value) -> String? = { _ in nil }
+    var count: ((Value) -> String?)? = nil
     let label: (Value) -> String
 
     var body: some View {
-        NativeSegments(title: title, values: values, selection: $selection, label: label)
+        let titles = values.map(label)
+        let counts = values.map { count?($0) }
+        let labels = titles.indices.map { index in
+            titles[index] + (counts[index].map { "  " + $0 } ?? "")
+        }
+        let required = counts.contains(where: { $0 != nil }) ? WorkspaceSegmentLayout.singleLineWidth(labels) : 0
+        NativeSegments(title: title, values: values, selection: $selection, labels: labels)
             .overlay {
-                // Match the native equal-width hit regions. AppKit owns input, focus and accessibility.
-                HStack(spacing: 0) {
-                    ForEach(values.indices, id: \.self) { index in
-                        let value = values[index]
-                        let selected = value == selection
-                        HStack(spacing: 7) {
-                            if let icon = symbol(value) {
-                                Image(systemName: icon)
+                // AppKit owns input, focus and accessibility. Keep its equal-width hit regions
+                // even when a long title forces all counts onto a second line.
+                GeometryReader { proxy in
+                    let stacked = proxy.size.width < required
+                    HStack(spacing: 0) {
+                        ForEach(values.indices, id: \.self) { index in
+                            let value = values[index]
+                            let selected = value == selection
+                            HStack(spacing: 7) {
+                                if let icon = symbol(value) { Image(systemName: icon) }
+                                if stacked, let number = counts[index] {
+                                    VStack(spacing: 0) {
+                                        Text(titles[index])
+                                        Text(number).monospacedDigit()
+                                    }.font(.system(size: 12, weight: selected ? .semibold : .medium))
+                                } else {
+                                    Text(labels[index])
+                                }
                             }
-                            Text(label(value))
-                        }
                             .font(.system(size: 14, weight: selected ? .semibold : .medium))
-                            .lineLimit(1)
-                            .foregroundStyle(Color(nsColor: selected ? WorkspacePalette.selectionText : WorkspacePalette.ink))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background { if selected { WorkspaceSelectionBackground(fill: WorkspacePalette.tab) } }
+                            .lineLimit(1).minimumScaleFactor(0.84)
+                            .padding(.horizontal, 4)
+                            .foregroundStyle(Color(nsColor: selected ? accent.workspace.text : WorkspacePalette.ink))
+                            .frame(width: proxy.size.width / CGFloat(max(1, values.count)), height: proxy.size.height)
+                            .background { if selected { WorkspaceSelectionBackground(isTab: true) } }
                             .overlay(alignment: .leading) {
                                 if index > 0, !selected, values[index - 1] != selection { WorkspaceSegmentDivider() }
                             }
+                        }
                     }
                 }
                 .workspaceSegments().allowsHitTesting(false).accessibilityHidden(true)
@@ -38,11 +56,20 @@ struct WorkspaceSegmentedPicker<Value: Hashable>: View {
     }
 }
 
+enum WorkspaceSegmentLayout {
+    static func singleLineWidth(_ labels: [String]) -> CGFloat {
+        // Measure the selected weight so changing the selection never shifts the labels.
+        let font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        let widest = labels.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        return (ceil(widest) + 10) * CGFloat(labels.count)
+    }
+}
+
 private struct NativeSegments<Value: Hashable>: NSViewRepresentable {
     let title: String
     let values: [Value]
     @Binding var selection: Value
-    let label: (Value) -> String
+    let labels: [String]
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -51,7 +78,6 @@ private struct NativeSegments<Value: Hashable>: NSViewRepresentable {
         control.trackingMode = .selectOne
         control.segmentStyle = .rounded
         control.segmentDistribution = .fillEqually
-        control.selectedSegmentBezelColor = WorkspacePalette.tab
         control.controlSize = .large
         control.font = .systemFont(ofSize: 14, weight: .medium)
         control.target = context.coordinator
@@ -61,9 +87,9 @@ private struct NativeSegments<Value: Hashable>: NSViewRepresentable {
 
     func updateNSView(_ control: NSSegmentedControl, context: Context) {
         context.coordinator.picker = self
+        control.selectedSegmentBezelColor = context.environment.workspaceAccent.workspace.tab
         if control.segmentCount != values.count { control.segmentCount = values.count }
-        for (index, value) in values.enumerated() {
-            let text = label(value)
+        for (index, text) in labels.enumerated() {
             if control.label(forSegment: index) != text { control.setLabel(text, forSegment: index) }
         }
         let selected = values.firstIndex(of: selection) ?? -1

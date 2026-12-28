@@ -113,7 +113,7 @@ struct AutoRecordingRuleEdits: Equatable {
 struct AutoTimerChannelOptions: Equatable, Sendable {
     let channels: [Channel]
     let tags: [GuideTag]
-    var tagError: String?
+    var tagError: AppError?
 
     static func load(from api: API) async throws -> Self {
         let channels: [Channel] = try await api.all("channel/grid")
@@ -122,7 +122,7 @@ struct AutoTimerChannelOptions: Equatable, Sendable {
             return order == .orderedSame ? $0.uuid < $1.uuid : order == .orderedAscending
         }
         do { return Self(channels: available, tags: try await api.guideTags()) }
-        catch { return Self(channels: available, tags: [], tagError: AppError.wrapping(error).localizedDescription) }
+        catch { return Self(channels: available, tags: [], tagError: AppError.wrapping(error)) }
     }
 }
 
@@ -223,6 +223,9 @@ extension API {
     func createAutoRecordingRule(_ edits: AutoRecordingRuleEdits) async throws {
         let pattern = edits.literalTitlePattern
         guard !pattern.isEmpty else { throw AppError.message("ruleInvalid") }
+        var edits = edits
+        if edits.preRoll == nil { edits.preRoll = recordingDefaults.before.map { $0 == 0 ? -2 : $0 } }
+        if edits.postRoll == nil { edits.postRoll = recordingDefaults.after.map { $0 == 0 ? -2 : $0 } }
         let profile = try await autoTimerProfile(id: edits.profileID)
         var conf: [String: Any] = ["title": pattern, "channel": edits.channel ?? "",
                                    "tag": edits.tag ?? "", "enabled": true, "config_uuid": profile.uuid]
@@ -239,7 +242,7 @@ extension API {
             guard let profile = available.first(where: { $0.uuid == id }) else { throw AppError.message("ruleProfileUnavailable") }
             return profile
         }
-        guard let profile = RecordingProfile.preferred(in: available) else { throw AppError.message("recordingNotConfigured") }
+        guard let profile = recordingDefaults.preferred(available) else { throw AppError.message("recordingNotConfigured") }
         return profile
     }
 }
@@ -252,8 +255,8 @@ final class RecordingManagementModel: ObservableObject {
         var recordings: [SavedRecording]
         let rules: [AutoRecordingRule]
         var channelOptions: AutoTimerChannelOptions?
-        var error: String?
-        var plannedError: String?
+        var error: AppError?
+        var plannedError: AppError?
 
         func recordings(for rule: AutoRecordingRule) -> [SavedRecording] {
             recordings.filter { $0.autorec == rule.id }
@@ -270,7 +273,7 @@ final class RecordingManagementModel: ObservableObject {
         let token = UUID(); generation = token
         if !background || groups.isEmpty { loading = true }
         if !background { error = nil }
-        let offline = L10n.text("managementDisconnected")
+        let offline = AppError.message("managementDisconnected")
         let results = await withTaskGroup(of: Group.self, returning: [Group].self) { tasks in
             for source in sources {
                 tasks.addTask {
@@ -289,13 +292,13 @@ final class RecordingManagementModel: ObservableObject {
                             async let options = AutoTimerChannelOptions.load(from: api)
                             async let planned = rules.isEmpty ? [] : api.plannedRecordings()
                             do { group.channelOptions = try await options }
-                            catch { group.error = AppError.wrapping(error).localizedDescription }
+                            catch { group.error = AppError.wrapping(error) }
                             do { group.recordings = try await planned }
-                            catch { group.plannedError = AppError.wrapping(error).localizedDescription }
+                            catch { group.plannedError = AppError.wrapping(error) }
                             return group
                         }
                     } catch {
-                        return Group(id: source.id, name: source.name, recordings: [], rules: [], error: AppError.wrapping(error).localizedDescription)
+                        return Group(id: source.id, name: source.name, recordings: [], rules: [], error: AppError.wrapping(error))
                     }
                 }
             }

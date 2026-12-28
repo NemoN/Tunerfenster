@@ -8,6 +8,8 @@ final class MediaPlaybackControls {
         let title: String
     }
 
+    private var mainSource: Source?
+    private var windowSource: Source?
     private var source: Source?
     private var changes: AnyCancellable?
     private var handlers = [(MPRemoteCommand, Any)]()
@@ -21,6 +23,16 @@ final class MediaPlaybackControls {
     private var published: State?
 
     func follow(_ source: Source?) {
+        mainSource = source
+        updateSource(windowSource ?? source)
+    }
+
+    func focusTVWindow(_ source: Source?) {
+        windowSource = source
+        updateSource(source ?? mainSource)
+    }
+
+    private func updateSource(_ source: Source?) {
         guard self.source != source else { return }
         changes = nil
         self.source = source

@@ -86,6 +86,18 @@ struct HTSPTransportStream {
                 UInt8(truncatingIfNeeded: v << 1) | 1]
     }
 
+    /// Keep a single video track and start fresh tables and continuity counters.
+    /// This mux is independent of the live audio, video and subtitle tracks.
+    func previewMux(for index: Int64) -> Self? {
+        guard let track = tracks[index], track.streamID == 0xe0 else { return nil }
+        return Self(index: index, video: track)
+    }
+
+    private init(index: Int64, video: Track) {
+        tracks = [index: video]
+        clockPID = video.pid
+    }
+
     mutating func packet(_ message: [String: HTSPValue]) -> Data? {
         guard let index = message["stream"]?.integer, let track = tracks[index],
               case .binary(let payload) = message["payload"], !payload.isEmpty else { return nil }

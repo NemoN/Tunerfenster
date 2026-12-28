@@ -11,6 +11,7 @@ struct LiveVideoSurface: View {
                 TeletextControls(playback: playback, navigation: navigation)
             }
             VideoSurface(playback: playback, onDoubleClick: onDoubleClick)
+                .id(ObjectIdentifier(playback))
         }
     }
 }

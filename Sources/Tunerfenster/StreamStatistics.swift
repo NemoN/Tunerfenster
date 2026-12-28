@@ -18,6 +18,27 @@ struct StreamStatistics: Sendable {
     let lostAudioBuffers: UInt32
     let width: UInt32
     let height: UInt32
+    var scan: Int32 = -1
+    var fps: Double = 0
+    var filter: Int32 = -1
+
+    var videoMode: String? {
+        guard height > 0, scan >= 0, fps.isFinite, fps > 0, fps < 1000 else { return nil }
+        let rate = fps * (scan == 1 ? 2 : 1)
+        let label = abs(rate.rounded() - rate) < 0.01 ? String(Int(rate.rounded())) : L10n.decimal(rate)
+        return "\(height)\(scan == 1 ? "i" : "p")\(label)"
+    }
+
+    var filterName: String? {
+        switch filter {
+        case 0: L10n.text("pictureOff")
+        case 1: "X"
+        case 2: "Bob"
+        case 3: "Yadif"
+        case 4: "Yadif 2×"
+        default: nil
+        }
+    }
 
     init(buffer: UnsafeRawBufferPointer, width: UInt32 = 0, height: UInt32 = 0) {
         precondition(buffer.count >= Self.byteCount)

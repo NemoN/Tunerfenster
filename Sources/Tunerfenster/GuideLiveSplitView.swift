@@ -212,15 +212,15 @@ struct GuideLivePreview: View {
             }.buttonStyle(.plain).padding(9).background { VideoControlsBackground(edge: .bottom) }
         }
         .overlay(alignment: .topTrailing) {
-            Button(action: stop) { Image(systemName: "xmark").padding(5).background(.black.opacity(0.6), in: Circle()) }
+            Button(action: stop) { Image(systemName: "xmark").padding(5).background { VideoBackdrop(opacity: 0.72).clipShape(Circle()) } }
                 .buttonStyle(.plain).padding(6).accessibilityLabel(L10n.text("guideStopStream"))
         }
         .contextMenu {
             Button(L10n.text("chooseChannel")) { choosingChannel = true }
             Button(L10n.text("receptionDetails")) { reception = true }
         }
-        .popover(isPresented: $choosingChannel) { ChannelSelectionView(monitor: monitor, tuner: tuner) { choosingChannel = false } }
-        .popover(isPresented: $reception) { ReceptionDetailsView(monitor: monitor, tuner: tuner) }
+        .popover(isPresented: $choosingChannel) { ChannelSelectionView(monitor: monitor, tuner: tuner) { choosingChannel = false }.modifier(WorkspacePopover()) }
+        .popover(isPresented: $reception) { ReceptionDetailsView(monitor: monitor, tuner: tuner).modifier(WorkspacePopover()) }
         .foregroundStyle(.white).environment(\.colorScheme, .dark)
         .clipShape(RoundedRectangle(cornerRadius: 8))
     }

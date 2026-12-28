@@ -4,6 +4,8 @@ struct ProgrammeArtwork: View {
     let api: API?
     let references: [String]
     var detail: String? = nil
+    var hasHeading = false
+    @AppStorage(TitlePictureStyle.key) private var style = TitlePictureStyle.card
     @State private var loaded: (request: Request, image: CGImage)?
 
     private struct Request: Equatable {
@@ -12,7 +14,7 @@ struct ProgrammeArtwork: View {
     }
 
     var body: some View {
-        let request = api.flatMap { references.isEmpty ? nil : Request(api: $0, references: references) }
+        let request = api.flatMap { references.isEmpty || (hasHeading && style == .wide) ? nil : Request(api: $0, references: references) }
         let image = loaded?.request == request ? loaded?.image : nil
         ZStack(alignment: .leading) {
             if let image, let detail, !detail.isEmpty {

@@ -19,29 +19,37 @@ struct StreamStatisticsOverlay: View {
                 }
                 ScrollView {
                     if let stats = snapshot {
-                        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 5) {
-                            if let size = playback.hlsSegmentSize {
-                                row("hlsSegment", size)
-                            } else if stats.width > 0 {
-                                row("statsResolution", "\(stats.width) × \(stats.height)")
+                        VStack(alignment: .leading, spacing: 12) {
+                            PlaybackMetricsView(metrics: playback.metrics)
+                            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 5) {
+                                if let size = playback.hlsSegmentSize {
+                                    row("hlsSegment", size)
+                                } else if stats.width > 0 {
+                                    row("statsResolution", "\(stats.width) × \(stats.height)")
+                                }
+                                if let mode = stats.videoMode { row("pictureMode", mode) }
+                                if let method = stats.filterName { row("pictureDeinterlace", method) }
+                                if let failure = playback.lastRecovery {
+                                    row("streamRecoveries", "\(playback.recoveryCount) · \(L10n.text(failure.rawValue))")
+                                }
+                                row("statsInputRead", "\(L10n.decimal(Double(stats.readBytes) / 1_000_000)) MB")
+                                row("statsInputRate", "\(L10n.decimal(stats.inputMbps)) Mbit/s")
+                                row("statsDemuxRead", "\(L10n.decimal(Double(stats.demuxBytes) / 1_000_000)) MB")
+                                row("statsDemuxRate", "\(L10n.decimal(stats.demuxMbps)) Mbit/s")
+                                row("statsCorrupted", String(stats.corrupted))
+                                row("statsDiscontinuities", String(stats.discontinuities))
+                                separator
+                                row("statsVideoDecoded", String(stats.decodedVideo))
+                                row("statsVideoDisplayed", String(stats.displayedPictures))
+                                row("statsVideoLost", String(stats.lostPictures))
+                                separator
+                                row("statsAudioDecoded", String(stats.decodedAudio))
+                                row("statsAudioPlayed", String(stats.playedAudioBuffers))
+                                row("statsAudioLost", String(stats.lostAudioBuffers))
                             }
-                            row("statsInputRead", "\(L10n.decimal(Double(stats.readBytes) / 1_000_000)) MB")
-                            row("statsInputRate", "\(L10n.decimal(stats.inputMbps)) Mbit/s")
-                            row("statsDemuxRead", "\(L10n.decimal(Double(stats.demuxBytes) / 1_000_000)) MB")
-                            row("statsDemuxRate", "\(L10n.decimal(stats.demuxMbps)) Mbit/s")
-                            row("statsCorrupted", String(stats.corrupted))
-                            row("statsDiscontinuities", String(stats.discontinuities))
-                            separator
-                            row("statsVideoDecoded", String(stats.decodedVideo))
-                            row("statsVideoDisplayed", String(stats.displayedPictures))
-                            row("statsVideoLost", String(stats.lostPictures))
-                            separator
-                            row("statsAudioDecoded", String(stats.decodedAudio))
-                            row("statsAudioPlayed", String(stats.playedAudioBuffers))
-                            row("statsAudioLost", String(stats.lostAudioBuffers))
+                            .font(.system(size: 11)).monospacedDigit()
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .font(.system(size: 11)).monospacedDigit()
-                        .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
                         Text(L10n.text("statsWaiting"))
                             .font(.caption).foregroundStyle(.white.opacity(0.8))
@@ -52,9 +60,10 @@ struct StreamStatisticsOverlay: View {
                     .font(.system(size: 10)).foregroundStyle(.white.opacity(0.75))
             }
             .padding(12)
-            .frame(width: min(350, geometry.size.width), height: min(350, geometry.size.height), alignment: .top)
-            .background(.black.opacity(0.92), in: RoundedRectangle(cornerRadius: 6))
+            .frame(width: min(350, geometry.size.width), height: min(540, geometry.size.height), alignment: .top)
+            .background { VideoBackdrop().clipShape(RoundedRectangle(cornerRadius: 6)) }
             .foregroundStyle(.white)
+            .environment(\.colorScheme, .dark)
         }
         .task(id: playback.streamRevision) {
             snapshot = nil

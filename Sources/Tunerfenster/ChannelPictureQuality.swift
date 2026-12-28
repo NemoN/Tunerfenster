@@ -47,6 +47,7 @@ struct ChannelQualityContent<Content: View>: View {
     let api: API?
     let revision: Int
     @ViewBuilder let content: (ChannelPictureQuality?) -> Content
+    @AppStorage("showQuality") private var showQuality = true
     private struct Request: Equatable {
         let api: ObjectIdentifier?
         let services: [String]
@@ -55,10 +56,10 @@ struct ChannelQualityContent<Content: View>: View {
     @State private var result: (Request, ChannelPictureQuality)?
 
     var body: some View {
-        let request = Request(api: api.map(ObjectIdentifier.init), services: channel.services ?? [], revision: revision)
-        content(result?.0 == request ? result?.1 : nil)
+        let request = Request(api: showQuality ? api.map(ObjectIdentifier.init) : nil, services: channel.services ?? [], revision: revision)
+        content(showQuality && result?.0 == request ? result?.1 : nil)
             .task(id: request) {
-                guard let api, !api.connection.isRemote, !request.services.isEmpty else { return }
+                guard showQuality, let api, !api.connection.isRemote, !request.services.isEmpty else { return }
                 // A channel can map to multiple services. Only label it when all agree.
                 var quality: ChannelPictureQuality?
                 for service in Set(request.services) {
@@ -77,6 +78,8 @@ struct ChannelQualityBadge: View {
         Text(verbatim: quality.rawValue)
             .font(.system(size: 9, weight: .semibold)).fixedSize()
             .padding(.horizontal, 3).padding(.vertical, 1)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 3))
+            .foregroundStyle(Color(nsColor: WorkspacePalette.ink))
+            .background(Color(nsColor: WorkspacePalette.control), in: RoundedRectangle(cornerRadius: 3))
+            .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(Color(nsColor: WorkspacePalette.controlBorder)) }
     }
 }

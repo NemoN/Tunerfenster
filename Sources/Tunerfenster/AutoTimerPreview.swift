@@ -26,7 +26,7 @@ struct AutoTimerPreviewSearch: Hashable {
         let range = now.timeIntervalSince1970..<end.timeIntervalSince1970
         var items = [GuideQuery.timeFilter(range), URLQueryItem(name: "sort", value: "start"),
                      URLQueryItem(name: "dir", value: "ASC"),
-                     URLQueryItem(name: "lang", value: language == .german ? "deu" : "eng")]
+                     URLQueryItem(name: "lang", value: language.guideCode)]
         if !title.isEmpty { items.append(.init(name: "title", value: title)) }
         if !channel.isEmpty { items.append(.init(name: "channel", value: channel)) }
         if !tag.isEmpty { items.append(.init(name: "channelTag", value: tag)) }

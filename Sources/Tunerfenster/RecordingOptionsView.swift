@@ -141,7 +141,8 @@ struct RecordingOptionsView: View {
             HStack {
                 if submitting { ProgressView().controlSize(.small).accessibilityLabel(L10n.text("recordingRequesting")) }
                 Spacer()
-                Button(L10n.text("cancel")) { dismiss() }.keyboardShortcut(.cancelAction).disabled(submitting)
+                Button(L10n.text("cancel")) { dismiss() }.buttonStyle(WorkspaceButtonStyle(compact: true))
+                    .keyboardShortcut(.cancelAction).disabled(submitting)
                 submitButton
                     .keyboardShortcut(.defaultAction)
                     .disabled(loading || loadError != nil || submitting || choosingChannel || options?.isValid != true
@@ -149,6 +150,7 @@ struct RecordingOptionsView: View {
             }
         }
         .padding(22).frame(width: 430)
+        .background(Color(nsColor: WorkspacePalette.panel))
         .interactiveDismissDisabled(submitting)
         .task(id: reload) { await loadProfiles() }
     }
@@ -158,9 +160,9 @@ struct RecordingOptionsView: View {
         let action: () -> Void = { Task { await submit() } }
         if request.target.isManual && startsNow {
             Button(action: action) { RecordingStartLabel(title: title) }
-                .buttonStyle(RecordingButtonStyle(color: Color(nsColor: WorkspacePalette.programmeLive), compact: true))
+                .buttonStyle(WorkspaceButtonStyle(compact: true))
         } else {
-            Button(title, action: action)
+            Button(title, action: action).buttonStyle(WorkspaceButtonStyle(prominent: true, compact: true))
         }
     }
 
@@ -200,9 +202,11 @@ struct RecordingOptionsView: View {
         do {
             let loaded = try await request.api.recordingProfiles().filter(\.usable)
             try Task.checkCancellation()
-            guard let preferred = RecordingProfile.preferred(in: loaded) else { throw AppError.message("recordingNotConfigured") }
+            guard let preferred = request.api.recordingDefaults.preferred(loaded) else { throw AppError.message("recordingNotConfigured") }
             profiles = loaded.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
             profileID = preferred.uuid
+            preRoll = request.api.recordingDefaults.before.map(String.init) ?? ""
+            postRoll = request.api.recordingDefaults.after.map(String.init) ?? ""
             if case .manual(_, let preferredID) = request.target { channelID = preferredID }
         } catch { if !Task.isCancelled { loadError = .wrapping(error) } }
     }

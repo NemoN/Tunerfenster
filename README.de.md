@@ -31,6 +31,13 @@ bis zur Quellauflösung. Du kannst die HLS-Bildqualität auch fest einstellen.
 Die [Anleitung zum Fernzugriff](docs/REMOTE_ACCESS.de.md) zeigt die
 Einrichtung mit TVHeadend und Apache.
 
+Beim ersten Start hilft **TVHeadend einrichten** bei der Serverwahl und der
+Anmeldung. Du kannst den Assistenten jederzeit unter **Einstellungen → Server**
+öffnen. **Verbindung testen** prüft die Senderliste, den Programmführer und
+im Heimnetz auch die HTSP-Anmeldung sowie den Zugriff auf Aufnahmeprofile.
+Dabei wird keine Aufnahme gestartet. Übernimm die Angaben und klicke in den
+Einstellungen auf **Speichern**.
+
 ## Screenshots
 
 Tunerfenster 3.0.0 mit fiktiven Sendern, Sendungen und Aufnahmen.
@@ -51,7 +58,23 @@ Mosaik gruppiert die Tuner nach Server. Oben rechts wählst du den Server für
 TV und EPG. Die Aufnahmeliste hat einen eigenen Filter und zeigt zunächst
 **Alle Server**.
 
-Im TV-Modus läuft der gewählte Tuner, die übrigen Streams stoppen. Die
+Mit **⌘N** öffnest du ein eigenes TV-Fenster. Läuft bereits ein Sender im
+TV-Fenster, startet er auch im neuen Fenster. Sonst wählst du einen Sender
+aus der Liste. Du kannst auch mit der rechten Maustaste auf einen Sender
+klicken und **In neuem Fenster öffnen** wählen.
+
+Im Mosaik verschiebst du das Bild einer Kachel per Rechtsklick in ein eigenes
+Fenster. Sobald du dort umschaltest oder das Fenster schließt, zeigt die
+Kachel wieder ihre Vorschau. Über das TV-Symbol in der Menüleiste holst du
+offene Fenster nach vorn.
+
+Jedes zusätzliche Fenster startet stumm. Sender, Lautstärke und Timeshift
+steuerst du in jedem Fenster getrennt. Mit **M** schaltest du den Ton um.
+Wenn du mehrere Fenster gleichzeitig hören möchtest, deaktiviere unter
+**Einstellungen → Allgemein** die Option **Ton nur in einem Fenster abspielen**.
+Jeder Stream braucht eine freie Verbindung zum Server.
+
+Im TV-Modus läuft im Hauptfenster nur der gewählte Tuner. Die
 Sendungsinfos zeigen, was gerade läuft, wie viel Zeit noch bleibt und was
 danach kommt. Das Senderlogo stammt von TVHeadend, auch bei SRP-Picons.
 Ein roter Punkt in der Mosaikkachel oder in der TV-Steuerleiste zeigt eine
@@ -65,7 +88,20 @@ ihn im Mini-Player zu sehen. Unter **Zuletzt gesehen** findest du die letzten
 sechs Sender je Server und Benutzer. Der Verlauf steht auch in der eingebauten
 und der angedockten TV-Senderliste.
 
-Sobald du einen Sender mindestens 15 Minuten gesehen hast, kannst du über **Zuletzt gesehen** auf **Häufig gesehen** umschalten. Dort stehen bis zu sechs Sender nach der Zahl solcher Besuche in den letzten 30 Tagen. Tunerfenster zählt pro Server und Benutzer auf diesem Mac. Die Bildqualität (SD, HD, FHD oder UHD) steht am Senderlogo, wenn TVHeadend eine eindeutige Auflösung für die zugeordneten Dienste meldet.
+Im Menü **Sender sortieren** ordnest du die ganze Liste nach **Kanalnummer**
+oder **Kanalname**. Bei der Sortierung nach Nummer stehen Sender ohne Nummer
+am Ende. Tunerfenster merkt sich deine Auswahl auf diesem Mac für jeden
+Server und Benutzer.
+
+Mit **Häufig gesehen** stehen die bis zu sechs meistgesehenen Sender oben.
+Jedes Mal, wenn du mindestens 15 Minuten bei einem Sender bleibst, zählt
+das als ein Besuch. Die Liste berücksichtigt die letzten 30 Tage.
+
+Mit **Nur Logos in der TV-Senderliste anzeigen** siehst du größere Logos.
+Bewege den Mauszeiger über ein Logo, um die Bildqualität zu sehen (SD, HD,
+FHD oder UHD). In der Liste mit Sendernamen steht sie direkt am Logo.
+Die Angabe erscheint, wenn TVHeadend für alle Dienste des Senders dieselbe
+Qualitätsstufe meldet.
 
 **Folgen** zeigt Sender, die bereits auf dem Server laufen. Freie Tuner und
 EPG-Abfragen haben eigene Statusanzeigen. Um selbst einen Sender zu wählen,
@@ -83,11 +119,13 @@ Dort findest du auch Sender ohne Logo. Ein Doppelklick auf den Treffer schaltet 
 
 Im TV-Modus hält die Pausentaste das Bild an. Drücke sie noch einmal, um
 weiterzusehen. **30 Sekunden zurück** spielt die letzte halbe Minute erneut ab.
-**Zum Livebild** bringt dich zur laufenden Sendung. Im TV-Fenster und im
-Vollbild kannst du den Regler auf eine Uhrzeit im Puffer ziehen. Beim Loslassen
-springt das Bild dorthin. **Zum Sendungsanfang** springt zum Beginn der Sendung
-an deiner Wiedergabeposition, sofern er noch im Puffer liegt. Im Mini-Player
-öffnest du die Zeitleiste über das Rückspulsymbol.
+**Zum Livebild** bringt dich zur laufenden Sendung.
+
+Klicke im TV-Fenster oder im Vollbild auf **LIVE** oder den Zeitversatz, um
+den Zeitraum im Puffer zu sehen. Liegt der Beginn der Sendung noch im Puffer,
+kannst du dort **Zum Sendungsanfang** wählen. Beim Mac-Puffer siehst du auch
+den Speicherverbrauch und kannst die gepufferte Sendung sichern. Im Mini-Player
+öffnet das Rückspulsymbol die Zeitleiste und die Pufferdetails.
 
 Im Live-TV kannst du die Sendernummer tippen, zum Beispiel **123**. Eine
 Sekunde nach der letzten Ziffer wechselt der Sender. Mit **↩** schaltest du
@@ -103,6 +141,40 @@ Unter **Einstellungen → Server → Streamingprofil** wählst du ein Profil fü
 Livebild in TV, Mosaik und Programmführer. **Automatisch** nutzt im TV-Modus
 nach Möglichkeit HTSP. Bei HTTP-Streams benötigt die Zeitleiste MPEG-TS.
 
+Unter **Einstellungen → Allgemein → Senderwechsel** kannst du **Nächsten Sender
+vorladen** einschalten. Sobald der aktuelle Sender läuft, öffnet Tunerfenster
+im TV-Hauptfenster den nächsten Sender der Liste im Hintergrund. Schaltest du
+zu diesem Sender, übernimmt der Player den laufenden Stream. Das Vorladen ist
+standardmäßig aus. Es braucht zusätzliche Bandbreite und kann einen weiteren
+Tuner belegen. Beim Verlassen des TV-Modus endet der zusätzliche Stream.
+
+Beim Umschalten mit den Pfeiltasten bleibst du in der gewählten Sendergruppe.
+Nach dem letzten Sender folgt wieder der erste. Jedes zusätzliche TV-Fenster
+hat seine eigene Gruppe. Im Hauptfenster gilt die Gruppe auch fürs Vorladen.
+Bei mindestens drei Tunern kannst du zusätzlich den vorherigen Sender vorladen
+lassen, wenn noch ein passender Tuner frei ist. Das kann zwei zusätzliche
+Streams belegen.
+
+Das Kalendersymbol in den Sendungsinfos, im Vollbild und im TV-Fenster
+öffnet das **Senderprogramm**. Du kannst auch mit der rechten Maustaste
+auf einen Sender klicken und **Senderprogramm anzeigen** wählen. Das Bild
+läuft dabei weiter. Ab dem gewählten Datum siehst du sieben Tage mit
+Startzeiten, Bildern und Kurzbeschreibungen, soweit TVHeadend sie liefert.
+Die Taste neben dem Sendernamen wechselt zu kompakten Zeilen ohne Bilder.
+Klicke auf eine Sendung, um sie vorzumerken oder aufzunehmen. Beim
+zeitversetzten Fernsehen folgt die Markierung der Wiedergabeposition.
+
+Bleibt die Bild- oder Tonausgabe bei laufender Wiedergabe stehen, versucht
+Tunerfenster nach etwa zwölf Sekunden, sie wiederherzustellen. Die App versucht
+das höchstens dreimal in drei Minuten. Bei wiederholten Problemen mit HTSP
+kann sie auf HTTP wechseln, sofern das Profil es erlaubt. Ein neuer Stream
+kann den Timeshift-Puffer verwerfen. Die VLC-Statistik zeigt die Zahl der
+Neustarts und den letzten Grund.
+
+Meldet TVHeadend einen fehlenden Tuner oder ein schwaches Signal, siehst du
+den Grund im Player. Bei einem belegten Tuner kannst du das Vorladen ausschalten,
+um den zusätzlichen Stream zu beenden.
+
 Unter **Einstellungen → Allgemein → Timeshift** wählst du, wo Tunerfenster das Livebild puffert.
 
 - **Aus** spielt den Sender live und blendet die Timeshift-Leiste aus.
@@ -113,6 +185,16 @@ Unter **Einstellungen → Allgemein → Timeshift** wählst du, wo Tunerfenster 
 Bei **Nur auf diesem Mac** und **Server bevorzugen, sonst Mac** kannst du Dauer und Speicherplatz für den Mac-Puffer wählen. Voreingestellt sind 30 Minuten und 512 MiB. Sobald eine der Grenzen erreicht ist, verwirft der Mac die ältesten Daten. Änderungen an diesen Grenzen gelten ab dem nächsten Senderstart.
 
 Die Einstellungen gelten für alle Server. Beim Sender- oder Moduswechsel verfällt der bisherige Puffer.
+
+Bewege den Mauszeiger über die schmale Timeshift-Leiste. Die Vorschau zeigt
+die Uhrzeit, den Abstand zum Livebild und, falls verfügbar, ein Bild der Szene.
+Ziehe den Regler an die gewünschte Stelle. Erst beim Loslassen springt die
+Wiedergabe dorthin. Die Vorschau belegt keinen weiteren Tuner.
+
+Beim Mac-Puffer liest Tunerfenster das Bild aus dem gepufferten Video. Beim
+Serverpuffer merkt sich die App einzelne Bilder aus dem laufenden HTSP-Stream.
+Für Stellen, die dein Mac noch nicht empfangen hat oder für die kein Bild mehr
+vorliegt, siehst du nur die Zeitangaben.
 
 Klappe **Serverpuffer** auf, um die Timeshift-Konfiguration des aktiven Servers zu sehen. Für Pufferdauer, Gesamtgröße und RAM-Limit braucht dein TVHeadend-Konto Adminrechte.
 
@@ -160,11 +242,44 @@ Aufnahme zu planen. Ist sie schon geplant, entfernst du sie mit **Aufnahme
 absagen** aus dem Aufnahmeplan. Sendungsbilder von TVHeadend siehst du im EPG,
 beim Fernsehen und in den Aufnahmeinfos.
 
+Wenn du kurz zu TV, Mosaik oder Aufnahmen wechselst, findest du im EPG
+wieder den gewählten Tag, den Zeitausschnitt und die ausgewählte Sendung.
+Tunerfenster merkt sich die Position für jeden Server, solange die App läuft.
+War sie mindestens zehn Minuten im Hintergrund, aktualisiert sie die Daten
+und zeigt wieder **Jetzt**. Beim Tageswechsel über die Datumstasten bleibt
+der bisherige Sender im Blick, sofern er an diesem Tag Programm hat.
+
+Tunerfenster speichert das geladene Programm für heute im lokalen Cache.
+So kannst du nach einem Neustart auch dann zurückblättern, wenn TVHeadend
+abgelaufene Sendungen schon entfernt hat. Beim nächsten Laden eines neuen
+Tages löscht die App die Daten vom Vortag.
+
+Wähle im EPG eine Sendung aus und drücke die **Leertaste**, um die Vorschau
+zu öffnen. Das geht auch über das Auge in den Sendungsinfos. Mit **Esc** oder
+der **Leertaste** schließt du die Vorschau. Die Taste neben dem Zoom schaltet
+auf kompakte Zeilen um. So siehst du mehr Sender auf einmal. Die Untertitel
+der Sendungen stehen weiterhin in den Sendungsinfos.
+
+Unter **Bereits aufgenommen** findest du passende Folgen vom selben Server
+und deine Downloads von dort. Klicke auf eine Folge, um sie abzuspielen oder
+an der letzten Stelle weiterzuschauen. Erkennt Tunerfenster die Folge anhand
+von Staffel und Folgennummer oder am Folgentitel wieder, siehst du einen
+Hinweis. Du kannst die Aufnahme trotzdem planen.
+
 Wenn TVHeadend die laufende Sendung aufzeichnet, kannst du in den Sendungsinfos von Live-TV und EPG **Aufnahme von Anfang ansehen** wählen. Die Aktion gibt es auch bei passenden Treffern in der Suche (⌘K). Mit **Live ansehen** schaltest du direkt zum Sender. Bei einem Sender oder einer laufenden Sendung in der Suche genügt dafür die Eingabetaste.
 
 Für den Mini-Player wählst du in der Suche einen Sender oder eine laufende Sendung aus und klickst auf **Im Mini-Player ansehen**. Das geht auch mit **⌥↩**.
 
-Die ⌘K-Suche öffnet sich mit **Alle**. Über **Sender**, **Sendungen** oder **Aufnahmen** grenzt du die Treffer ein. Der Suchtext bleibt dabei erhalten.
+Die Suche mit **⌘K** zeigt, wie viele Sender, Sendungen und Aufnahmen
+sie gefunden hat. Klicke auf eine Kategorie, um die Treffer einzugrenzen.
+Ein **+** hinter der Zahl bedeutet, dass du weitere Ergebnisse laden kannst.
+Mit **Tatort WDR** suchst du beispielsweise nach Tatort im WDR. Der Sendername
+allein reicht für einen Sendungstreffer nicht aus.
+
+Für Sendungen kannst du den Zeitraum auf heute, morgen oder die nächsten
+sieben Tage begrenzen. Sortiere die Treffer nach Relevanz, Sendezeit oder
+Titel. Bei einer passenden Folge siehst du, ob du sie schon aufgenommen
+oder zur Aufnahme eingeplant hast.
 
 Öffne **Weitere Sendetermine** in den Sendungsinfos, um zu sehen, wann und auf
 welchem Sender dieselbe Sendung noch einmal läuft. Klicke neben dem gewünschten
@@ -185,6 +300,11 @@ Im TV-Modus und bei Aufnahmen wählst du über das Wellensymbol die Tonspur
 und über die Sprechblase die Untertitel. Die App merkt sich die Auswahl für
 den jeweiligen Sender oder die Aufnahme.
 
+Wähle unter **Einstellungen → Allgemein → Tonspuren** deine bevorzugte
+Tonsprache. Fehlt eine passende Spur, bleibt die Standardtonspur aktiv.
+Eine manuell gewählte Tonspur hat Vorrang. Mit **Globale Einstellung verwenden**
+im Tonspurmenü gilt wieder deine bevorzugte Sprache.
+
 Unter **Einstellungen → Allgemein → Untertitel** kannst du eine Sprache für automatische Untertitel wählen. Gibt es keine passende Spur, bleiben die Untertitel aus. Eine im Player gewählte Spur oder **Aus** hat für diesen Sender oder diese Aufnahme Vorrang. Mit **Globale Einstellung verwenden** im Untertitelmenü gilt wieder die Sprachvorgabe.
 
 Bei Live-Sendern mit Videotext öffnet **TXT** die Seite 100. Tippe drei Ziffern
@@ -194,7 +314,27 @@ gefüllten Quadrat blendest du das Fernsehbild hinter dem Text ein und aus.
 
 ### Aufnahmen
 
-Unter **Einstellungen → Aufnahmen → Aufnahme-Mitteilungen** kannst du Start, Abschluss und Fehler einzeln einschalten. Ein Klick auf eine Mitteilung öffnet die Aufnahme in der Bibliothek. Tunerfenster meldet Änderungen, solange die App läuft und mit dem Aufnahmeserver verbunden ist.
+Unter **Einstellungen → Aufnahmen → Aufnahme-Mitteilungen** wählst du, ob
+Tunerfenster den Start, das Ende oder Fehler einer Aufnahme melden soll.
+Ein Klick öffnet die Aufnahme in der Bibliothek. Du kannst dich auch vor
+möglichen Konflikten in der nächsten Stunde warnen lassen. Diese Mitteilungen
+führen zum Aufnahmeplan. Die App muss dafür laufen und mit dem Server verbunden sein.
+
+Unter **Geplant** öffnet das Kalendersymbol neben dem freien Speicher den
+Aufnahmeplan für einen Tag oder sieben Tage. Die Prognose berücksichtigt
+Vor- und Nachlauf und prüft die verfügbaren Dienste aller Sender. Mehrere
+Sender auf einem Transponder können sich einen Tuner teilen. Wenn sich
+Aufnahmen überschneiden, prüfe die Ersatztermine. Erst nach deiner Bestätigung
+bucht Tunerfenster den neuen Termin. Die bisherige Buchung bleibt erhalten,
+bis der Server den Ersatz bestätigt. Für den Speicherbedarf nutzt die App
+die Datenrate früherer Aufnahmen desselben Senders. Fehlen Vergleichswerte,
+gilt die eingestellte Datenrate.
+
+Unter **Einstellungen → Aufnahmen** kannst du Vor- und Nachlauf für alle
+Server festlegen und auf jedem Server einzeln ändern. Dort wählst du auch das
+Aufnahmeprofil. Bei einer laufenden Aufnahme springst du mit **⌘L** zum Livebild.
+Der angezeigte Abstand nutzt den gemeldeten Aufnahmebeginn und die
+Abspielposition. Auf Wunsch wechselt die App am Ende automatisch zu Live-TV.
 
 Unter **Geplant** kannst du Beginn und Ende einer Aufnahme ändern oder sie
 absagen. Hat ein Auto-Timer die Aufnahme geplant, kannst du von hier die
@@ -206,13 +346,13 @@ Die Liste zeigt abgeschlossene und laufende Aufnahmen von TVHeadend. Du kannst
 nach Titel, Sender oder Ordnername suchen. Unter **Filter** zeigt **Weiterschauen**
 angefangene Aufnahmen mit gespeicherter Position. **Auf diesem Mac** schränkt
 die Liste auf vorhandene Downloads ein und lässt sich mit **Weiterschauen**
-oder **Ungesehen** kombinieren. Ein Klick zeigt die Sendungsinfos.
+oder **Ungesehen** kombinieren. **Gesehen** zeigt bereits angesehene Aufnahmen. Ein Klick zeigt die Sendungsinfos.
 Ein Doppelklick, **Aufnahme abspielen** oder **⌘P** startet die Wiedergabe mit
 Ton an der gespeicherten Position. Der Player hat Pause, Zeitleiste und
 Tonsteuerung. Wenn du eine andere Aufnahme auswählst, stoppt die Wiedergabe.
 Die App zeigt die neuen Infos, ohne die Aufnahme zu starten. Beim Wechsel zu
-Aufnahmen stoppen die Live-Streams der App; deine Senderzuordnungen bleiben
-gespeichert.
+Aufnahmen stoppen die Live-Streams im Hauptfenster. Deine Senderzuordnungen
+bleiben gespeichert. Separate TV-Fenster laufen weiter.
 
 Ziehe den Regler auf der Zeitleiste, um eine Szene zu finden. Über dem Regler erscheint ein Vorschaubild mit der Zeit der Szene. Beim Loslassen springt die Wiedergabe an die gewählte Stelle. Das funktioniert auch im Vollbild.
 
@@ -249,6 +389,16 @@ eine Folge, bleibt sie unter ihrer Serie. Einzelaufnahmen findest du unter
 Aufnahme ihren Platz nach Sendedatum. Am Wiedergabeende kannst du die nächste
 ungesehene Folge starten. Unter **Einstellungen → Aufnahmen** lässt sich das für
 die Serienansicht automatisieren. Du hast fünf Sekunden Zeit zum Abbrechen.
+
+Klicke neben dem Seriennamen auf das Infosymbol, um die **Serienübersicht**
+zu öffnen. Wähle eine Staffel oder starte die nächste ungesehene Folge.
+Die Übersicht zeigt auch geplante Aufnahmen und Sendetermine der nächsten
+14 Tage. Du kannst hier eine Folge aufnehmen oder den Auto-Timer bearbeiten.
+Unter **Geplant** öffnet die Schaltfläche **Serienübersicht** dieselbe Ansicht.
+
+Wenn TVHeadend Staffel und Folgennummer liefert, weist Tunerfenster auf
+mögliche Lücken bis zur höchsten aufgenommenen Folgennummer hin. Eine
+unnummerierte Aufnahme kann eine der fehlenden Folgen sein.
 
 Serverordner erscheinen als aufklappbare Gruppen mit Aufnahmezahl und
 Unterordnern. Aufnahmen im Hauptverzeichnis oder allein in einem Ordner stehen
@@ -303,7 +453,63 @@ Die Bestätigung nennt die Aufnahme. Wenn du bestätigst, werden Datei und
 Eintrag dauerhaft von TVHeadend gelöscht. Laufende Aufnahmen musst du vorher
 beenden.
 
+### Empfangsverlauf
+
+Unter **Einstellungen → Empfang** oder **Modus → Empfangsverlauf** siehst du
+Signal, Signal-Rausch-Verhältnis, Datenrate, Kontinuitätsfehler und Belegung.
+Wähle einen Server, einen Tuner und den Zeitraum. **CSV exportieren** speichert
+die Messwerte aller Tuner dieses Servers für den gewählten Zeitraum.
+
+Tunerfenster erfasst die Werte bei laufender App im Heimnetz frühestens alle
+30 Sekunden und speichert sie 30 Tage auf diesem Mac. Nach dem ersten Tag
+bleibt pro Tuner und halber Stunde ein Messwert erhalten. Messungen mit
+Fehlern haben Vorrang. Zwei aufeinanderfolgende Messungen mit
+0 Mbit/s an einem belegten Tuner gelten als möglicher Ausfall. Mitteilungen
+dafür schaltest du unter **Empfang** ein.
+
+Vergleiche das Signal-Rausch-Verhältnis zweier Tuner im Verlauf. Unter
+**Serverdiagnose** siehst du die TVHeadend-Version, aktive Verbindungen,
+Datenraten, freien Speicher und Fehler nach Transponder. Fehlt die Laufzeit,
+zeigt die App, wie lange die älteste aktive Verbindung mindestens besteht.
+Der JSON-Bericht enthält Messwerte ohne Serveradressen und Benutzernamen.
+
+### Bild, Ton und Timeshift
+
+Über das Reglersymbol im Player änderst du **Bild und Ton** für alle Sender
+oder nur für den aktuellen. Automatisches Deinterlacing lässt progressive
+Bilder unverändert. Für einen direkten Vergleich stehen Aus, Bob, Yadif und
+Yadif 2× zur Wahl. In der Streamstatistik siehst du den Videomodus, den
+Filter und die Zeit bis zum ersten Bild. Auch Seitenverhältnis, Bildausschnitt
+und Tonversatz lassen sich anpassen. Mit Untertiteln ist der Bildausschnitt
+fest vorgegeben. Ein Wechsel zwischen Hardware- und Softwaredecodierung
+wird beim nächsten Wiedergabestart wirksam. Die Verläufe zeigen Bild- und
+Tonverluste je Player. CPU und RAM beziehen sich auf die gesamte App.
+Der Langzeittest sammelt bis zu 24 Stunden Messwerte für den CSV-Export.
+Beim Senderwechsel oder Stoppen endet die Messung.
+
+Wähle unter **Allgemein** den Netzwerkpuffer für neue Streams. Bei hoher
+Tunerauslastung setzt das Vorladen aus. Nach einem Verbindungsabbruch
+versucht die App, die bisherige Position im Puffer wiederzufinden.
+Ist der Sendungsanfang noch im lokalen Puffer, sichert das Symbol neben
+**Sendungsanfang** den verfügbaren Teil der Sendung als TS-Datei.
+
 ### Bedienung und Einstellungen
+
+Unter **Allgemein** wählst du Startansicht, Akzentfarbe, Schrift- und Logogröße.
+Du kannst die Qualitätsangabe am Logo ausblenden und zusätzliche TV-Fenster
+beim nächsten Start mit Sender, Gruppe, Größe und Position wieder öffnen.
+Jedes wiederhergestellte Fenster startet stumm.
+
+Unter **Einstellungen → Allgemein** passt der **Listenstil** die Zeilen in
+Live-TV, Aufnahmen, Serien und Suche an. **Automatisch** nutzt in kleinen
+Fenstern und schmalen Listen weniger Platz. **Kompakt** blendet Sendungsbilder
+in den Listen aus. **Ausführlich** zeigt sie, sofern vorhanden. Für das
+**Titelbild** kannst du zwischen **Karte** und **Volle Breite** wählen.
+
+- **⌥⌘A** passt das Fenster ans Videoformat an. **⌥⌘I** schaltet die Sendungsinfos um.
+- **⌘↑ / ⌘↓** wechseln den Sender. **⌘← / ⌘→** springen zehn Sekunden.
+- **⌥⌘M** schaltet den Ton um. **⌘.** stoppt die Wiedergabe.
+- **⌘+ / ⌘−** ändern die Größe der Oberfläche im Hauptfenster. **⌘0** stellt 100 % wieder her.
 
 Beim Vergrößern einer Live-Kachel schaltet sich ihr Ton ein. Die Rückkehr ins
 Mosaik schaltet ihn stumm. Du kannst den Ton auch manuell oder mit **M**
@@ -311,9 +517,11 @@ umschalten. Sind im Mosaik alle Streams stumm, schaltet **M** den Ton des
 ersten aktiven Streams ein.
 
 - **⌘1** öffnet das Mosaik, **⌘2** TV, **⌘3** den EPG und **⌘4** die Aufnahmen.
-- **↑ / ↓** oder die Pfeilbuttons: in der vergrößerten Ansicht den Sender in
-  Listenreihenfolge wechseln. Nach dem letzten folgt wieder der erste,
-  rückwärts nach dem ersten der letzte.
+- **↑ / ↓** wechseln im Player zum vorherigen oder nächsten Sender. Unter
+  **Einstellungen → Allgemein → Senderwechsel** kannst du die Richtung der
+  Tasten umkehren. Die Pfeilbuttons und die Navigation in Listen bleiben gleich.
+- **⌥⌘P** öffnet den Mini-Player aus dem TV-Hauptfenster und bringt dich zurück.
+- **⌘L** springt beim zeitversetzten Fernsehen zum Livebild.
 - **⌘P**: die ausgewählte Aufnahme starten, während der Wiedergabe pausieren
   oder fortsetzen.
 - Mit der **Leertaste** pausierst du eine Aufnahme oder das Livebild mit aktivem
@@ -328,14 +536,36 @@ ersten aktiven Streams ein.
   **⌃⌘F** beendet Vollbild ebenfalls. In der vergrößerten Live-Ansicht führt
   ein weiteres **Esc** zurück ins Mosaik.
 
-Im Vollbild erscheint die Steuerung bei Mausbewegung und verschwindet nach
-drei Sekunden Ruhe. Bei Aufnahmen zeigt sie auch die Zeitleiste. Solange du
-den Regler ziehst, bleibt sie sichtbar.
+Bewege im Vollbild die Maus, um die Steuerung einzublenden. Links siehst du,
+was gerade läuft. Rechts findest du Ton, Untertitel und Bildeinstellungen.
+Bei Aufnahmen und mit aktivem Timeshift kannst du auf der schmalen Zeitleiste
+darüber spulen. Nach drei Sekunden Ruhe verschwindet die Steuerung. Solange
+du den Regler ziehst, bleibt sie sichtbar.
 
 Die App speichert manuelle Sender, Modus und gewählten TV-Tuner für jeden
 Server und Benutzer, auch über vorübergehende Ausfälle hinweg. Du kannst
-Deutsch oder Englisch für Menüs, Einstellungen und Statusmeldungen wählen.
+Deutsch, Englisch, Französisch, Niederländisch, Spanisch oder Italienisch wählen.
 Im Menü **…** oben rechts wählst du **System folgen**, **Hell** oder **Dunkel**.
+
+Unter **Allgemein → Sender verwalten** legst du Favoritengruppen an,
+sortierst Sender per Drag-and-drop und blendest Einträge aus. Der Filter
+für doppelte Sender vergleicht Namen ohne Qualitätszusätze. Über die
+Zifferntasten erreichst du auch 12.1 und 12.2. Unter **Allgemein** kannst
+du Mosaike mit Senderbelegung und Spaltenzahl sichern und Tastenkürzel
+anpassen. Jedes zusätzliche TV-Fenster kann über sein Kontextmenü zum
+Mini-Player werden.
+
+Unter **macOS und Datenabgleich** schaltest du die Spotlight-Suche ein
+und wählst einen Sender für das Widget **Jetzt und danach**. Tunerfenster
+aktualisiert das Programm des Widgets, während die App läuft.
+In Kurzbefehle findest du Aktionen für Senderwahl, Suche und Programmübersicht.
+Zum Abgleich der Einstellungen erstelle auf dem ersten Mac eine Datei in
+iCloud Drive und wähle sie auf dem zweiten Mac aus. Richte deine Server
+auf beiden Macs separat ein. Der Abgleich ordnet lokale Gruppen, Mosaike
+und Sendereinstellungen über dieselbe Serveradresse und denselben Benutzernamen
+zu. Die Datei enthält weder die Adresse noch die Anmeldedaten. Haben beide Macs
+die Einstellungen geändert, exportiere zuerst deine lokale Fassung und wähle
+dann die gemeinsame Datei erneut aus.
 
 Die Titelzeile zeigt die installierte Version. Das Abfrageintervall für den
 Tunerstatus stellst du unter **Einstellungen → Empfang** oder **… → Abfrageintervall** auf
@@ -368,7 +598,7 @@ TVHeadend-Adresse, Zugangsdaten oder Tunerdaten an GitHub.
 Tunerfenster liest TVHeadends Status-, Service-, Sender- und EPG-APIs und
 öffnet HTTP-Streams mit niedriger Priorität und kurzlebigen Wiedergabetickets.
 Im Folgen-Modus endet ein Stream, wenn der externe Zuschauer den Sender
-verlässt. Im TV-Modus stoppen die übrigen Streams. Wenn du eine Aufnahme
+verlässt. Im TV-Modus stoppen die übrigen Streams im Hauptfenster. Wenn du eine Aufnahme
 planst, absagst oder eine Auto-Timer-Regel änderst, übernimmt das der
 TVHeadend-Server, zu dem die Aufnahme oder die Regel gehört.
 
@@ -405,7 +635,7 @@ Unter **Einstellungen → Server** findet **Im LAN suchen** die über Bonjour an
 ## Selbst bauen
 
 Zum Bauen brauchst du Xcode oder die Command Line Tools mit dem macOS-26-SDK
-oder neuer. Version 3.4.0 wurde mit Xcode 27.2 gebaut. Die DMG-Skripte
+oder neuer. Version 3.5.0 wurde mit Xcode 27.3 gebaut. Die DMG-Skripte
 benötigen die `diskutil image`-Befehle von macOS 27.
 
 ```bash

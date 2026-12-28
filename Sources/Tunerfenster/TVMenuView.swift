@@ -2,15 +2,53 @@ import SwiftUI
 
 struct TVMenuView: View {
     @ObservedObject var fleet: ServerFleet
+    @ObservedObject var tvWindows: TVWindows
+    let dismiss: () -> Void
     let watch: (String, String, Bool) -> Bool
     @ObservedObject private var language = LanguageStore.shared
-    @AppStorage(AppAppearance.preferenceKey) private var appearance = AppAppearance.system
     @State private var search = ""
     @State private var failedChannel: String?
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text(L10n.text("openTVWindows")).font(.headline)
+                    Spacer()
+                    Button {
+                        dismiss()
+                        tvWindows.newWindow()
+                    } label: { Label(L10n.text("newTVWindow"), systemImage: "plus") }
+                }
+                if let mini = tvWindows.mainPlayer?.miniPlayer {
+                    Button {
+                        dismiss()
+                        NSApp.activate()
+                        mini.makeKeyAndOrderFront(nil)
+                    } label: {
+                        Label(L10n.text("miniPlayer") + " · " + mini.title, systemImage: "pip")
+                    }.buttonStyle(.plain)
+                } else if fleet.active.viewingMode == .tv, let id = fleet.active.focusedID,
+                          let tuner = fleet.active.tuners.first(where: { $0.id == id }),
+                          let preview = fleet.active.preview(for: tuner) {
+                    Button {
+                        dismiss()
+                        NSApp.activate()
+                        tvWindows.mainPlayer?.revealMainWindow()
+                    } label: {
+                        Label(L10n.text("tvMode") + " · " + preview.title, systemImage: "tv")
+                    }.buttonStyle(.plain)
+                }
+                ForEach(tvWindows.sessions) { session in
+                    Button {
+                        dismiss()
+                        tvWindows.reveal(session)
+                    } label: {
+                        Label(tvWindows.title(for: session), systemImage: "macwindow")
+                            .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+                Divider()
                 Text(L10n.text("tvMenuRecordings")).font(.headline)
                 servers { node, api in
                     if api.connection.isRemote {
@@ -43,7 +81,7 @@ struct TVMenuView: View {
         }
         .frame(width: 384, height: 432)
         .environment(\.locale, language.language.locale)
-        .preferredColorScheme(appearance.colorScheme)
+        .modifier(WindowAppearance())
     }
 
     @ViewBuilder private func servers<Content: View>(
@@ -83,7 +121,7 @@ private struct TVMenuRecordings: View {
             if let entries, !entries.isEmpty {
                 ForEach(entries) { item in
                     HStack(alignment: .firstTextBaseline, spacing: 7) {
-                        Image(systemName: "record.circle.fill").foregroundStyle(.red).accessibilityHidden(true)
+                        Image(systemName: "record.circle.fill").foregroundStyle(ThemeColors.recording).accessibilityHidden(true)
                         Text(item.programmeTitle).lineLimit(1).help(item.name)
                         Spacer(minLength: 4)
                         Text(item.channelname ?? monitor.recordingChannel(for: item)?.name ?? L10n.text("managementUnknownChannel"))
@@ -126,6 +164,7 @@ private struct TVMenuChannels: View {
     private struct Catalog: Equatable {
         let revision: Int
         let tuners: [String]
+        let order: TVChannelOrder
     }
 
     var body: some View {
@@ -139,17 +178,18 @@ private struct TVMenuChannels: View {
                 if matches.isEmpty {
                     Text(L10n.text("noMatchingChannels")).font(.callout).foregroundStyle(.secondary)
                 }
-                TVChannelSections(rows: matches, history: query.isEmpty ? monitor.watchedChannels : [],
-                                          frequent: query.isEmpty ? monitor.frequentChannels : []) { row in
+                TVChannelSections(monitor: monitor, rows: matches, searching: !query.isEmpty) { row in
                     let event = events?[row.id]
                     let current = event.flatMap { $0.isCurrent(at: now) ? $0 : nil }
                     TVMenuChannelButton(title: row.title(locale: language.locale), event: current,
                                         date: now, loading: events == nil && !failed) { watch(row, $0) }
+                        .contextMenu { NewTVWindowButton(monitor: monitor, channel: row.channel) }
                 }
             }
         }
-        .onChange(of: Catalog(revision: monitor.channelIconRevision, tuners: monitor.tuners.map(\.id)), initial: true) { _, _ in
-            rows = monitor.tvChannelRows(group: "")
+        .onChange(of: Catalog(revision: monitor.channelIconRevision, tuners: monitor.tuners.map(\.id),
+                              order: monitor.tvChannelOrder), initial: true) { _, catalog in
+            rows = catalog.order.sorted(monitor.tvChannelRows(group: ""))
         }
         .task(id: language) {
             events = nil

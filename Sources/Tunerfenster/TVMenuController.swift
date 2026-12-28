@@ -33,7 +33,9 @@ final class TVMenuController: NSObject, NSPopoverDelegate {
             popover.performClose(nil)
             return
         }
-        let menu = TVMenuView(fleet: fleet) { [weak self] channel, server, inMiniPlayer in
+        let menu = TVMenuView(fleet: fleet, tvWindows: fleet.tvWindows, dismiss: { [weak self] in
+            self?.popover.performClose(nil)
+        }) { [weak self] channel, server, inMiniPlayer in
             guard let self, watch(channel, server, inMiniPlayer) else { return false }
             popover.performClose(nil)
             return true

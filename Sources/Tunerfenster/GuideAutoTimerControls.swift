@@ -149,7 +149,7 @@ struct GuideAutoTimerControls<ProgrammeActions: View>: View {
             parts.append(name ?? (selection.event.channelUuid == rule.channel ? selection.channelName : L10n.text("managementUnknownChannel")))
         }
         if let tag = rule.tag, !tag.isEmpty {
-            parts.append(cachedOptions?.tags.first { $0.key == tag }?.val ?? L10n.text("ruleChannelGroup"))
+            parts.append(cachedOptions?.tags.first { $0.key == tag }?.displayName ?? L10n.text("ruleChannelGroup"))
         }
         if parts.isEmpty { parts.append(L10n.text("guideAllChannels")) }
         if let schedule = rule.scheduleLabel {
@@ -162,7 +162,7 @@ struct GuideAutoTimerControls<ProgrammeActions: View>: View {
     }
 
     private func open(_ rule: AutoRecordingRule?) {
-        editing = GuideAutoTimerRequest(selection: selection, api: api, timeZone: timeZone, cachedOptions: cachedOptions, rule: rule)
+        editing = GuideAutoTimerRequest(serverID: selection.serverID, title: selection.event.title, channel: selection.event.channelUuid, api: api, timeZone: timeZone, cachedOptions: cachedOptions, rule: rule)
     }
 
     private func delete(_ rule: AutoRecordingRule) async {

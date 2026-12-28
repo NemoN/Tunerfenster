@@ -1,6 +1,6 @@
 import Foundation
 
-struct Programme: Decodable, Identifiable, Hashable, Sendable {
+struct Programme: Codable, Identifiable, Hashable, Sendable {
     let eventId: Int
     let channelUuid: String
     let start: TimeInterval
@@ -21,6 +21,7 @@ struct Programme: Decodable, Identifiable, Hashable, Sendable {
     var starRating: Int?
     var copyright_year: Int?
     var seasonNumber: Int?
+    var episodeNumber: Int?
     var new: Int?
     var `repeat`: Int?
     var dvrUuid: String? = nil
@@ -85,7 +86,7 @@ extension API {
     func programmeSchedule(channelID: String, language: AppLanguage) async throws -> ProgrammeSchedule {
         let response: GridResponse<Programme> = try await read("epg/events/grid", query: [
             URLQueryItem(name: "channel", value: channelID),
-            URLQueryItem(name: "lang", value: language == .german ? "deu" : "eng"),
+            URLQueryItem(name: "lang", value: language.guideCode),
             URLQueryItem(name: "sort", value: "start"), URLQueryItem(name: "dir", value: "ASC"),
             URLQueryItem(name: "limit", value: "12")
         ])

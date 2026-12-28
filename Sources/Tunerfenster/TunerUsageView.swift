@@ -95,6 +95,7 @@ private final class TunerUsagePopover: NSObject, ObservableObject, NSPopoverDele
 }
 
 private struct TunerUsageView: View {
+    @Environment(\.workspaceAccent) private var accent
     @ObservedObject var fleet: ServerFleet
     let monitor: Monitor?
     @ObservedObject private var language = LanguageStore.shared
@@ -119,7 +120,7 @@ private struct TunerUsageView: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "antenna.radiowaves.left.and.right")
-                    .foregroundStyle(Color(nsColor: WorkspacePalette.blue)).accessibilityHidden(true)
+                    .foregroundStyle(Color(nsColor: accent.workspace.link)).accessibilityHidden(true)
                 Text(L10n.text("tunerUsageTitle")).font(.system(size: 15, weight: .bold))
                 Text(L10n.text("usageSummary", String(busy), String(total)))
                     .font(.callout).foregroundStyle(Color(nsColor: WorkspacePalette.secondary))
@@ -325,7 +326,7 @@ private struct TunerUsageRow: View {
                 .font(.system(size: 12)).monospacedDigit().padding(.vertical, 1)
                 .frame(minHeight: rowHeight)
                 .background {
-                    if expanded { WorkspaceSelectionBackground(fill: WorkspacePalette.selection) }
+                    if expanded { WorkspaceSelectionBackground() }
                 }
                 .contentShape(Rectangle())
             }

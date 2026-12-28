@@ -7,16 +7,17 @@ func layoutProgress(_ value: CGFloat, from lower: CGFloat, to upper: CGFloat) ->
 
 struct WorkspaceHeaderRow<Content: View>: View {
     var spacing: CGFloat = 10
+    var tight = false
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: spacing, content: content)
                 .frame(maxWidth: .infinity, minHeight: 33, alignment: .leading)
-                .padding(.horizontal, 16)
+                .padding(.horizontal, tight ? 10 : 16)
                 .padding(.vertical, 8)
                 .controlSize(.large)
-                .buttonStyle(WorkspaceButtonStyle())
+                .buttonStyle(WorkspaceButtonStyle(tight: tight))
             Divider()
         }
     }
@@ -44,6 +45,7 @@ struct WorkspaceSearchCommand: View {
 }
 
 struct WorkspaceSearch: View {
+    @Environment(\.workspaceAccent) private var accent
     let title: String
     @Binding var text: String
     var focusRequest: UUID? = nil
@@ -76,7 +78,7 @@ struct WorkspaceSearch: View {
         .font(.system(size: 14.5)).padding(.horizontal, 12).frame(height: 33)
         .frame(minWidth: 128, idealWidth: 350, maxWidth: 350)
         .background(Color(nsColor: WorkspacePalette.searchField), in: RoundedRectangle(cornerRadius: 6))
-        .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: focused ? WorkspacePalette.blue : WorkspacePalette.controlBorder)) }
+        .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: focused ? accent.workspace.link : WorkspacePalette.controlBorder)) }
         .contentShape(Rectangle())
         .onTapGesture { if enabled { focused = true } }
         .help(title)
@@ -87,12 +89,13 @@ struct WorkspaceSearch: View {
 }
 
 struct WorkspaceRefreshButton: View {
+    @AppStorage("customShortcuts") private var shortcuts = Data()
     var title = L10n.text("refresh")
     let action: () -> Void
 
     var body: some View {
         Button(action: action) { Image(systemName: "arrow.clockwise") }
-            .help(title).accessibilityLabel(title)
+            .help(AppShortcut.refresh.help(title, shortcuts: shortcuts)).accessibilityLabel(title)
     }
 }
 
@@ -107,6 +110,7 @@ struct WorkspaceCount: View {
 }
 
 struct WorkspaceTab: View {
+    @Environment(\.workspaceAccent) private var accent
     let title: String
     var symbol: String? = nil
     let selected: Bool
@@ -127,8 +131,8 @@ struct WorkspaceTab: View {
             }
             .font(.system(size: 14, weight: selected ? .semibold : .medium)).lineLimit(1)
             .padding(.horizontal, horizontalInset ?? (symbol == nil ? 15 : 18)).frame(maxWidth: fillsWidth ? .infinity : nil).frame(height: 33)
-            .foregroundStyle(selected ? Color(nsColor: WorkspacePalette.selectionText) : .primary)
-            .background { if selected { WorkspaceSelectionBackground(fill: WorkspacePalette.tab) } }
+            .foregroundStyle(selected ? Color(nsColor: accent.workspace.text) : .primary)
+            .background { if selected { WorkspaceSelectionBackground(isTab: true) } }
             .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityLabel(title)
@@ -144,11 +148,11 @@ struct ChannelGroupFilters: View {
     var groupIconOnly = false
 
     var body: some View {
-        WorkspaceMenu(title: tags.first(where: { $0.key == group })?.val ?? L10n.text("guideAllGroups"),
+        WorkspaceMenu(title: tags.first(where: { $0.key == group })?.displayName ?? L10n.text("guideAllGroups"),
                       symbol: "square.3.layers.3d", iconOnly: groupIconOnly) {
             Picker(L10n.text("guideGroup"), selection: $group) {
                 Text(L10n.text("guideAllGroups")).tag("")
-                ForEach(tags) { Text($0.val).tag($0.key) }
+                ForEach(tags) { Text($0.displayName).tag($0.key) }
             }.pickerStyle(.inline)
         }.frame(minWidth: groupIconOnly ? nil : 95, idealWidth: groupIconOnly ? nil : 176,
                 maxWidth: groupIconOnly ? nil : maximumWidth)
@@ -167,6 +171,7 @@ struct ChannelGroupFilters: View {
 }
 
 struct ProgrammeProgressLine: View {
+    @Environment(\.workspaceAccent) private var accent
     let event: Programme
     let date: Date
     var body: some View {
@@ -175,7 +180,7 @@ struct ProgrammeProgressLine: View {
                 let progress = event.progress(at: date)
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color(nsColor: WorkspacePalette.idle))
-                    Capsule().fill(Color(nsColor: WorkspacePalette.blue)).frame(width: proxy.size.width * progress)
+                    Capsule().fill(Color(nsColor: accent.workspace.link)).frame(width: proxy.size.width * progress)
                 }
             }.frame(height: 8)
                 .accessibilityRepresentation {
@@ -195,7 +200,7 @@ struct LiveIndicator: View {
     var body: some View {
         let red = Color(nsColor: WorkspacePalette.programmeLive)
         HStack(spacing: 4) {
-            Circle().fill(onVideo ? .white : red)
+            Circle().fill(onVideo ? .white : ThemeColors.recording)
                 .frame(width: onVideo ? 6 : 7, height: onVideo ? 6 : 7)
                 .accessibilityHidden(true)
             Text("LIVE").font(.system(size: onVideo ? 11 : 13, weight: .bold))
@@ -234,7 +239,7 @@ struct WorkspaceMenu<Content: View>: View {
                 }
                 Image(systemName: "chevron.down").font(.caption).accessibilityHidden(true)
             }
-            .font(.system(size: 14, weight: .medium)).padding(.horizontal, 13).frame(height: 33)
+            .font(.system(size: 14, weight: .medium)).padding(.horizontal, iconOnly ? 9 : 13).frame(height: 33)
             .background(Color(nsColor: WorkspacePalette.control), in: RoundedRectangle(cornerRadius: 6))
             .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: WorkspacePalette.controlBorder)) }
             .contentShape(Rectangle())
@@ -248,39 +253,45 @@ struct WorkspaceButtonStyle: ButtonStyle {
     var prominent = false
     var selected = false
     var expands = false
+    var compact = false
+    var tight = false
+    var labelColor: Color?
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.workspaceAccent) private var accent
 
     func makeBody(configuration: Configuration) -> some View {
+        let colors = accent.workspace
+        let fill = prominent ? colors.button : selected ? colors.selection : WorkspacePalette.control
+        let border = prominent ? colors.button : selected ? colors.outline : WorkspacePalette.controlBorder
+        let text = prominent ? Color.white : selected ? Color(nsColor: colors.text) : Color.primary
+        let shape = RoundedRectangle(cornerRadius: 6)
         configuration.label
-            .font(.system(size: 14, weight: .medium))
-            .padding(.horizontal, 12)
-            .frame(minWidth: 35, maxWidth: expands ? .infinity : nil, minHeight: 33)
-            .foregroundStyle(prominent ? Color.white : selected ? Color(nsColor: WorkspacePalette.selectionText) : .primary)
+            .font(.system(size: compact ? 12 : 14, weight: .medium))
+            .padding(.horizontal, compact || tight ? 8 : 12)
+            .frame(minWidth: compact ? 26 : 35, maxWidth: expands ? .infinity : nil, minHeight: compact ? 26 : 33)
+            .foregroundStyle(labelColor ?? text)
             .background {
-                RoundedRectangle(cornerRadius: 7)
-                    .fill(Color(nsColor: prominent ? WorkspacePalette.primaryButton : selected ? WorkspacePalette.selection : WorkspacePalette.control))
-                    .brightness(configuration.isPressed ? -0.09 : 0)
+                shape.fill(Color(nsColor: fill))
+                    .overlay { if configuration.isPressed { shape.fill(.black.opacity(0.08)) } }
             }
-            .overlay {
-                RoundedRectangle(cornerRadius: 7)
-                    .strokeBorder(Color(nsColor: prominent ? WorkspacePalette.primaryButton : selected ? WorkspacePalette.selectionBorder : WorkspacePalette.controlBorder))
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 7))
+            .overlay { shape.strokeBorder(Color(nsColor: border)) }
+            .contentShape(shape)
             .opacity(enabled ? 1 : 0.5)
     }
 }
 
 struct WorkspaceSelectionBackground: View {
-    let fill: NSColor
+    @Environment(\.workspaceAccent) private var accent
+    var isTab = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 6)
-        shape.fill(Color(nsColor: fill))
+        shape.fill(Color(nsColor: isTab ? accent.workspace.tab : accent.workspace.selection))
             .overlay {
                 if scheme == .dark || contrast == .increased {
-                    shape.inset(by: 1).strokeBorder(Color(nsColor: WorkspacePalette.selectionBorder))
+                    shape.inset(by: 1).strokeBorder(Color(nsColor: accent.workspace.outline))
                 }
             }
             .allowsHitTesting(false)

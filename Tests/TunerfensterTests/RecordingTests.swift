@@ -792,4 +792,56 @@ final class RecordingAPITests: XCTestCase {
         try await api.stopRecording(uuid: "existing")
         XCTAssertEqual(stopCount, 1)
     }
+
+    func testRebookingCancelsOnlyAfterVerifiedNewTimer() async throws {
+        let api = client()
+        defer { api.close(); RecordingURLProtocol.respond = nil }
+        let oldID = String(repeating: "a", count: 32)
+        let newID = String(repeating: "b", count: 32)
+        let t = Int(Date().timeIntervalSince1970) + 3600
+        let old = SavedRecording(uuid: oldID, channel: "tv", broadcast: 11,
+                                 start: Double(t), stop: Double(t + 300), sched_status: "scheduled")
+        let event = Programme(eventId: 12, channelUuid: "tv", start: Double(t + 600), stop: Double(t + 900))
+        let reception = PlanReception(inputs: [Input(uuid: "one", input: "DVB-S")],
+                                      channels: [Channel(uuid: "tv", name: "One", services: ["svc"])],
+                                      choices: [StreamChoice(service: Service(uuid: "svc", multiplex_uuid: "mux"),
+                                                             name: "One", mapped: true, multiplex: nil)])
+        for confirmed in [false, true] {
+            var writes = [String]()
+            var verified = false
+            RecordingURLProtocol.respond = { request in
+                let path = try XCTUnwrap(request.url?.lastPathComponent)
+                let json: String
+                switch path {
+                case "grid_upcoming":
+                    let first = #"{"uuid":"\#(oldID)","channel":"tv","broadcast":11,"start":\#(t),"stop":\#(t+300),"sched_status":"scheduled"}"#
+                    let second = #"{"uuid":"\#(newID)","channel":"tv","broadcast":12,"start":\#(t+600),"stop":\#(t+900),"sched_status":"scheduled"}"#
+                    verified = confirmed && writes.contains("create_by_event")
+                    let items = verified ? first + "," + second : first
+                    json = #"{"entries":[\#(items)]}"#
+                case "grid":
+                    json = #"{"entries":[{"uuid":"profile","name":""}]}"#
+                case "load":
+                    json = #"{"entries":[{"eventId":12,"channelUuid":"tv","start":\#(t+600),"stop":\#(t+900)}]}"#
+                case "create_by_event":
+                    writes.append(path)
+                    json = #"{"uuid":"\#(newID)"}"#
+                case "cancel":
+                    XCTAssertTrue(verified)
+                    writes.append(path)
+                    json = "{}"
+                default: throw URLError(.unsupportedURL)
+                }
+                return (200, Data(json.utf8))
+            }
+            do {
+                try await api.replaceTimer(old, by: event, reception: reception)
+                XCTAssertTrue(confirmed)
+            } catch {
+                if confirmed { throw error }
+                XCTAssertEqual(error.localizedDescription, L10n.text("forecastBoth"))
+            }
+            XCTAssertEqual(writes, confirmed ? ["create_by_event", "cancel"] : ["create_by_event"])
+        }
+    }
 }

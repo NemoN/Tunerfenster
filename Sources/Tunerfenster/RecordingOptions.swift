@@ -27,7 +27,7 @@ extension API {
         // create_by_event accepts a profile but discards padding. The DVR entry
         // endpoint applies the overrides and links the entry via broadcast.
         guard let broadcast = UInt32(exactly: event.id), broadcast > 0 else { throw AppError.message("recordingProgrammeEnded") }
-        let lang = language == .german ? "ger" : "eng"
+        let lang = language.recordingCode
         var metadata: [String: Any] = ["broadcast": broadcast]
         if let subtitle = event.subtitle { metadata["subtitle"] = [lang: subtitle] }
         if let summary = event.summary { metadata["summary"] = [lang: summary] }
@@ -58,7 +58,7 @@ extension API {
         conf["config_name"] = options.profileID
         conf["start"] = startTime
         conf["stop"] = stopTime
-        conf["lang"] = language == .german ? "deu" : "eng"
+        conf["lang"] = language.guideCode
         conf["disp_title"] = title
         // TVHeadend interprets 0 and -1 as inheritance. It clamps -2 to zero.
         if let preRoll = options.preRoll { conf["start_extra"] = preRoll == 0 ? -2 : preRoll }

@@ -1,5 +1,15 @@
 import AppKit
 
+enum ChannelKeys {
+    static let reversedKey = "reverseChannelKeys"
+
+    static func direction(_ keyCode: UInt16, defaults: UserDefaults = .standard) -> Int? {
+        guard keyCode == 125 || keyCode == 126 else { return nil }
+        let next = defaults.bool(forKey: reversedKey) ? 126 : 125
+        return keyCode == next ? 1 : -1
+    }
+}
+
 enum PlayerCommand: Equatable {
     case togglePause
     case setPaused(Bool)

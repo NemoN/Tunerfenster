@@ -52,18 +52,17 @@ private enum FlagSymbols {
     }
 }
 
-struct LanguageFlag: View {
-    let language: AppLanguage
-    var body: some View {
-        Image(nsImage: language == .german ? FlagSymbols.german : FlagSymbols.british)
-            .renderingMode(.original)
-            .accessibilityHidden(true)
-    }
-}
-
 struct LanguageOption: View {
     let language: AppLanguage
     var body: some View {
-        Label { Text(language.name) } icon: { LanguageFlag(language: language) }
+        if let flag = ["fr": "🇫🇷", "nl": "🇳🇱", "es": "🇪🇸", "it": "🇮🇹"][language.rawValue] {
+            // A Text used as a Label icon replaces the title in native menus.
+            Text(verbatim: flag + " " + language.name)
+        } else {
+            Label { Text(language.name) } icon: {
+                Image(nsImage: language == .german ? FlagSymbols.german : FlagSymbols.british)
+                    .renderingMode(.original).accessibilityHidden(true)
+            }
+        }
     }
 }

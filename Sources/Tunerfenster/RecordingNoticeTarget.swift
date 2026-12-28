@@ -5,6 +5,7 @@ struct RecordingNoticeTarget: Codable, Equatable {
     let serverID: String
     let account: String
     let recordingID: String
+    var planning: Bool? = nil
 
     static func account(for source: RecordingServerSource) -> String? {
         source.localScope.map { Data(SHA256.hash(data: Data($0.utf8))).base64EncodedString() }
@@ -36,6 +37,7 @@ struct RecordingNoticeTarget: Codable, Equatable {
         fleet.activate(serverID)
         guard fleet.activeID == serverID else { return false }
         fleet.setMode(.recordings)
+        if planning == true { return true }
         let library = node.monitor.recordings
         if item == nil { library.setLocalRecordings(downloads, scope: source.localScope) }
         library.reveal(selected, fromServer: item != nil)

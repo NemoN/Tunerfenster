@@ -10,6 +10,7 @@ struct ChannelChoiceList: NSViewRepresentable {
     let revealID: String?
     let switchMHz: Double
     let activate: (StreamChoice) -> Void
+    let openWindow: (StreamChoice) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -29,6 +30,11 @@ struct ChannelChoiceList: NSViewRepresentable {
         table.delegate = context.coordinator
         table.target = context.coordinator
         table.doubleAction = #selector(Coordinator.doubleClick(_:))
+        let menu = NSMenu()
+        let open = menu.addItem(withTitle: L10n.text("openInTVWindow"), action: #selector(Coordinator.openWindow(_:)), keyEquivalent: "")
+        open.target = context.coordinator
+        table.menu = menu
+        context.coordinator.table = table
         table.setAccessibilityLabel(L10n.text("channelCatalog"))
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
@@ -41,6 +47,7 @@ struct ChannelChoiceList: NSViewRepresentable {
         guard let table = scroll.documentView as? NSTableView else { return }
         let coordinator = context.coordinator
         coordinator.parent = self
+        table.menu?.items.first?.title = L10n.text("openInTVWindow")
         coordinator.synchronizing = true
         let revision = items.map { [$0.id, $0.name, details($0), $0.service.encrypted == true ? "encrypted" : ""].joined(separator: "\n") }
             .joined(separator: "\n") + "\n" + (currentID ?? "") + "\n" + L10n.language.rawValue
@@ -71,6 +78,11 @@ struct ChannelChoiceList: NSViewRepresentable {
     }
 
     final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+        weak var table: NSTableView?
+        @objc func openWindow(_ sender: NSMenuItem) {
+            guard let table, parent.items.indices.contains(table.clickedRow) else { return }
+            parent.openWindow(parent.items[table.clickedRow])
+        }
         var parent: ChannelChoiceList
         var revision: String?
         var revealedID: String?

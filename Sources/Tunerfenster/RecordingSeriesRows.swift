@@ -22,6 +22,7 @@ struct RecordingLibraryHeader: View {
 }
 
 struct RecordingGroupLabel: View {
+    @Environment(\.workspaceAccent) private var accent
     let title: String
     let symbol: String
     let count: String
@@ -31,7 +32,7 @@ struct RecordingGroupLabel: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: symbol)
-                .foregroundStyle(Color(nsColor: WorkspacePalette.blue))
+                .foregroundStyle(Color(nsColor: accent.workspace.link))
                 .frame(width: 17)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
@@ -56,6 +57,10 @@ struct RecordingSeriesRows<Row: View>: View {
     let selectedID: String?
     let progress: (SavedRecording) -> RecordingProgress
     @Binding var expanded: Set<RecordingSeriesIndex.Key>
+    let source: RecordingServerSource?
+    let monitor: Monitor?
+    let play: (SavedRecording) -> Void
+    @State private var overview: RecordingSeriesIndex.Group?
     @ViewBuilder let row: (SavedRecording) -> Row
 
     var body: some View {
@@ -68,9 +73,19 @@ struct RecordingSeriesRows<Row: View>: View {
                 let count = group.episodes.count
                 let caption = L10n.text(count == 1 ? "libraryEpisodeCountOne" : "libraryEpisodeCount", String(count))
                 let unseen = group.episodes.filter { !progress($0).seen }.count
-                RecordingGroupLabel(title: group.title, symbol: "rectangle.stack", count: caption, countDescription: caption,
-                                    detail: unseen > 0 ? L10n.text("libraryUnseenCount", String(unseen)) : nil)
+                HStack(spacing: 8) {
+                    RecordingGroupLabel(title: group.title, symbol: "rectangle.stack", count: caption, countDescription: caption,
+                                        detail: unseen > 0 ? L10n.text("libraryUnseenCount", String(unseen)) : nil)
+                    Button { overview = index.group(for: group.id) } label: { Image(systemName: "info.circle") }
+                        .buttonStyle(.borderless)
+                        .help(L10n.text("seriesOverview"))
+                        .accessibilityLabel(L10n.text("seriesOverview") + " · " + group.title)
+                }
             }
+        }
+        .sheet(item: $overview) { group in
+            SeriesOverviewView(title: group.title, episodes: group.episodes, source: source, monitor: monitor,
+                               progress: progress, play: play)
         }
         .onChange(of: index.key(for: selectedID), initial: true) { _, key in
             if let key { expanded.insert(key) }

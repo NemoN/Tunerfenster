@@ -150,6 +150,120 @@ extension RecordingTimelineTests {
         XCTAssertNil(bubble.superview)
     }
 
+    @MainActor func testFullScreenRecordingUsesFineTrackAndSeeksOnceOnRelease() throws {
+        let (window, slider) = slider()
+        defer { window.close() }
+        let cell = try XCTUnwrap(slider.cell as? RecordingTimeline.Cell)
+        let original = cell.knobRect(flipped: slider.isFlipped)
+        let target = SeekTarget()
+        slider.target = target
+        slider.action = #selector(SeekTarget.seek(_:))
+        cell.style = .fullScreenRecording
+        cell.commercialBreaks = [CommercialBreak(start: 30, end: 45)]
+        slider.source = source { _, _ in nil }
+        XCTAssertEqual(cell.fineTrack(flipped: slider.isFlipped).height, 3)
+        let knob = cell.knobRect(flipped: slider.isFlipped)
+        XCTAssertEqual(knob.width, knob.height)
+        XCTAssertEqual(knob.midX, original.midX, accuracy: 0.5)
+        slider.mouseDown(with: event(.leftMouseDown, x: 90, on: slider))
+        slider.mouseDragged(with: event(.leftMouseDragged, x: 220, on: slider))
+        XCTAssertEqual(cell.fineTrack(flipped: slider.isFlipped).height, 4)
+        XCTAssertTrue(target.positions.isEmpty)
+        slider.mouseUp(with: event(.leftMouseUp, x: 220, on: slider))
+        XCTAssertEqual(target.positions.count, 1)
+        XCTAssertEqual(cell.fineTrack(flipped: slider.isFlipped).height, 3)
+        cell.style = .recording
+        XCTAssertEqual(cell.knobRect(flipped: slider.isFlipped).size, original.size)
+        XCTAssertEqual(original.size, NSSize(width: 8, height: 18))
+    }
+
+    @MainActor func testTimeshiftHoverShowsTimeAndDelayWithoutEditingOrSeeking() throws {
+        let (window, slider) = slider()
+        defer { window.close() }
+        let cell = try XCTUnwrap(slider.cell as? RecordingTimeline.Cell)
+        cell.style = .timeshift(programmeStartOffset: 20)
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let id = UUID()
+        slider.source = RecordingPreviewSource(id: id, timeshiftStart: start) { nil }
+        let track = cell.fineTrack(flipped: slider.isFlipped)
+        XCTAssertEqual(track.height, 3)
+        let knob = cell.knobRect(flipped: slider.isFlipped)
+        let target = SeekTarget()
+        slider.target = target
+        slider.action = #selector(SeekTarget.seek(_:))
+        slider.onEditingChanged = { _ in XCTFail("Hover must not start a seek") }
+        slider.onScrub = { _ in XCTFail("Hover must not change playback") }
+        slider.mouseMoved(with: event(.mouseMoved, x: track.midX, on: slider))
+        let bubble = try XCTUnwrap(window.contentView?.subviews.first { $0 !== slider })
+        let labels = bubble.subviews.compactMap { $0 as? NSTextField }
+        XCTAssertEqual(labels.map(\.stringValue), [L10n.time(start.addingTimeInterval(50)), "−0:50"])
+        XCTAssertEqual(cell.fineTrack(flipped: slider.isFlipped).height, 4)
+        XCTAssertEqual(cell.knobRect(flipped: slider.isFlipped), knob)
+        slider.mouseMoved(with: event(.mouseMoved, x: slider.bounds.maxX, on: slider))
+        XCTAssertEqual(labels.last?.stringValue, "LIVE")
+        slider.source = RecordingPreviewSource(id: id, timeshiftStart: start, timeshiftEnd: start.addingTimeInterval(105)) { nil }
+        XCTAssertEqual(labels.last?.stringValue, "−0:05")
+        slider.mouseExited(with: event(.mouseMoved, x: 0, on: slider))
+        XCTAssertNil(bubble.superview)
+        XCTAssertEqual(cell.fineTrack(flipped: slider.isFlipped).height, 3)
+        XCTAssertEqual(slider.doubleValue, 10)
+        XCTAssertFalse(slider.isScrubbing)
+        XCTAssertTrue(target.positions.isEmpty)
+    }
+
+    @MainActor func testHoverIsLimitedToEnabledTimeshiftAndDoesNotSurviveChannelChanges() throws {
+        let (window, slider) = slider()
+        defer { window.close() }
+        let move = event(.mouseMoved, x: 75, on: slider)
+        slider.source = source { _, _ in nil }
+        slider.mouseMoved(with: move)
+        XCTAssertEqual(window.contentView?.subviews.count, 1)
+        (slider.cell as? RecordingTimeline.Cell)?.style = .timeshift(programmeStartOffset: nil)
+        slider.source = RecordingPreviewSource(id: UUID(), timeshiftStart: Date()) { nil }
+        slider.isEnabled = false
+        slider.mouseMoved(with: move)
+        XCTAssertEqual(window.contentView?.subviews.count, 1)
+        slider.isEnabled = true
+        slider.mouseMoved(with: move)
+        XCTAssertEqual(window.contentView?.subviews.count, 2)
+        slider.source = RecordingPreviewSource(id: UUID(), timeshiftStart: Date()) { nil }
+        XCTAssertEqual(window.contentView?.subviews.count, 1)
+    }
+
+    @MainActor func testTimeshiftDragFreezesWallClockAndCancelsWithoutSeeking() async throws {
+        let (window, slider) = slider()
+        defer { window.close() }
+        let target = SeekTarget()
+        slider.target = target
+        slider.action = #selector(SeekTarget.seek(_:))
+        (slider.cell as? RecordingTimeline.Cell)?.style = .timeshift(programmeStartOffset: nil)
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let id = UUID()
+        var position: Double?
+        slider.onScrub = { position = $0 }
+        let loaded = expectation(description: "timeshift thumbnail")
+        slider.source = RecordingPreviewSource(id: id, timeshiftStart: start) {
+            return { _, _ in loaded.fulfill(); return self.testFrame(width: 8) }
+        }
+        slider.mouseMoved(with: event(.mouseMoved, x: 110, on: slider))
+        slider.mouseDown(with: event(.leftMouseDown, x: 150, on: slider))
+        XCTAssertEqual(window.contentView?.subviews.count, 2)
+        slider.mouseExited(with: event(.mouseMoved, x: 305, on: slider))
+        slider.source = RecordingPreviewSource(id: id, timeshiftStart: start.addingTimeInterval(10)) { nil }
+        slider.mouseDragged(with: event(.leftMouseDragged, x: 190, on: slider))
+        await fulfillment(of: [loaded], timeout: 2)
+        let bubble = try XCTUnwrap(window.contentView?.subviews.first { $0 !== slider })
+        let label = try XCTUnwrap(bubble.subviews.compactMap { $0 as? NSTextField }.first)
+        XCTAssertEqual(try XCTUnwrap(position), slider.doubleValue)
+        XCTAssertEqual(label.stringValue, L10n.time(start.addingTimeInterval(slider.doubleValue)))
+        XCTAssertNotNil(bubble.subviews.compactMap { $0 as? NSImageView }.first?.image)
+        slider.mouseDragged(with: event(.leftMouseDragged, x: 20, on: slider))
+        XCTAssertNil(bubble.subviews.compactMap { $0 as? NSImageView }.first?.image)
+        slider.cancelScrub()
+        XCTAssertTrue(target.positions.isEmpty)
+        XCTAssertNil(bubble.superview)
+    }
+
     @MainActor func testReplacingRecordingCancelsDragAndDiscardsPendingSeek() {
         let (window, slider) = slider()
         defer { window.close() }

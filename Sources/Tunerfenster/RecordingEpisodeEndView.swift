@@ -28,7 +28,7 @@ struct RecordingEpisodeEndView: View {
             }
             .padding(12)
             .foregroundStyle(.white)
-            .background(.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 8))
+            .background { VideoBackdrop().clipShape(RoundedRectangle(cornerRadius: 8)) }
             .environment(\.colorScheme, .dark)
             .task(id: Countdown(session: session, nextID: next.id, automatic: automatic)) {
                 guard automatic else { return }

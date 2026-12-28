@@ -45,16 +45,21 @@ enum PlaybackCheck {
         defer { api.mediaRelease(media) }
         guard let player = api.playerNew(api.instance) else { throw AppError.message("vlcPlayerFailed") }
         defer { api.stop(player); api.playerRelease(player) }
+        let mode = ProcessInfo.processInfo.environment["TF_CHECK_DEINTERLACE"].flatMap(PicturePreferences.Deinterlacing.init) ?? .auto
+        let config = PicturePreferences(deinterlacing: mode, hardware: false)
+        for option in config.options { option.withCString { api.mediaOption(media, $0) } }
         api.setMedia(player, media)
+        api.applyFilter(player, mode)
         api.mute(player, 1)
         guard api.play(player) == 0 else { throw AppError.message("vlcStartFailed") }
         let deadline = Date().addingTimeInterval(15)
         repeat {
             if let stats = api.statistics(for: player, media: media) {
-                if stats.decodedVideo > 0, stats.decodedAudio > 0, stats.readBytes > 0, stats.demuxBytes > 0 {
+                if stats.decodedVideo > 0, stats.displayedPictures >= 1, stats.decodedAudio > 0, stats.readBytes > 0, stats.demuxBytes > 0 {
                     let audioTracks = api.tracks(for: player, subtitles: false)
                     _ = api.tracks(for: player, subtitles: true)
                     guard audioTracks.contains(where: { $0.id >= 0 }) else { throw AppError.message("playbackFailed") }
+                    print("Format \(stats.videoMode ?? "?"), filter \(stats.filterName ?? "?")")
                     print("Playback passed: \(stats.decodedVideo) video frames, \(stats.decodedAudio) audio frames, \(stats.width)×\(stats.height), \(stats.readBytes) input bytes.")
                     return
                 }

@@ -1,5 +1,36 @@
 import Foundation
 
+enum TuningFailure: String, Error, Sendable {
+    case busy = "tuningNoFreeAdapter"
+    case signal = "tuningBadSignal"
+    case tuning = "tuningFailed"
+    case scrambled = "tuningScrambled"
+
+    init?(_ status: String?) {
+        switch status?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "nofreeadapter", "no free adapter", "adapter in use by another subscription", "no free tuner": self = .busy
+        case "badsignal", "signal quality too poor", "no signal", "no input detected": self = .signal
+        case "tuningfailed", "tuning failed": self = .tuning
+        case "scrambled", "no descrambler": self = .scrambled
+        default: return nil
+        }
+    }
+
+    init?(message: [String: HTSPValue]) {
+        for field in ["subscriptionError", "status", "error"] {
+            if let reason = Self(message[field]?.string) { self = reason; return }
+        }
+        return nil
+    }
+
+    static func reported(for service: Service, in subscriptions: [Subscription]) -> Self? {
+        guard service.svcname?.isEmpty == false else { return nil }
+        let matches = subscriptions.filter { $0.isPreview && $0.service?.hasSuffix("/" + service.path) == true }
+        guard matches.count == 1 else { return nil }
+        return Self(matches[0].state)
+    }
+}
+
 struct HTSPChannel: Sendable {
     let name: String
     let endpoint: CommercialEndpoint
@@ -45,11 +76,12 @@ final class HTSPTimeshift: Sendable {
         case stream(any LiveInputReader, Buffering, seekConfirmed: Bool)
         case status(delay: TimeInterval, start: Int64?, end: Int64?)
         case seekFailed
-        case failed
+        case failed(TuningFailure?)
     }
 
     private let channel: HTSPChannel
     private let socket: HTSPSocket
+    let previews = HTSPPreviewCache()
 
     init(channel: HTSPChannel) {
         self.channel = channel
@@ -69,14 +101,15 @@ final class HTSPTimeshift: Sendable {
         socket.sendControl(request)
     }
 
-    func run(timeshift: TimeshiftMode, localLimits: LocalTimeshiftLimits,
+    func run(timeshift: TimeshiftMode, localLimits: LocalTimeshiftLimits, reusing ring: TimeshiftBuffer? = nil,
              deliver: @escaping @MainActor @Sendable (Event) -> Void) async {
         let timeout = DispatchWorkItem { [socket] in socket.cancel() }
         DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: timeout)
         let tuningTimeout = DispatchWorkItem { [socket] in socket.cancel() }
         var input: HTSPInput?
+        var writer: UUID?
         var localBuffer: TimeshiftBuffer?
-        defer { timeout.cancel(); tuningTimeout.cancel(); input?.cancel(); localBuffer?.finish(); socket.cancel() }
+        defer { timeout.cancel(); tuningTimeout.cancel(); input?.cancel(); localBuffer?.finish(writer: writer); socket.cancel() }
         do {
             socket.start()
             try await socket.authenticate(channel.connection, recorder: false)
@@ -87,6 +120,7 @@ final class HTSPTimeshift: Sendable {
             if let profile = channel.connection.streamingProfile { request["profile"] = .string(profile) }
             try await socket.send(request)
             let reply = try await socket.message()
+            if let failure = TuningFailure(message: reply) { throw failure }
             guard reply["seq"]?.integer == 3, reply["error"] == nil, reply["noaccess"] == nil,
                   reply["90khz"]?.integer == 1 else { throw AppError.message("playbackFailed") }
             let serverBuffer = timeshift.allowsServer && (reply["timeshiftPeriod"]?.integer ?? 0) > 0
@@ -95,9 +129,14 @@ final class HTSPTimeshift: Sendable {
             timeout.cancel()
             DispatchQueue.global().asyncAfter(deadline: .now() + 16, execute: tuningTimeout)
             var mux: HTSPTransportStream?
+            var previewDelay: TimeInterval? = 0
             var description: [String: HTSPValue]?
             while !Task.isCancelled {
                 let message = try await socket.message()
+                if message["subscriptionId"]?.integer == 1, message["method"]?.string != "subscriptionSkip",
+                   message["method"]?.string != "muxpkt", let failure = TuningFailure(message: message) {
+                    throw failure
+                }
                 if message["error"] != nil && message["method"]?.string != "subscriptionSkip" { throw AppError.message("playbackFailed") }
                 guard message["subscriptionId"]?.integer == 1 else { continue }
                 switch message["method"]?.string {
@@ -107,9 +146,11 @@ final class HTSPTimeshift: Sendable {
                     guard let description, let configured = HTSPTransportStream(description) else { throw AppError.message("playbackFailed") }
                     mux = configured
                     input?.cancel()
-                    localBuffer?.finish()
-                    localBuffer = useLocalBuffer ? TimeshiftBuffer(limits: localLimits) : nil
+                    localBuffer?.finish(writer: writer)
+                    localBuffer = useLocalBuffer ? (localBuffer ?? ring ?? TimeshiftBuffer(limits: localLimits)) : nil
+                    writer = localBuffer?.beginWriter()
                     let confirmed = message["method"]?.string == "subscriptionSkip"
+                    if confirmed { previewDelay = nil }
                     if let localBuffer {
                         input = nil
                         await deliver(.stream(localBuffer.reader(), .local(localBuffer), seekConfirmed: confirmed))
@@ -120,11 +161,15 @@ final class HTSPTimeshift: Sendable {
                     }
                 case "muxpkt":
                     guard let packet = mux?.packet(message) else { continue }
-                    if let localBuffer { localBuffer.append(packet) }
+                    if serverBuffer, let previewDelay, let mux {
+                        previews.capture(message, mux: mux, at: ProcessInfo.processInfo.systemUptime - previewDelay)
+                    }
+                    if let localBuffer { localBuffer.append(packet, writer: writer) }
                     else { try input?.append(packet) }
                     tuningTimeout.cancel()
                 case "timeshiftStatus":
                     let delay = Double(message["shift"]?.integer ?? 0) / 90_000
+                    previewDelay = max(0, delay)
                     await deliver(.status(delay: max(0, delay), start: message["start"]?.integer, end: message["end"]?.integer))
                 case "subscriptionStop": throw AppError.message("playbackEnded")
                 case "subscriptionStatus" where message["status"] != nil || message["subscriptionError"] != nil:
@@ -132,6 +177,6 @@ final class HTSPTimeshift: Sendable {
                 default: continue
                 }
             }
-        } catch { await deliver(.failed) }
+        } catch { await deliver(.failed(error as? TuningFailure)) }
     }
 }

@@ -3,18 +3,25 @@ import XCTest
 @testable import Tunerfenster
 
 final class WorkspaceContrastTests: XCTestCase {
-    @MainActor func testSelectionTextAndOutlineInBothDarkAppearances() throws {
-        for name in [NSAppearance.Name.darkAqua, .accessibilityHighContrastDarkAqua] {
+    @MainActor func testAccentContrastForControlsAndSelectionInEveryAppearance() throws {
+        for name in [NSAppearance.Name.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua] {
             let appearance = try XCTUnwrap(NSAppearance(named: name))
             appearance.performAsCurrentDrawingAppearance {
-                for fill in [WorkspacePalette.tab, WorkspacePalette.selection] {
-                    XCTAssertGreaterThanOrEqual(contrast(WorkspacePalette.selectionText, fill), 4.5)
-                    XCTAssertGreaterThanOrEqual(contrast(WorkspacePalette.secondary, fill), 4.5)
-                    XCTAssertGreaterThanOrEqual(contrast(WorkspacePalette.selectionBorder, fill), 3)
+                for choice in AppAccent.allCases {
+                    let colors = choice.workspace
+                    let context = "\(choice) in \(name.rawValue)"
+                    XCTAssertGreaterThanOrEqual(contrast(.white, colors.button), 4.5, context)
+                    for fill in [colors.tab, colors.selection] {
+                        XCTAssertGreaterThanOrEqual(contrast(colors.text, fill), 4.5, context)
+                        XCTAssertGreaterThanOrEqual(contrast(WorkspacePalette.secondary, fill), 4.5, context)
+                        XCTAssertGreaterThanOrEqual(contrast(colors.outline, fill), 3, context)
+                    }
+                    for surface in [WorkspacePalette.panel, WorkspacePalette.chromeTop, WorkspacePalette.onAir] {
+                        XCTAssertGreaterThanOrEqual(contrast(colors.outline, surface), 3, context)
+                        XCTAssertGreaterThanOrEqual(contrast(colors.link, surface), 4.5, context)
+                    }
                 }
-                for surrounding in [WorkspacePalette.panel, WorkspacePalette.chromeTop, WorkspacePalette.onAir] {
-                    XCTAssertGreaterThanOrEqual(contrast(WorkspacePalette.selectionBorder, surrounding), 3)
-                }
+                XCTAssertGreaterThanOrEqual(contrast(.white, WorkspacePalette.timeBadge), 4.5)
             }
         }
     }
@@ -40,6 +47,17 @@ final class WorkspaceContrastTests: XCTestCase {
             appearance.performAsCurrentDrawingAppearance {
                 XCTAssertEqual(WorkspacePalette.panelBorder.usingColorSpace(.sRGB)?.alphaComponent, 0)
                 XCTAssertEqual(contrast(WorkspacePalette.detailPanelTop, WorkspacePalette.detailPanelBottom), 1)
+            }
+        }
+    }
+
+    @MainActor func testRecordingControlsRemainReadableThroughoutThePulse() throws {
+        for name in [NSAppearance.Name.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua] {
+            let appearance = try XCTUnwrap(NSAppearance(named: name))
+            appearance.performAsCurrentDrawingAppearance {
+                for foreground in [WorkspacePalette.recordingSymbol, WorkspacePalette.recordingPulse] {
+                    XCTAssertGreaterThanOrEqual(contrast(foreground, WorkspacePalette.control), 4.5, name.rawValue)
+                }
             }
         }
     }

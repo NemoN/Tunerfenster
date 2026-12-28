@@ -2,7 +2,7 @@ import Combine
 import UserNotifications
 
 enum RecordingNotice: String, CaseIterable {
-    case started, completed, error
+    case started, completed, error, conflict
     var title: String { L10n.text("recordingNotice_" + rawValue) }
 }
 
@@ -55,6 +55,7 @@ final class RecordingNotifications: ObservableObject {
     @Published private(set) var enabled: Set<RecordingNotice>
     @Published private(set) var requestingPermission = false
     @Published var openRequest: OpenRequest?
+    @Published var planningSelection: RecordingNoticeTarget?
     var showMainWindow: (() -> Void)?
 
     struct OpenRequest: Equatable {
@@ -65,6 +66,7 @@ final class RecordingNotifications: ObservableObject {
     private struct ServerState {
         let account: String
         var history = RecordingNoticeHistory()
+        var warned = Set<String>()
         var pending = [UNNotificationRequest]()
     }
     private var states = [String: ServerState]()
@@ -139,7 +141,8 @@ final class RecordingNotifications: ObservableObject {
         let started = Date()
         // The DVR grid includes timers, running recordings and failed entries.
         // Leave descriptions, artwork and file lists out of background requests.
-        let fields = "uuid,sched_status,disp_title,channelname,status,stop,stop_real"
+        let fields = "uuid,sched_status,disp_title,channelname,status,stop,stop_real" +
+            (enabled.contains(.conflict) ? ",channel,start,start_real,start_extra,stop_extra" : "")
         let since = states[source.id]?.history.lastSnapshot ?? started
         let cutoff = Int(since.addingTimeInterval(-86_400).timeIntervalSince1970)
         let filter = #"[{"field":"stop_real","type":"numeric","comparison":"gt","value":\#(cutoff)}]"#
@@ -154,12 +157,23 @@ final class RecordingNotifications: ObservableObject {
     func receive(_ items: [SavedRecording], from source: RecordingServerSource, at date: Date) async {
         guard !enabled.isEmpty, let account = RecordingNoticeTarget.account(for: source) else { return }
         var state = states[source.id].flatMap { $0.account == account ? $0 : nil } ?? ServerState(account: account)
-        for (item, notice) in state.history.update(items, at: date) where enabled.contains(notice) {
-            let target = RecordingNoticeTarget(serverID: source.id, account: account, recordingID: item.id)
+        var notices = state.history.update(items, at: date)
+        if enabled.contains(.conflict) {
+            let jobs = items.filter { $0.sched_status == "scheduled" || $0.isRunning }
+            let plan = RecordingForecast(jobs, routes: source.reception.routes(), now: date, megabits: 0)
+            let upcoming = plan.slots.filter {
+                plan.conflicts.contains($0.id) && !$0.item.isRunning && $0.interval.start.timeIntervalSince(date) <= 3600
+            }
+            for slot in upcoming where !state.warned.contains(slot.id) { notices.append((slot.item, .conflict)) }
+            state.warned = Set(upcoming.map(\.id))
+        }
+        for (item, notice) in notices where enabled.contains(notice) {
+            let target = RecordingNoticeTarget(serverID: source.id, account: account, recordingID: item.id,
+                                               planning: notice == .conflict ? true : nil)
             let content = UNMutableNotificationContent()
             content.title = notice.title
             content.subtitle = item.programmeTitle
-            content.body = [item.channelname, source.name, notice == .error ? item.status : nil]
+            content.body = [item.channelname, source.name, notice == .error ? item.failureReason : nil]
                 .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
             content.categoryIdentifier = Self.category
             content.sound = .default

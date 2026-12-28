@@ -30,7 +30,7 @@ if [ "$SIGNING_MODE" = release ]; then
     /usr/bin/strip -S -x "$staged_app/Contents/MacOS/Tunerfenster"
 fi
 ditto "$bin_dir/Tunerfenster_Tunerfenster.bundle" "$staged_app/Contents/Resources/Tunerfenster_Tunerfenster.bundle"
-for language in en de; do
+for language in en de fr nl es it; do
     ditto "Sources/Tunerfenster/Resources/$language.lproj" "$staged_app/Contents/Resources/$language.lproj"
 done
 if [ -f Resources/AppIcon.icns ]; then cp Resources/AppIcon.icns "$staged_app/Contents/Resources/AppIcon.icns"; fi
@@ -40,10 +40,11 @@ app = pathlib.Path(sys.argv[1])
 info = {
     'CFBundleName': 'Tunerfenster', 'CFBundleDisplayName': 'Tunerfenster',
     'CFBundleIdentifier': 'de.local.Tunerfenster', 'CFBundleExecutable': 'Tunerfenster',
-    'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '3.4.0',
-    'CFBundleDevelopmentRegion': 'en', 'CFBundleLocalizations': ['en', 'de'],
+    'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '3.5.0',
+    'CFBundleDevelopmentRegion': 'en', 'CFBundleLocalizations': ['en', 'de', 'fr', 'nl', 'es', 'it'],
+    'CFBundleURLTypes': [{'CFBundleURLName': 'de.local.Tunerfenster.watch', 'CFBundleURLSchemes': ['tunerfenster']}],
     'CFBundleIconFile': 'AppIcon',
-    'CFBundleVersion': '21', 'LSMinimumSystemVersion': '14.0',
+    'CFBundleVersion': '22', 'LSMinimumSystemVersion': '14.0',
     'NSPrincipalClass': 'NSApplication', 'NSHighResolutionCapable': True,
     'NSBonjourServices': ['_http._tcp', '_htsp._tcp'],
     'NSLocalNetworkUsageDescription': 'Tunerfenster sucht TVHeadend-Server in deinem lokalen Netzwerk und ruft dort Sender, Aufnahmen und Live-Streams ab.',
@@ -63,6 +64,7 @@ if sys.argv[2]:
 PY
 ./scripts/bundle-vlc.sh "$staged_app" "$architecture"
 ./scripts/bundle-sparkle.py "$staged_app" "$architecture" "$PWD/.build/$architecture/artifacts/sparkle/Sparkle"
+./scripts/bundle-desktop.sh "$staged_app" "$architecture" "$staging_dir"
 ./sign-app.sh "$staged_app"
 # Replace only the generated output after the complete new bundle has passed signing.
 rm -rf "$app_dir"

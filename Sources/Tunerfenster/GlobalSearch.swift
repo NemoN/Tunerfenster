@@ -83,6 +83,8 @@ enum GlobalSearch {
         var hits = [GlobalSearchHit]()
         var failed = false
         var hasMore = false
+        var next = [String: Int]()
+        var timers = [String: GuideRecordingIndex]()
     }
 
     static func channelNumber(_ channel: Channel, locale: Locale) -> String? {
@@ -100,16 +102,46 @@ enum GlobalSearch {
         return hits.filter { seen.insert($0.id).inserted }
     }
 
-    static func programmes(in sources: [RecordingServerSource], term: String, language: AppLanguage, now: Date) async -> Batch {
-        var result = await load(sources) { source, api in
-            let page = try await api.searchProgrammes(term: term, language: language, now: now)
-            let hits = page.entries.filter { event in
-                event.start.isFinite && event.stop.isFinite && event.stop > event.start && event.stopDate > now &&
-                    [event.title, event.subtitle, event.summary, event.description].compactMap { $0 }
-                        .contains { $0.localizedStandardContains(term) }
+    static func programmes(in sources: [RecordingServerSource], term: String, language: AppLanguage, now: Date,
+                           period: Period = .all, channels: [String: [String: String]] = [:],
+                           continuing previous: Batch? = nil) async -> Batch {
+        let interval = period.interval(from: now)
+        let words = Words(term)
+        let active = sources.filter { previous == nil || previous?.next[$0.id] != nil }
+        var result = await load(active) { source, api in
+            let names = channels[source.id] ?? [:]
+            let pattern = words.pattern(channels: Array(names.values))
+            var offset = previous?.next[source.id] ?? 0
+            var batch = Batch()
+            // Bound work for sparse multi-word queries. The next click resumes
+            // each server independently from the last examined row.
+            for _ in 0..<4 {
+                try Task.checkCancellation()
+                let page = try await api.searchProgrammes(pattern: pattern, language: language, now: now,
+                                                          interval: interval, offset: offset)
+                let hits = page.entries.compactMap { event -> GlobalSearchHit? in
+                    guard event.start.isFinite, event.stop.isFinite, event.stop > event.start, event.stopDate > now,
+                          interval.map({ event.startDate < $0.end && (period != .tomorrow || event.startDate >= $0.start) }) ?? true,
+                          words.matches(fields: [event.title, event.subtitle, event.summary, event.description],
+                                        channel: event.channelName ?? names[event.channelUuid], requireContent: true)
+                    else { return nil }
+                    return GlobalSearchHit(source: source, value: .programme(event))
+                }
+                batch.hits += hits
+                offset += page.entries.count
+                batch.hasMore = !page.entries.isEmpty && ((page.total ?? page.totalCount).map { $0 > offset }
+                    ?? (page.entries.count > limit))
+                if !batch.hasMore || batch.hits.count >= limit { break }
+                // A few incidental matches in a full server page should not
+                // hide the requested programme behind repeated "Load more".
+                if !batch.hits.isEmpty && (words.tokens.count == 1 || page.entries.count < limit) { break }
             }
-                .map { GlobalSearchHit(source: source, value: .programme($0)) }
-            return Batch(hits: hits, hasMore: (page.total ?? page.totalCount ?? page.entries.count) > limit)
+            if batch.hasMore { batch.next[source.id] = offset }
+            return batch
+        }
+        if let previous {
+            result.hits = unique(previous.hits + result.hits)
+            result.failed = result.failed || previous.failed
         }
         result.hits.sort {
             guard case .programme(let first) = $0.value, case .programme(let second) = $1.value else { return false }
@@ -123,7 +155,9 @@ enum GlobalSearch {
     static func recordings(in sources: [RecordingServerSource]) async -> Batch {
         var result = await load(sources.filter { $0.api?.connection.isRemote == false }) { source, api in
             let items = try await api.savedRecordings()
-            return Batch(hits: items.filter(\.canPlay).map { GlobalSearchHit(source: source, value: .recording($0)) })
+            let timers = GuideRecordingIndex(recordings: items)
+            return Batch(hits: items.filter(\.canPlay).map { GlobalSearchHit(source: source, value: .recording($0)) },
+                         timers: [source.id: timers])
         }
         result.hits.sort(by: newestRecordingFirst)
         return result
@@ -150,6 +184,8 @@ enum GlobalSearch {
                 result.hits += batch.hits
                 result.failed = result.failed || batch.failed
                 result.hasMore = result.hasMore || batch.hasMore
+                result.timers.merge(batch.timers) { _, timers in timers }
+                result.next.merge(batch.next) { _, offset in offset }
             }
             result.hits = unique(result.hits)
             return result
@@ -158,15 +194,20 @@ enum GlobalSearch {
 }
 
 extension API {
-    func searchProgrammes(term: String, language: AppLanguage, now: Date) async throws -> GridResponse<Programme> {
-        let filter = #"[{"field":"stop","type":"numeric","comparison":"gt","value":\#(Int(now.timeIntervalSince1970))}]"#
+    func searchProgrammes(pattern: String, language: AppLanguage, now: Date, interval: DateInterval?, offset: Int) async throws -> GridResponse<Programme> {
+        var conditions = [#"{"field":"stop","type":"numeric","comparison":"gt","value":\#(Int(now.timeIntervalSince1970))}"#]
+        if let interval {
+            conditions.append(#"{"field":"start","type":"numeric","comparison":"lt","value":\#(Int(interval.end.timeIntervalSince1970))}"#)
+            if interval.start > now {
+                conditions.append(#"{"field":"start","type":"numeric","comparison":"gt","value":\#(Int(interval.start.timeIntervalSince1970) - 1)}"#)
+            }
+        }
         return try await read("epg/events/grid", query: [
-            .init(name: "title", value: NSRegularExpression.escapedPattern(for: term)),
-            .init(name: "fulltext", value: "1"),
-            .init(name: "lang", value: language == .german ? "deu" : "eng"),
-            .init(name: "filter", value: filter),
+            .init(name: "title", value: pattern), .init(name: "fulltext", value: "1"),
+            .init(name: "lang", value: language.guideCode),
+            .init(name: "filter", value: "[" + conditions.joined(separator: ",") + "]"),
             .init(name: "sort", value: "start"), .init(name: "dir", value: "ASC"),
-            .init(name: "limit", value: String(GlobalSearch.limit + 1))
+            .init(name: "start", value: String(offset)), .init(name: "limit", value: String(GlobalSearch.limit + 1))
         ])
     }
 }

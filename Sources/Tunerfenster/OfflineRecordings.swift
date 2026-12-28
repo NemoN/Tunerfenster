@@ -151,7 +151,7 @@ final class OfflineRecordings: ObservableObject {
                 let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
                 defer { session.invalidateAndCancel() }
                 let (temporary, response) = try await session.download(from: url)
-                guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else { throw AppError.message("offlineDownloadFailed") }
+                guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else { throw AppError.message("invalidResponse") }
                 try Task.checkCancellation()
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 let originalExtension = (recording.filename ?? "").split(separator: ".").last.map(String.init) ?? ""
@@ -168,7 +168,7 @@ final class OfflineRecordings: ObservableObject {
                 catch { items.removeAll { $0.id == item.id }; try? FileManager.default.removeItem(at: destination); throw error }
                 refreshAvailability()
             } catch {
-                if !Task.isCancelled { self.error = .context("offlineDownloadFailed", .wrapping(error)) }
+                if !Task.isCancelled { self.error = .context("offlineDownloadError", .wrapping(error)) }
             }
             downloadingID = nil; downloadingName = nil; task = nil
         }

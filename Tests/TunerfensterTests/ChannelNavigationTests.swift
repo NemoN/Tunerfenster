@@ -43,14 +43,22 @@ final class ChannelNavigationTests: XCTestCase {
     @MainActor func testDoubleClickActivatesClickedChannelRatherThanOldSelectionAndIgnoresEmptySpace() {
         let choices = [choice("a"), choice("b")]
         var activated = [String]()
+        var opened = [String]()
         let list = ChannelChoiceList(items: choices, selectedID: .constant("a"), currentID: "a",
-                                     revealID: "a", switchMHz: 11700, activate: { activated.append($0.id) })
+                                     revealID: "a", switchMHz: 11700, activate: { activated.append($0.id) },
+                                     openWindow: { opened.append($0.id) })
         let coordinator = list.makeCoordinator()
         let table = ClickedTable()
+        coordinator.table = table
         table.clickedIndex = 1
+        coordinator.openWindow(NSMenuItem())
+        XCTAssertEqual(opened, ["b"])
+        XCTAssertTrue(activated.isEmpty)
         coordinator.doubleClick(table)
         XCTAssertEqual(activated, ["b"])
         table.clickedIndex = -1
+        coordinator.openWindow(NSMenuItem())
+        XCTAssertEqual(opened, ["b"])
         coordinator.doubleClick(table)
         table.clickedIndex = 20
         coordinator.doubleClick(table)

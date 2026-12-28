@@ -5,11 +5,12 @@ func recordingCountLabel(_ count: Int) -> String {
 }
 
 enum RecordingWatchFilter: String, CaseIterable {
-    case all, unseen, started
+    case all, unseen, started, seen
     var title: String {
         switch self {
         case .all: L10n.text("all")
         case .unseen: L10n.text("unseenFilter")
+        case .seen: L10n.text("seenFilter")
         case .started: L10n.text("libraryContinueWatching")
         }
     }
@@ -34,6 +35,7 @@ struct RecordingFilters {
             guard (channel.isEmpty || item.channelname == channel) && (!onMac || local(item)) else { return false }
             switch watch {
             case .all: return true
+            case .seen: return progress(item).seen
             case .unseen: return !progress(item).seen
             case .started: return progress(item).canResume && (item.canPlay || local(item))
             }
@@ -84,6 +86,7 @@ struct RecordingFilterBar: View {
 }
 
 struct RecordingRowTitle: View {
+    @Environment(\.workspaceAccent) private var accent
     let title: String
     let item: SavedRecording
     let date: String?
@@ -92,14 +95,14 @@ struct RecordingRowTitle: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.system(size: 14, weight: selected ? .semibold : .regular)).lineLimit(1)
-                .foregroundStyle(selected ? Color(nsColor: WorkspacePalette.selectionText) : .primary)
+                .foregroundStyle(selected ? Color(nsColor: accent.workspace.text) : .primary)
             if selected {
                 Text([item.channelname, date].compactMap { $0 }.joined(separator: " · "))
                     .font(.system(size: 12)).foregroundStyle(Color(nsColor: WorkspacePalette.secondary)).lineLimit(1)
             }
             if progress.position > 0, !progress.seen, item.recordedDuration > 0 {
                 ProgressView(value: min(1, Double(progress.position) / item.recordedDuration))
-                    .controlSize(.mini).tint(Color(nsColor: WorkspacePalette.blue)).frame(maxWidth: 170)
+                    .controlSize(.mini).tint(Color(nsColor: accent.workspace.link)).frame(maxWidth: 170)
             }
         }
     }
@@ -111,7 +114,7 @@ extension View {
             .listRowBackground(ZStack {
                 Color(nsColor: WorkspacePalette.panel)
                 if selected {
-                    WorkspaceSelectionBackground(fill: WorkspacePalette.selection)
+                    WorkspaceSelectionBackground()
                         .padding(.horizontal, 5).padding(.vertical, 1)
                 }
             })

@@ -27,10 +27,14 @@ final class VLC: @unchecked Sendable {
     let playerRelease: @convention(c) (VLCRef?) -> Void
     let setMedia: @convention(c) (VLCRef?, VLCRef?) -> Void
     let setView: @convention(c) (VLCRef?, UnsafeMutableRawPointer?) -> Void
+    let setAspect: @convention(c) (VLCRef?, UnsafePointer<CChar>?) -> Void
+    let setDelay: @convention(c) (VLCRef?, Int64) -> Int32
+    let getDelay: @convention(c) (VLCRef?) -> Int64
     let setCrop: @convention(c) (VLCRef?, UnsafePointer<CChar>?) -> Void
     let play: @convention(c) (VLCRef?) -> Int32
     let stop: @convention(c) (VLCRef?) -> Void
     let state: @convention(c) (VLCRef?) -> Int32
+    let setVolume: @convention(c) (VLCRef?, Int32) -> Int32
     let mute: @convention(c) (VLCRef?, Int32) -> Void
     let videoSize: @convention(c) (VLCRef?, UInt32, UnsafeMutablePointer<UInt32>?, UnsafeMutablePointer<UInt32>?) -> Int32
     let getTime: @convention(c) (VLCRef?) -> Int64
@@ -77,10 +81,14 @@ final class VLC: @unchecked Sendable {
         playerRelease = try bind("libvlc_media_player_release", (@convention(c) (VLCRef?) -> Void).self)
         setMedia = try bind("libvlc_media_player_set_media", (@convention(c) (VLCRef?, VLCRef?) -> Void).self)
         setView = try bind("libvlc_media_player_set_nsobject", (@convention(c) (VLCRef?, UnsafeMutableRawPointer?) -> Void).self)
+        setAspect = try bind("libvlc_video_set_aspect_ratio", (@convention(c) (VLCRef?, UnsafePointer<CChar>?) -> Void).self)
+        setDelay = try bind("libvlc_audio_set_delay", (@convention(c) (VLCRef?, Int64) -> Int32).self)
+        getDelay = try bind("libvlc_audio_get_delay", (@convention(c) (VLCRef?) -> Int64).self)
         setCrop = try bind("libvlc_video_set_crop_geometry", (@convention(c) (VLCRef?, UnsafePointer<CChar>?) -> Void).self)
         play = try bind("libvlc_media_player_play", (@convention(c) (VLCRef?) -> Int32).self)
         stop = try bind("libvlc_media_player_stop", (@convention(c) (VLCRef?) -> Void).self)
         state = try bind("libvlc_media_player_get_state", (@convention(c) (VLCRef?) -> Int32).self)
+        setVolume = try bind("libvlc_audio_set_volume", (@convention(c) (VLCRef?, Int32) -> Int32).self)
         mute = try bind("libvlc_audio_set_mute", (@convention(c) (VLCRef?, Int32) -> Void).self)
         videoSize = try bind("libvlc_video_get_size", (@convention(c) (VLCRef?, UInt32, UnsafeMutablePointer<UInt32>?, UnsafeMutablePointer<UInt32>?) -> Int32).self)
         getTime = try bind("libvlc_media_player_get_time", (@convention(c) (VLCRef?) -> Int64).self)
@@ -148,13 +156,17 @@ final class VLC: @unchecked Sendable {
         return result
     }
 
-    func updateVideoCrop(for player: VLCRef, subtitle: Int32? = nil) {
+    func applyFilter(_ player: VLCRef, _ filter: PicturePreferences.Deinterlacing) {
+        tf_deinterlace(teletextAPI, player, filter.state, filter.mode)
+    }
+
+    func updateVideoCrop(for player: VLCRef, subtitle: Int32? = nil, crop: PicturePreferences.Ratio = .original) {
         // VLC's cropped video output can corrupt bitmap subtitle rendering.
         // Retain the top-line crop when subtitles are disabled.
         if (subtitle ?? currentSubtitleTrack(player)) >= 0 {
             setCrop(player, nil)
         } else {
-            "0+1+0+0".withCString { setCrop(player, $0) }
+            (crop == .original ? "0+1+0+0" : crop.rawValue).withCString { setCrop(player, $0) }
         }
     }
 
@@ -165,8 +177,15 @@ final class VLC: @unchecked Sendable {
         guard mediaStats(media, buffer) != 0 else { return nil }
         var width: UInt32 = 0, height: UInt32 = 0
         if includeVideoSize { _ = videoSize(player, 0, &width, &height) }
-        return StreamStatistics(buffer: UnsafeRawBufferPointer(start: buffer, count: StreamStatistics.byteCount),
+        var result = StreamStatistics(buffer: UnsafeRawBufferPointer(start: buffer, count: StreamStatistics.byteCount),
                                 width: width, height: height)
+        if includeVideoSize && height > 0 {
+            let video = tf_video_info(teletextAPI, player, media)
+            result.scan = video.scan
+            result.fps = video.fps
+            result.filter = video.filter
+        }
+        return result
     }
 
 }
@@ -199,6 +218,21 @@ private final class PlayerHandle: @unchecked Sendable {
             })
     }
 
+    var picture = PicturePreferences()
+
+    func applyPicture(_ value: PicturePreferences) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        picture = value
+        api.applyFilter(pointer, value.deinterlacing)
+        value.aspect.rawValue.withCString { api.setAspect(pointer, $0) }
+        refreshPicture()
+    }
+
+    func refreshPicture() {
+        api.updateVideoCrop(for: pointer, crop: picture.crop)
+        if api.getDelay(pointer) != picture.delayUS { _ = api.setDelay(pointer, picture.delayUS) }
+    }
+
     func stopMedia() {
         dispatchPrecondition(condition: .onQueue(queue))
         api.stop(pointer)
@@ -218,19 +252,32 @@ private final class PlayerHandle: @unchecked Sendable {
         }
     }
 
-    func subtitleInfo() -> (tracks: [PlaybackTrack], hasTeletext: Bool) {
+    func displayAspect() -> Double {
         dispatchPrecondition(condition: .onQueue(queue))
-        var tracks = api.tracks(for: pointer, subtitles: true)
+        if picture.crop != .original && api.currentSubtitleTrack(pointer) < 0, let ratio = picture.crop.value { return ratio }
+        if let ratio = picture.aspect.value { return ratio }
+        return tf_display_aspect(api.teletextAPI, media)
+    }
+
+    func trackInfo() -> (audio: [PlaybackTrack], subtitles: [PlaybackTrack], hasTeletext: Bool) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        typealias Tracks = (audio: [PlaybackTrack], subtitles: [PlaybackTrack])
+        var tracks: Tracks = (api.tracks(for: pointer, subtitles: false), api.tracks(for: pointer, subtitles: true))
         let hasTeletext = withUnsafeMutablePointer(to: &tracks) { buffer in
-            tf_subtitle_metadata(api.teletextAPI, media, { context, id, language, teletext in
+            tf_track_metadata(api.teletextAPI, media, { context, id, language, audio, teletext in
                 guard let context else { return }
-                let tracks = context.assumingMemoryBound(to: [PlaybackTrack].self)
-                guard let index = tracks.pointee.firstIndex(where: { $0.id == id }) else { return }
-                tracks.pointee[index].language = language.map { String(cString: $0) }
-                tracks.pointee[index].isTeletext = teletext
+                let tracks = context.assumingMemoryBound(to: Tracks.self)
+                if audio {
+                    if let index = tracks.pointee.audio.firstIndex(where: { $0.id == id }) {
+                        tracks.pointee.audio[index].language = language.map { String(cString: $0) }
+                    }
+                } else if let index = tracks.pointee.subtitles.firstIndex(where: { $0.id == id }) {
+                    tracks.pointee.subtitles[index].language = language.map { String(cString: $0) }
+                    tracks.pointee.subtitles[index].isTeletext = teletext
+                }
             }, buffer)
         }
-        return (tracks, hasTeletext)
+        return (tracks.audio, tracks.subtitles, hasTeletext)
     }
 
     func installMedia(_ newMedia: VLCRef, reader: (any LiveInputReader)?) {
@@ -286,14 +333,23 @@ final class VideoCanvas: NSView {
         gatewayPicture = nil
     }
 
-    private weak var workspaceHost: VideoHost?
+    private struct Workspace {
+        weak var host: VideoHost?
+    }
+    private var workspaces = [Workspace]()
+    private var workspaceHost: VideoHost? { workspaces.last?.host }
     private weak var miniPlayerHost: NSView?
     override var isOpaque: Bool { true }
     override func draw(_ dirtyRect: NSRect) { NSColor.black.setFill(); dirtyRect.fill() }
 
-    func attach(to host: VideoHost) {
-        workspaceHost = host
-        if miniPlayerHost == nil { move(to: host) }
+    func workspaceDidMoveToWindow(_ host: VideoHost) {
+        // SwiftUI can briefly mount two surfaces or create a preview that
+        // never reaches a window. Only mounted hosts may take the live video.
+        workspaces.removeAll { $0.host == nil || $0.host === host }
+        if host.window != nil { workspaces.append(Workspace(host: host)) }
+        if miniPlayerHost == nil, let workspaceHost, superview !== workspaceHost {
+            move(to: workspaceHost)
+        }
     }
 
     func showInMiniPlayer(_ host: NSView) {
@@ -325,7 +381,8 @@ struct PlaybackTrack: Equatable, Identifiable, Sendable {
 final class Playback: ObservableObject, LiveTeletextTarget {
     let canvas = VideoCanvas(frame: .zero)
     @Published private var statusMessage: AppError = .message("playbackConnecting")
-    var status: String { statusMessage.localizedDescription }
+    @Published private var tuningFailure: TuningFailure?
+    var status: String { tuningFailure.map { L10n.text($0.rawValue) } ?? statusMessage.localizedDescription }
     @Published var isPlaying = false
     @Published private(set) var hasVideo = false
     @Published private(set) var streamRevision = UUID()
@@ -422,6 +479,10 @@ final class Playback: ObservableObject, LiveTeletextTarget {
     private var pauseAfterSeek: Task<Void, Never>?
     private var serverDelay: TimeInterval = 0
     var usesServerTimeshift: Bool { serverStarted != nil }
+    func bufferedProgramme(from start: Double, until stop: Double) -> TimeshiftReader? {
+        localBuffer?.exportReader(from: start, until: stop)
+    }
+
     var localTimeshiftUsage: TimeshiftBuffer.Usage? { localBuffer?.usage }
     // The active stream keeps its buffer when the workspace changes. Only TV records channel history.
     private var tvTimeshiftMode: TimeshiftMode?
@@ -437,6 +498,26 @@ final class Playback: ObservableObject, LiveTeletextTarget {
         return localBuffer?.range
     }
     var canPauseTimeshift: Bool { usesServerTimeshift || timeshiftRange != nil }
+    func timeshiftPreview(range: ClosedRange<TimeInterval>, epoch: TimeInterval) -> RecordingPreviewSource {
+        let revision = streamRevision
+        let start = Date(timeIntervalSince1970: epoch + range.lowerBound)
+        let end = Date(timeIntervalSince1970: epoch + (timeshiftRange?.upperBound ?? range.upperBound))
+        return RecordingPreviewSource(id: revision, timeshiftStart: start, timeshiftEnd: end) { [weak self] in
+            // Freeze the drag's origin even as new data advances the window.
+            return { [weak self] offset, _ in
+                let target = range.lowerBound + offset
+                guard let self, self.streamRevision == revision, self.timeshiftRange?.contains(target) == true else { return nil }
+                let reader = self.usesServerTimeshift
+                    ? self.serverTimeshift?.previews.reader(at: target)
+                    : self.localBuffer?.previewReader(at: target)
+                guard let reader else { return nil }
+                let image = await VLCPreviewDecoder(timeshift: reader).firstFrame()
+                guard !Task.isCancelled, self.streamRevision == revision,
+                      self.timeshiftRange?.contains(target) == true else { return nil }
+                return image
+            }
+        }
+    }
     var timeshiftPosition: TimeInterval? {
         guard let range = timeshiftRange, let handle else { return nil }
         if let timeshiftPausedAt { return max(range.lowerBound, timeshiftPausedAt) }
@@ -448,6 +529,7 @@ final class Playback: ObservableObject, LiveTeletextTarget {
     }
 
     deinit {
+        if let pictureObserver { NotificationCenter.default.removeObserver(pictureObserver) }
         trackPolling?.cancel()
         segmentTask?.cancel()
         gateway?.cancel()
@@ -457,8 +539,35 @@ final class Playback: ObservableObject, LiveTeletextTarget {
         timeshiftStream?.stop()
     }
 
+    private var pictureObserver: NSObjectProtocol?
+    @Published private(set) var picture = PicturePreferences()
+    var canSavePicture: Bool { PicturePreferences.overrideKey(subtitleSource) != nil }
+    var hasPictureOverride: Bool {
+        guard let key = PicturePreferences.overrideKey(subtitleSource) else { return false }
+        return preferences.data(forKey: key) != nil
+    }
+
+    func savePicture(_ value: PicturePreferences, individual: Bool) {
+        value.save(individual ? subtitleSource : nil, in: preferences)
+        reloadPicture()
+    }
+
+    func clearPictureOverride() {
+        guard let key = PicturePreferences.overrideKey(subtitleSource) else { return }
+        preferences.removeObject(forKey: key)
+        reloadPicture()
+        NotificationCenter.default.post(name: PicturePreferences.changed, object: preferences)
+    }
+
+    private func reloadPicture() {
+        let value = PicturePreferences.read(subtitleSource, in: preferences)
+        guard value != picture else { return }
+        picture = value
+        if let handle, current != nil { handle.queue.async { handle.applyPicture(value) } }
+    }
+
     private var trackScope: String?
-    private var audioTracksRestored = false
+    private var hadAudioPreference = false
     private var subtitleSource: SubtitleSource?
     private var hadSubtitlePreference = false
     private var trackPolling: Task<Void, Never>?
@@ -478,13 +587,71 @@ final class Playback: ObservableObject, LiveTeletextTarget {
     private var networkSamplePending = false
     private var networkSample: (revision: UUID, counter: StreamThroughputSampler.Counter)?
     private var lastStart = Date.distantPast
+    let metrics = PlaybackMetrics()
+    private var switchStarted: TimeInterval?
+    private var reconnectTime: TimeInterval?
+    private var reconnectRing: TimeshiftBuffer?
+
+    func markSwitch() {
+        switchStarted = ProcessInfo.processInfo.systemUptime
+        metrics.switchMS = nil
+    }
+
+    private func rememberBuffer() {
+        if let ring = localBuffer, ring.isTransportStream == true { reconnectRing = ring }
+        if !watchingLive, let position = timeshiftPosition { reconnectTime = position }
+    }
+
+    private func resumeReader(_ buffer: TimeshiftBuffer) -> TimeshiftReader {
+        defer { reconnectRing = nil; reconnectTime = nil }
+        if let target = reconnectTime, buffer.range?.contains(target) == true {
+            let reader = buffer.reader(at: target, paced: true)
+            watchingLive = false
+            replayOrigin = reader.time ?? target
+            return reader
+        }
+        return buffer.reader()
+    }
+    private var volume: Int32?
     private var muted = true
+    private var health = PlaybackHealth()
+    private var pendingRecovery = false
+    @Published private(set) var recoveryCount = 0
+    @Published private(set) var lastRecovery: PlaybackHealth.Failure?
+
+    private func checkLiveOutput() async {
+        guard decoderIsPlaying, !isPaused, timeshiftPausedAt == nil, !seekingTimeshift,
+              !pendingRecovery, let stats = await statisticsSnapshot(),
+              !isPaused, timeshiftPausedAt == nil, !seekingTimeshift else {
+            health.suspend()
+            return
+        }
+        metrics.observe(stats, revision: streamRevision, recoveries: recoveryCount)
+        let audible = !muted && selectedAudioTrack >= 0 && volume != 0
+        guard let failure = health.observe(video: stats.width > 0 || stats.decodedVideo > 0 ? stats.displayedPictures : nil,
+                                           audio: audible ? stats.playedAudioBuffers : nil,
+                                           now: ProcessInfo.processInfo.systemUptime) else { return }
+        recoveryCount += 1
+        lastRecovery = failure
+        // Restart the reader first if the buffered position can be retained.
+        if !watchingLive, let time = timeshiftPosition, timeshiftRange?.contains(time) == true,
+           recoveryCount == 1 {
+            seekTimeshift(to: time)
+        } else {
+            pendingRecovery = true
+            statusMessage = .message("playbackReconnecting")
+        }
+    }
+
     private var bufferingWatch = PlaybackBufferingWatch()
     private var retryDelay: TimeInterval = 6
     private let preferences: UserDefaults
 
     init(preferences: UserDefaults = .standard) {
         self.preferences = preferences
+        pictureObserver = NotificationCenter.default.addObserver(forName: PicturePreferences.changed, object: preferences, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.reloadPicture() }
+        }
         do {
             let api = try VLC.shared.get()
             guard let pointer = api.playerNew(api.instance) else { throw AppError.message("vlcPlayerFailed") }
@@ -497,6 +664,7 @@ final class Playback: ObservableObject, LiveTeletextTarget {
     func needsStart(key: String, mode: TimeshiftMode?) -> Bool {
         guard let handle else { return false }
         if current != key || tvTimeshiftMode != mode { return true }
+        if pendingRecovery && !seekingTimeshift && timeshiftPausedAt == nil { return true }
         if gateway != nil, hlsSegmentSize == nil, Date().timeIntervalSince(lastStart) < 20 { return false }
         if seekingTimeshift || timeshiftPausedAt != nil || serverTimeshift != nil && timeshiftReader == nil { return false }
         let state = handle.api.state(handle.pointer)
@@ -509,6 +677,23 @@ final class Playback: ObservableObject, LiveTeletextTarget {
         guard let handle else { return }
         guard needsStart(key: key, mode: tvTimeshift) else { updateStatus(); return }
         let changed = current != key || tvTimeshift != tvTimeshiftMode
+        let recovering = pendingRecovery
+        if changed {
+            reconnectRing = nil
+            reconnectTime = nil
+            metrics.reset()
+            markSwitch()
+            tuningFailure = nil
+            health = PlaybackHealth()
+            recoveryCount = 0
+            lastRecovery = nil
+        } else if !recovering && tvTimeshift != nil {
+            recoveryCount += 1
+            lastRecovery = .input
+        }
+        if !changed { rememberBuffer() }
+        pendingRecovery = false
+        health.suspend()
         bufferingWatch = PlaybackBufferingWatch()
         retryDelay = changed ? 6 : min(60, retryDelay * 2)
         closeAdaptiveStream()
@@ -519,9 +704,10 @@ final class Playback: ObservableObject, LiveTeletextTarget {
         current = key
         isNetworkStream = !url.isFileURL
         subtitleSource = source
+        picture = .read(source, in: preferences)
         trackPolling?.cancel(); trackPolling = nil
         trackScope = [url.host ?? "", url.port.map(String.init) ?? "", key].joined(separator: "|")
-        audioTracksRestored = false; hadSubtitlePreference = false; audioTracks = []; subtitleTracks = []
+        hadAudioPreference = false; hadSubtitlePreference = false; audioTracks = []; subtitleTracks = []
         defaultAudioTrack = nil; selectedAudioTrack = -1; selectedSubtitleTrack = -1
         streamRevision = UUID()
         lastStart = Date()
@@ -531,12 +717,14 @@ final class Playback: ObservableObject, LiveTeletextTarget {
         resumeTarget = resumeAt.isFinite && resumeAt > 0 ? resumeAt : nil
         resumeRequested = nil; restoringPosition = resumeTarget != nil; resumeFailed = false
         let localLimits = LocalTimeshiftLimits.load(from: preferences)
-        if let server, changed || tvTimeshift == .server || server.connection.streamingProfile != nil {
+        if let server, !server.httpFallback || changed || (recovering ? recoveryCount < 2 :
+            (tvTimeshift == .server || server.connection.streamingProfile != nil)) {
             let source = HTSPTimeshift(channel: server)
+            let ring = reconnectRing
             serverTimeshift = source
             handle.queue.async { handle.stopMedia() }
             Task { [weak self] in
-                await source.run(timeshift: tvTimeshift ?? .off, localLimits: localLimits) { [weak self] event in
+                await source.run(timeshift: tvTimeshift ?? .off, localLimits: localLimits, reusing: ring) { [weak self] event in
                     guard let self, self.serverTimeshift === source else { return }
                     switch event {
                     case .stream(let reader, let buffering, let confirmed):
@@ -545,7 +733,12 @@ final class Playback: ObservableObject, LiveTeletextTarget {
                         case .local(let buffer): self.localBuffer = buffer
                         case .live: self.liveOnly = true
                         }
-                        self.replaceTimeshiftReader(reader)
+                        if case .local(let buffer) = buffering, buffer === self.reconnectRing {
+                            self.replaceTimeshiftReader(self.resumeReader(buffer))
+                        } else {
+                            self.reconnectRing = nil
+                            self.replaceTimeshiftReader(reader)
+                        }
                         if confirmed, let request = self.seekRequest {
                             self.seekRequest = nil
                             self.finishTimeshiftSeek(at: request.target, paused: request.paused)
@@ -553,15 +746,27 @@ final class Playback: ObservableObject, LiveTeletextTarget {
                     case .status(let delay, let start, let end):
                         self.serverDelay = delay
                         self.serverClock = ServerBufferClock(start: start, end: end, uptime: ProcessInfo.processInfo.systemUptime)
+                        if let target = self.reconnectTime, let clock = self.serverClock {
+                            self.reconnectTime = nil
+                            if clock.range(since: target).contains(target) {
+                                self.serverStarted = target
+                                self.watchingLive = false
+                                self.seekTimeshift(to: target)
+                            }
+                        }
                     case .seekFailed:
                         self.cancelServerSeek()
                         self.watchingLive = self.serverDelay < 1
-                    case .failed:
+                    case .failed(let reason):
+                        self.tuningFailure = reason
                         let mode = self.tvTimeshiftMode
+                        self.rememberBuffer()
                         self.resetTimeshift()
                         self.tvTimeshiftMode = mode
                         self.streamTimeshiftMode = mode
                         if server.httpFallback {
+                            self.lastRecovery = .input
+                            self.recoveryCount += 1
                             self.startHTTP(url: url, mode: mode, localLimits: localLimits, ticket: ticket)
                         } else {
                             self.failed = true
@@ -584,7 +789,7 @@ final class Playback: ObservableObject, LiveTeletextTarget {
     }
 
     func isPlayingLiveStream(key: String, mode: TimeshiftMode?) -> Bool {
-        guard current == key, tvTimeshiftMode == mode, let handle else { return false }
+        guard !pendingRecovery, current == key, tvTimeshiftMode == mode, let handle else { return false }
         return seekingTimeshift || timeshiftPausedAt != nil || [3, 4].contains(handle.api.state(handle.pointer))
     }
 
@@ -656,10 +861,10 @@ final class Playback: ObservableObject, LiveTeletextTarget {
                 let authorized = try await ticket?() ?? url
                 guard let self, self.streamRevision == revision else { return }
                 if !bufferLocally { self.playMedia(url: authorized, reader: nil); return }
-                self.timeshiftStream = TimeshiftStream(url: authorized, limits: localLimits)
+                self.timeshiftStream = TimeshiftStream(url: authorized, limits: localLimits, reusing: self.reconnectRing)
                 self.localBuffer = self.timeshiftStream?.buffer
                 self.liveOnly = self.localBuffer == nil
-                self.timeshiftReader = self.localBuffer?.reader()
+                self.timeshiftReader = self.localBuffer.map(self.resumeReader)
                 self.lastStart = Date()
                 self.playMedia(url: authorized, reader: self.timeshiftReader)
             } catch {
@@ -672,7 +877,8 @@ final class Playback: ObservableObject, LiveTeletextTarget {
 
     private func playMedia(url: URL? = nil, reader: (any LiveInputReader)?, output: GatewayVideoOutput? = nil) {
         guard let handle else { return }
-        let muted = muted
+        let muted = muted, volume = volume, picture = picture
+        let cache = PlaybackMetrics.cache(preferences)
         let revision = streamRevision
         watchConfirmation?.cancel()
         handle.queue.async { [weak self] in
@@ -683,11 +889,13 @@ final class Playback: ObservableObject, LiveTeletextTarget {
             if let reader { newMedia = api.media(for: reader) }
             else { newMedia = url?.absoluteString.withCString { api.mediaNew(api.instance, $0) } }
             guard let media = newMedia else { return }
-            let options = [":network-caching=1000", ":http-user-agent=\(AppInfo.userAgent)", ":no-video-title-show", ":no-audio-time-stretch"]
-            for option in options { option.withCString { api.mediaOption(media, $0) } }
+            let options = [":network-caching=\(cache)", ":live-caching=\(cache)", ":http-user-agent=\(AppInfo.userAgent)", ":no-video-title-show", ":no-audio-time-stretch"]
+            for option in options + picture.options { option.withCString { api.mediaOption(media, $0) } }
             handle.installMedia(media, reader: reader)
+            handle.applyPicture(picture)
             api.mute(player, muted ? 1 : 0)
             _ = api.play(player)
+            if let volume { _ = api.setVolume(player, volume) }
             api.mute(player, muted ? 1 : 0)
             Task { @MainActor [weak self] in
                 guard let self, self.streamRevision == revision else { return }
@@ -698,7 +906,7 @@ final class Playback: ObservableObject, LiveTeletextTarget {
         }
     }
 
-    private func confirmWatching() {
+    func confirmWatching() {
         guard tvTimeshiftMode != nil, let key = current else { return }
         let revision = streamRevision
         watchConfirmation?.cancel()
@@ -706,6 +914,10 @@ final class Playback: ObservableObject, LiveTeletextTarget {
             while let self, self.streamRevision == revision, !Task.isCancelled {
                 if self.decoderIsPlaying, let stats = await self.statisticsSnapshot(),
                    stats.displayedPictures > 0, self.streamRevision == revision, !Task.isCancelled {
+                    if let start = self.switchStarted {
+                        self.metrics.switchMS = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
+                        self.switchStarted = nil
+                    }
                     self.beganWatching?(key)
                     return
                 }
@@ -884,12 +1096,21 @@ final class Playback: ObservableObject, LiveTeletextTarget {
         timeshiftReader?.cancel()
         resetTeletext()
         timeshiftReader = reader
-        audioTracksRestored = false; hadSubtitlePreference = false
+        pendingRecovery = false
+        health.suspend()
+        hadAudioPreference = false; hadSubtitlePreference = false
         streamRevision = UUID()
         lastStart = Date()
         isPlaying = false; isPaused = false
         statusMessage = .message("playbackBuffering")
         playMedia(reader: reader)
+    }
+
+    func setVolume(_ value: Int) {
+        let level = Int32(min(100, max(0, value)))
+        volume = level
+        guard let handle else { return }
+        handle.queue.async { _ = handle.api.setVolume(handle.pointer, level) }
     }
 
     func setMuted(_ value: Bool) {
@@ -902,11 +1123,16 @@ final class Playback: ObservableObject, LiveTeletextTarget {
         guard current != nil else { return }
         closeAdaptiveStream()
         resetTimeshift()
+        reconnectTime = nil
+        reconnectRing = nil
+        switchStarted = nil
+        metrics.finish()
         resetTeletext()
         current = nil
+        tuningFailure = nil
         trackPolling?.cancel(); trackPolling = nil
         subtitleSource = nil
-        trackScope = nil; audioTracksRestored = false; hadSubtitlePreference = false; audioTracks = []; subtitleTracks = []
+        trackScope = nil; hadAudioPreference = false; hadSubtitlePreference = false; audioTracks = []; subtitleTracks = []
         defaultAudioTrack = nil; selectedAudioTrack = -1; selectedSubtitleTrack = -1
         streamRevision = UUID()
         isPlaying = false; hasVideo = false
@@ -928,6 +1154,7 @@ final class Playback: ObservableObject, LiveTeletextTarget {
         trackPolling = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.updateTracks(live: live)
+                if live && !Task.isCancelled { await self?.checkLiveOutput() }
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
             }
         }
@@ -940,8 +1167,9 @@ final class Playback: ObservableObject, LiveTeletextTarget {
         let result: ([PlaybackTrack], [PlaybackTrack], Int32, Int32, Bool) = await withCheckedContinuation { continuation in
             handle.queue.async {
                 let api = handle.api, player = handle.pointer
-                let info = handle.subtitleInfo()
-                continuation.resume(returning: (api.tracks(for: player, subtitles: false), info.tracks,
+                handle.refreshPicture()
+                let info = handle.trackInfo()
+                continuation.resume(returning: (info.audio, info.subtitles,
                                                 api.currentAudioTrack(player), api.currentSubtitleTrack(player),
                                                 live && info.hasTeletext))
             }
@@ -958,9 +1186,7 @@ final class Playback: ObservableObject, LiveTeletextTarget {
         }
         if selectedAudioTrack != result.2 { selectedAudioTrack = result.2 }
         if selectedSubtitleTrack != result.3 { selectedSubtitleTrack = result.3 }
-        if !audioTracksRestored, !audioTracks.isEmpty {
-            audioTracksRestored = restoreAudioTrack()
-        }
+        if !audioTracks.isEmpty { applyAudioPreference() }
         if teletext == nil, !subtitleTracks.isEmpty { applySubtitlePreference() }
     }
 
@@ -1004,7 +1230,8 @@ final class Playback: ObservableObject, LiveTeletextTarget {
         var stored = preferences.dictionary(forKey: "playbackTrackPreferences") as? [String: String] ?? [:]
         let key = subtitles ? subtitleKey : scope + "|audio"
         stored[key] = track.id == -1 ? SubtitlePreference.off : track.name
-        if subtitles { stored[key + "|id"] = String(track.id) }
+        stored[key + "|id"] = String(track.id)
+        if !subtitles { hadAudioPreference = true }
         preferences.set(stored, forKey: "playbackTrackPreferences")
         selectTrack(track.id, subtitles: subtitles)
     }
@@ -1037,14 +1264,25 @@ final class Playback: ObservableObject, LiveTeletextTarget {
         if let desired, desired != selectedSubtitleTrack { selectTrack(desired, subtitles: true) }
     }
 
-    private func restoreAudioTrack() -> Bool {
-        guard let scope = trackScope else { return false }
+    func useAudioSettings() {
+        guard let scope = trackScope else { return }
+        var stored = preferences.dictionary(forKey: "playbackTrackPreferences") as? [String: String] ?? [:]
+        stored.removeValue(forKey: scope + "|audio")
+        stored.removeValue(forKey: scope + "|audio|id")
+        preferences.set(stored, forKey: "playbackTrackPreferences")
+        hadAudioPreference = true
+        applyAudioPreference()
+    }
+
+    private func applyAudioPreference() {
+        guard let scope = trackScope else { return }
         let stored = preferences.dictionary(forKey: "playbackTrackPreferences") as? [String: String]
-        guard let name = stored?[scope + "|audio"] else { return true }
-        let matches = audioTracks.filter { name == SubtitlePreference.off ? $0.id == -1 : $0.name == name }
-        guard matches.count == 1, let track = matches.first else { return matches.count > 1 }
-        selectTrack(track.id, subtitles: false)
-        return true
+        let target = AudioPreference.target(tracks: audioTracks, manual: stored?[scope + "|audio"],
+                                            manualID: stored?[scope + "|audio|id"].flatMap(Int32.init),
+                                            language: preferences.string(forKey: AudioPreference.languageKey) ?? "")
+        let desired = target ?? (hadAudioPreference ? defaultAudioTrack : nil)
+        hadAudioPreference = target != nil
+        if let desired, desired != selectedAudioTrack { selectTrack(desired, subtitles: false) }
     }
 
     private func selectTrack(_ id: Int32, subtitles: Bool) {
@@ -1053,10 +1291,23 @@ final class Playback: ObservableObject, LiveTeletextTarget {
         handle.queue.async {
             if subtitles {
                 if handle.api.selectSubtitleTrack(handle.pointer, id) == 0 {
-                    handle.api.updateVideoCrop(for: handle.pointer, subtitle: id)
+                    handle.api.updateVideoCrop(for: handle.pointer, subtitle: id, crop: handle.picture.crop)
                 }
             } else { _ = handle.api.selectAudioTrack(handle.pointer, id) }
         }
+    }
+
+    func fitVideoWindow() async {
+        guard let handle, let window = canvas.window, !window.styleMask.contains(.fullScreen),
+              !(window is MiniPlayerPanel), let screen = window.screen else { return }
+        let revision = streamRevision
+        let ratio: Double = await withCheckedContinuation { result in
+            handle.queue.async { result.resume(returning: handle.displayAspect()) }
+        }
+        guard streamRevision == revision, canvas.window === window, ratio > 0 else { return }
+        let frame = VideoWindowLayout.fit(frame: window.frame, video: canvas.bounds.size, ratio: ratio,
+                                          screen: screen.visibleFrame, minimum: window.minSize)
+        window.setFrame(frame, display: true, animate: true)
     }
 
     func statisticsSnapshot() async -> StreamStatistics? {
@@ -1165,7 +1416,7 @@ final class Playback: ObservableObject, LiveTeletextTarget {
         }
     }
 
-    func updateStatus() {
+    func updateStatus(reportedFailure: TuningFailure? = nil) {
         guard current != nil, let handle else { return }
         let state = handle.api.state(handle.pointer)
         bufferingWatch.observe(state: state, now: ProcessInfo.processInfo.systemUptime)
@@ -1177,9 +1428,11 @@ final class Playback: ObservableObject, LiveTeletextTarget {
             // A channel change can replace the vout while the media-player crop
             // variable still holds its old value. Apply it to the active vout,
             // including outputs recreated after a format change or reconnect.
-            handle.queue.async { handle.api.updateVideoCrop(for: handle.pointer) }
+            handle.queue.async { handle.refreshPicture() }
         }
         isPlaying = state == 3 && width > 0
+        if isPlaying, tuningFailure != nil { tuningFailure = nil }
+        if !isPlaying, let reportedFailure { tuningFailure = reportedFailure }
         isPaused = state == 4
         ended = state == 6
         failed = state == 7
@@ -1234,9 +1487,12 @@ final class VideoHost: NSView, NSGestureRecognizerDelegate {
         doubleClick.isEnabled = false
         addGestureRecognizer(doubleClick)
         if inMiniPlayer { canvas.showInMiniPlayer(self) }
-        else { canvas.attach(to: self) }
     }
     required init?(coder: NSCoder) { nil }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if !inMiniPlayer { canvas.workspaceDidMoveToWindow(self) }
+    }
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
         // The mini-player must receive the first click even over VLC's embedded view.

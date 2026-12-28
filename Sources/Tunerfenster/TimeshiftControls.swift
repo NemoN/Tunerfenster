@@ -27,13 +27,6 @@ struct TimeshiftControls: View {
                 } else {
                     button("forward.end.fill", "timeshiftLive", playback.returnToLive).disabled(!canGoLive)
                 }
-                if !compact, !playback.watchingLive, let edge = playback.timeshiftRange?.upperBound,
-                   let position = playback.timeshiftPosition {
-                    let seconds = Int(max(0, edge - position))
-                    Text(verbatim: String(format: "−%d:%02d", seconds / 60, seconds % 60))
-                        .font(.caption.monospacedDigit()).fixedSize()
-                        .accessibilityLabel(L10n.text("timeshiftBehind", String(seconds)))
-                }
             }
         }
     }
@@ -51,8 +44,24 @@ struct TimeshiftControls: View {
 
 struct TimeshiftTimeline: View {
     @ObservedObject var playback: Playback
-    @ObservedObject var monitor: Monitor
+    let schedule: ProgrammeSchedule?
+    let startBuffer: () -> Void
     var editing: (Bool) -> Void = { _ in }
+    init(playback: Playback, monitor: Monitor, editing: @escaping (Bool) -> Void = { _ in }) {
+        self.playback = playback
+        schedule = monitor.programme
+        startBuffer = { monitor.startTimeshift(for: playback) }
+        self.editing = editing
+    }
+
+    init(playback: Playback, schedule: ProgrammeSchedule?, startBuffer: @escaping () -> Void,
+         editing: @escaping (Bool) -> Void = { _ in }) {
+        self.playback = playback
+        self.schedule = schedule
+        self.startBuffer = startBuffer
+        self.editing = editing
+    }
+
     @State private var dragRange: ClosedRange<Double>?
     @State private var dragTarget: Double?
     @State private var dragRevision: UUID?
@@ -65,93 +74,46 @@ struct TimeshiftTimeline: View {
             let range = dragRange ?? actual ?? now...now
             let position = dragTarget ?? playback.timeshiftPosition ?? range.upperBound
             let enabled = actual.map { $0.upperBound - $0.lowerBound >= 1 } == true && !playback.seekingTimeshift
-            let start = Self.programmeStart(schedule: monitor.programme, position: playback.timeshiftPosition,
+            let start = Self.programmeStart(schedule: schedule, position: playback.timeshiftPosition,
                                             epoch: epoch, range: actual)
-            VStack(spacing: 3) {
-                bufferStatus
-                if playback.canStartTimeshift {
-                    Button {
-                        monitor.startTimeshift(for: playback)
-                    } label: {
-                        Label(L10n.text("timeshiftStart"), systemImage: "clock")
-                    }
-                    .buttonStyle(LiveTransportButtonStyle())
-                    .help(L10n.text("timeshiftStartHelp"))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                } else if let message = playback.timeshiftUnavailableMessage ?? (actual == nil ? "timeshiftWaiting" : nil) {
-                    Label(L10n.text(message),
-                          systemImage: "clock")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    VStack(spacing: 0) {
-                        let revision = playback.streamRevision
-                        RecordingTimeline(value: Binding(get: { position - range.lowerBound }, set: { offset in
-                            guard playback.streamRevision == revision, dragRevision == nil || dragRevision == revision else { return }
-                            let target = range.lowerBound + offset
-                            if dragRange != nil { dragTarget = target } else { playback.seekTimeshift(to: target) }
-                        }), maximum: range.upperBound - range.lowerBound, enabled: enabled,
-                        accessibilityTitle: L10n.text("timeshiftPosition"),
-                        style: .timeshift(programmeStartOffset: start.map { $0 - range.lowerBound }),
-                        onEditingChanged: { active in
-                            if active {
-                                dragRange = range; dragTarget = position; dragRevision = playback.streamRevision
-                                editing(true)
-                            }
-                        }, onEditingEnded: {
-                            if let target = dragTarget, dragRevision == playback.streamRevision { playback.seekTimeshift(to: target) }
-                            resetDrag()
-                        }).id(revision).frame(height: 18)
-
-                        HStack(spacing: 6) {
-                            Text(time(range.lowerBound, epoch)).foregroundStyle(Color(nsColor: WorkspacePalette.secondary))
-                            Spacer(minLength: 0)
-                            if dragTarget != nil {
-                                let delay = Int(max(0, (actual?.upperBound ?? position) - position))
-                                Text(time(position, epoch) + String(format: "  −%d:%02d", delay / 60, delay % 60))
-                                    .fontWeight(.semibold)
-                            } else if let start {
-                                Button { playback.seekTimeshift(to: start) } label: {
-                                    Label(L10n.text("timeshiftProgrammeStart"), systemImage: "backward.end.fill")
-                                        .padding(.horizontal, 4)
-                                }
-                                .buttonStyle(LiveTransportButtonStyle()).disabled(!enabled)
-                                .help(L10n.text("timeshiftProgrammeStart"))
-                            }
-                            Spacer(minLength: 0)
-                            Text(time(range.upperBound, epoch)).foregroundStyle(Color(nsColor: WorkspacePalette.secondary))
-                        }
-                        .font(.system(size: 11, weight: .medium).monospacedDigit())
-                        .lineLimit(1).frame(height: 18)
-                    }
+            if playback.canStartTimeshift {
+                Button {
+                    startBuffer()
+                } label: {
+                    Label(L10n.text("timeshiftStart"), systemImage: "clock")
                 }
+                .buttonStyle(LiveTransportButtonStyle())
+                .help(L10n.text("timeshiftStartHelp"))
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else if let message = playback.timeshiftUnavailableMessage ?? (actual == nil ? "timeshiftWaiting" : nil) {
+                Label(L10n.text(message),
+                      systemImage: "clock")
+                    .font(.caption).foregroundStyle(Color(nsColor: WorkspacePalette.secondary))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                let revision = playback.streamRevision
+                RecordingTimeline(value: Binding(get: { position - range.lowerBound }, set: { offset in
+                    guard playback.streamRevision == revision, dragRevision == nil || dragRevision == revision else { return }
+                    let target = range.lowerBound + offset
+                    if dragRange != nil { dragTarget = target } else { seek(to: target, in: range) }
+                }), maximum: range.upperBound - range.lowerBound, enabled: enabled,
+                accessibilityTitle: L10n.text("timeshiftPosition"),
+                style: .timeshift(programmeStartOffset: start.map { $0 - range.lowerBound }),
+                previewSource: playback.timeshiftPreview(range: range, epoch: epoch),
+                onEditingChanged: { active in
+                    if active {
+                        dragRange = range; dragTarget = position; dragRevision = playback.streamRevision
+                        editing(true)
+                    } else { resetDrag() }
+                }, onEditingEnded: {
+                    if let target = dragTarget, let dragRange, dragRevision == playback.streamRevision {
+                        seek(to: target, in: dragRange)
+                    }
+                    resetDrag()
+                }).id(revision).frame(height: 18)
             }
         }
         .onChange(of: playback.streamRevision) { _, _ in resetDrag() }.onDisappear { resetDrag() }
-    }
-
-    @ViewBuilder private var bufferStatus: some View {
-        if playback.usesServerTimeshift {
-            Label(L10n.text("timeshiftBufferServer"), systemImage: "server.rack")
-                .font(.caption).foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        } else if let usage = playback.localTimeshiftUsage {
-            let duration = bufferTime(usage.bufferedSeconds)
-            let durationLimit = bufferTime(usage.durationLimit)
-            let storage = bufferSize(usage.occupiedBytes)
-            let storageLimit = bufferSize(usage.storageLimit)
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Label(L10n.text("timeshiftBufferMac"), systemImage: "internaldrive")
-                    .fixedSize()
-                Spacer(minLength: 0)
-                Text(L10n.text("timeshiftBufferUsage", duration, durationLimit, storage, storageLimit))
-                    .monospacedDigit()
-                    .multilineTextAlignment(.trailing)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityLabel(L10n.text("timeshiftBufferUsageDescription", duration, durationLimit, storage, storageLimit))
-            }
-            .font(.caption).foregroundStyle(.secondary)
-        }
     }
 
     static func programmeStart(schedule: ProgrammeSchedule?, position: Double?, epoch: Double,
@@ -160,22 +122,16 @@ struct TimeshiftTimeline: View {
         let target = event.start - epoch
         return range.contains(target) ? target : nil
     }
-    private func time(_ value: Double, _ epoch: Double) -> String {
-        L10n.time(Date(timeIntervalSince1970: epoch + value))
+
+    private func seek(to target: Double, in range: ClosedRange<Double>) {
+        // The live edge keeps advancing while a drag holds the original range.
+        if target >= range.upperBound, playback.timeshiftPausedAt == nil {
+            if !playback.watchingLive { playback.returnToLive() }
+        } else {
+            playback.seekTimeshift(to: target)
+        }
     }
 
-    private func bufferTime(_ duration: TimeInterval) -> String {
-        let seconds = Int(duration)
-        if seconds >= 3600 { return String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60) }
-        return String(format: "%d:%02d", seconds / 60, seconds % 60)
-    }
-
-    private func bufferSize(_ bytes: Int64) -> String {
-        let kib = Int64(1024), mib = kib * 1024, gib = mib * 1024
-        let (divisor, unit) = bytes >= gib ? (gib, "GiB") : bytes >= mib ? (mib, "MiB") : (kib, "KiB")
-        let value = (Double(bytes) / Double(divisor)).formatted(.number.locale(L10n.language.locale).precision(.fractionLength(0...1)))
-        return "\(value) \(unit)"
-    }
     private func resetDrag() {
         if dragRange != nil { editing(false) }
         dragRange = nil; dragTarget = nil; dragRevision = nil

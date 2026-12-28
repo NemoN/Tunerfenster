@@ -8,7 +8,7 @@ import Sparkle
 final class UpdateInstaller: NSObject, ObservableObject, SPUUpdaterDelegate {
     static let shared = UpdateInstaller()
     @Published private(set) var isBusy = false
-    @Published private(set) var failure: String?
+    @Published private(set) var failure: AppError?
     private var feed: URL?
     private var controller: SPUStandardUpdaterController?
     private var observation: AnyCancellable?
@@ -34,7 +34,7 @@ final class UpdateInstaller: NSObject, ObservableObject, SPUUpdaterDelegate {
     func install(_ update: AppUpdate) {
         guard !isBusy else { return }
         failure = nil
-        guard Self.supports(update) else { failure = L10n.text("updateInstallerUnavailable"); return }
+        guard Self.supports(update) else { failure = .message("updateInstallerUnavailable"); return }
         feed = update.installationFeedURL
         if controller == nil {
             let controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: self, userDriverDelegate: nil)
@@ -42,7 +42,7 @@ final class UpdateInstaller: NSObject, ObservableObject, SPUUpdaterDelegate {
             self.controller = controller
             do { try controller.updater.start() }
             catch {
-                failure = L10n.text("updateInstallerUnavailable")
+                failure = .message("updateInstallerUnavailable")
                 self.controller = nil
                 return
             }

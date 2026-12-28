@@ -5,6 +5,8 @@ struct GuideTag: Decodable, Identifiable, Equatable, Sendable {
     let val: String
     var id: String { key }
 
+    var displayName: String { isFavorites ? L10n.text("favorites") : val }
+
     var isFavorites: Bool {
         let name = val.trimmingCharacters(in: .whitespacesAndNewlines)
         return ["Favoriten", "Favorites", "Favourites"].contains {
@@ -49,31 +51,34 @@ struct GuideQuery: Equatable, Sendable {
     var tag = ""
     var title = ""
     var nowOnly = false
+    var localChannels: Set<String>? = nil
+    var dayCount = 1
 
     private func dayBounds(calendar: Calendar) -> Range<TimeInterval> {
         let start = calendar.startOfDay(for: day)
-        let end = calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86400)
+        let end = calendar.date(byAdding: .day, value: min(7, max(1, dayCount)), to: start) ?? start.addingTimeInterval(86400)
         return start.timeIntervalSince1970..<end.timeIntervalSince1970
     }
 
     func eventFilter(calendar: Calendar = .current) -> (Programme) -> Bool {
         let bounds = nowOnly ? nil : dayBounds(calendar: calendar)
         return { event in
-            guard event.stop > event.start, channel.isEmpty || event.channelUuid == channel else { return false }
+            guard localChannels?.contains(event.channelUuid) != false,
+                  event.stop > event.start, channel.isEmpty || event.channelUuid == channel else { return false }
             guard let bounds else { return true }
             return event.stop > bounds.lowerBound && event.start < bounds.upperBound
         }
     }
 
     func items(language: AppLanguage, offset: Int, calendar: Calendar = .current) -> [URLQueryItem] {
-        var items = [URLQueryItem(name: "lang", value: language == .german ? "deu" : "eng"),
+        var items = [URLQueryItem(name: "lang", value: language.guideCode),
                      URLQueryItem(name: "sort", value: "start"), URLQueryItem(name: "dir", value: "ASC"),
                      URLQueryItem(name: "start", value: String(offset)), URLQueryItem(name: "limit", value: "500")]
         if nowOnly {
             items.append(URLQueryItem(name: "mode", value: "now"))
         } else { items.append(Self.timeFilter(dayBounds(calendar: calendar))) }
         if !channel.isEmpty { items.append(URLQueryItem(name: "channel", value: channel)) }
-        if !tag.isEmpty { items.append(URLQueryItem(name: "channelTag", value: tag)) }
+        if !tag.isEmpty && !tag.hasPrefix("local-") { items.append(URLQueryItem(name: "channelTag", value: tag)) }
         let query = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !query.isEmpty { items.append(URLQueryItem(name: "title", value: NSRegularExpression.escapedPattern(for: query))) }
         return items
@@ -151,6 +156,14 @@ struct GuideRecordingIndex: Equatable {
     private var byUUID = [String: GuideRecordingStatus]()
     private var linkedRules = [EventKey: Set<String>]()
 
+    init(recordings: [SavedRecording]) {
+        self.init(entries: recordings.compactMap { item in
+            guard GuideRecordingStatus(state: item.sched_status) != nil else { return nil }
+            return RecordingEntry(uuid: item.id, channel: item.channel, broadcast: item.broadcast, sched_status: item.sched_status,
+                                  start: item.start, stop: item.stop, autorec: item.autorec)
+        })
+    }
+
     init(entries: [RecordingEntry]) {
         for entry in entries {
             guard let status = GuideRecordingStatus(state: entry.sched_status), !entry.uuid.isEmpty else { continue }
@@ -203,6 +216,14 @@ struct GuideTimeline {
     let start: Date
     let end: Date
     let rows: [Row]
+
+    func sorted(by library: ChannelLibrary) -> Self {
+        guard !library.order.isEmpty else { return self }
+        let indices = Dictionary(library.order.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: min)
+        return .init(day: day, start: start, end: end, rows: rows.sorted {
+            (indices[$0.id] ?? Int.max) < (indices[$1.id] ?? Int.max)
+        })
+    }
 
     private init(day: Date, start: Date, end: Date, rows: [Row]) {
         self.day = day
@@ -313,7 +334,7 @@ extension API {
     func guideEvent(id: Int, language: AppLanguage) async throws -> Programme? {
         let response: GridResponse<Programme> = try await read("epg/events/load", query: [
             URLQueryItem(name: "eventId", value: String(id)),
-            URLQueryItem(name: "lang", value: language == .german ? "deu" : "eng")
+            URLQueryItem(name: "lang", value: language.guideCode)
         ])
         return response.entries.first { $0.id == id }
     }
@@ -321,7 +342,7 @@ extension API {
     func alternativeAirings(for event: Programme, language: AppLanguage) async throws -> [Programme] {
         let response: GridResponse<Programme> = try await read("epg/events/alternative", query: [
             URLQueryItem(name: "eventId", value: String(event.id)),
-            URLQueryItem(name: "lang", value: language == .german ? "deu" : "eng")
+            URLQueryItem(name: "lang", value: language.guideCode)
         ])
         let now = Date().timeIntervalSince1970
         var seen = Set([event.id])
@@ -347,6 +368,7 @@ final class ProgrammeGuideModel: ObservableObject {
     private var cachedWindow: GuideTimelineWindow?
     private var pages = [Date: [Programme]]()
     private var pageDates = [Date: Date]()
+    private var cachedChannels: Set<String>?
     private var cacheIdentity = ""
     private var lastRefreshID: UUID?
     private let cacheLifetime: TimeInterval
@@ -377,10 +399,12 @@ final class ProgrammeGuideModel: ObservableObject {
     }
     private var revision = UUID()
 
-    func load(api: API, query: GuideQuery, language: AppLanguage, identity: String = "", refreshID: UUID? = nil) async {
+    func load(api: API, query: GuideQuery, language: AppLanguage, identity: String = "", refreshID: UUID? = nil,
+              archive: GuideDayArchive? = nil) async {
         let token = UUID(); revision = token; loading = true; error = nil
-        let identity = "\(identity)|\(language.rawValue)|\(query.channel)|\(query.tag)|\(query.title)"
-        if cacheIdentity != identity {
+        let identity = "\(identity)|\(language.rawValue)|\(query.channel)|\(query.tag)|\(query.title)|\(query.dayCount)"
+        if cacheIdentity != identity || query.localChannels != cachedChannels {
+            cachedChannels = query.localChannels
             cacheIdentity = identity; pages.removeAll(); pageDates.removeAll(); events = []; loadedQuery = nil; completedRefreshID = nil
             lastRefreshID = nil
         }
@@ -389,12 +413,17 @@ final class ProgrammeGuideModel: ObservableObject {
             let calendar = Calendar.current
             let selectedDay = calendar.startOfDay(for: query.day)
             let selectedEvents: [Programme]
-            if !query.nowOnly, !refresh, let cached = freshPage(for: selectedDay, at: clock()) {
+            if !query.nowOnly, !refresh, !(archive != nil && calendar.isDate(selectedDay, inSameDayAs: clock())), let cached = freshPage(for: selectedDay, at: clock()) {
                 selectedEvents = cached
             } else {
                 let found = try await api.guideEvents(query: query, language: language)
                 guard token == revision, !Task.isCancelled else { return }
-                selectedEvents = found.filter(query.eventFilter(calendar: calendar))
+                let fresh = found.filter(query.eventFilter(calendar: calendar))
+                if let archive, let scope = SelectionStore.scope(for: api.connection) {
+                    selectedEvents = await archive.merge(fresh, query: query, scope: api.serverID + "\n" + scope,
+                                                         language: language, now: clock(), calendar: calendar)
+                    guard token == revision, !Task.isCancelled else { return }
+                } else { selectedEvents = fresh }
                 if !query.nowOnly {
                     pages[selectedDay] = selectedEvents
                     pageDates[selectedDay] = clock()
@@ -406,6 +435,7 @@ final class ProgrammeGuideModel: ObservableObject {
             completedRefreshID = refreshID
             loading = false
             let now = clock()
+            guard query.dayCount == 1 else { return }
             let neighbours = [-1, 1].compactMap { calendar.date(byAdding: .day, value: $0, to: selectedDay) }
                 .filter { freshPage(for: $0, at: now) == nil }
             await withTaskGroup(of: (Date, [Programme]?).self) { group in
@@ -465,11 +495,11 @@ final class ProgrammeGuideModel: ObservableObject {
             }
             let profiles = try await api.recordingProfiles().filter(\.usable)
             let profile = if let options { profiles.first { $0.uuid == options.profileID } }
-                          else { RecordingProfile.preferred(in: profiles) }
+                          else { api.recordingDefaults.preferred(profiles) }
             guard let profile else {
                 throw AppError.message("recordingNotConfigured")
             }
-            let uuid = try await api.recordProgramme(fresh, options: options ?? RecordingOptions(profileID: profile.uuid), language: language)
+            let uuid = try await api.recordProgramme(fresh, options: options ?? api.recordingDefaults.options(profile, startsNow: fresh.isCurrent(at: Date())), language: language)
             var scheduled = fresh
             scheduled.dvrUuid = uuid
             scheduled.dvrState = "scheduled"

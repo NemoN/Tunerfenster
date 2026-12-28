@@ -6,7 +6,7 @@ struct StreamingProfilePicker: View {
     @State private var profiles = [StreamingProfile]()
     @State private var loaded = false
     @State private var loading = false
-    @State private var error: String?
+    @State private var error: AppError?
 
     // Changing the selected profile does not change which profiles this account can use.
     private func account(_ connection: Connection) -> Connection {
@@ -50,7 +50,7 @@ struct StreamingProfilePicker: View {
             Text(profileNote)
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            if let error { Text(error).font(.caption).foregroundStyle(ThemeColors.warning) }
+            if let error { Text(error.localizedDescription).font(.caption).foregroundStyle(ThemeColors.warning) }
         }
         .task(id: account(draft)) {
             profiles = []; error = nil; loaded = false; loading = false
@@ -70,7 +70,8 @@ struct StreamingProfilePicker: View {
             guard !Task.isCancelled, account(draft) == connection else { return }
             profiles = entries; loaded = true; error = nil
         } catch {
-            if !Task.isCancelled, account(draft) == connection { self.error = error.localizedDescription }
+            guard !Task.isCancelled, account(draft) == connection else { return }
+            self.error = error is URLError ? .message("managementDisconnected") : .wrapping(error)
         }
     }
 }

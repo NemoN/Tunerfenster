@@ -24,6 +24,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 }
 
 struct ConnectionView: View {
+    @Environment(\.workspaceAccent) private var accent
     @ObservedObject private var language = LanguageStore.shared
     @AppStorage(AppAppearance.preferenceKey) private var appearance = AppAppearance.system
     @AppStorage(ClockFormat.preferenceKey) private var clockFormat = ClockFormat.twentyFourHour
@@ -42,11 +43,13 @@ struct ConnectionView: View {
     @State private var timeZoneID: String?
     @State private var serverName: String
     @State private var selectedServer: String?
+    @State private var setup = false
     @State private var loadingCredentials = false
     @State private var confirmRemoval = false
     @State private var error: AppError?
     @AppStorage("lnbSwitchMHz") private var switchMHz = 11700.0
     @AppStorage("tvExternalChannelList") private var externalChannels = false
+    @AppStorage(ChannelKeys.reversedKey) private var reverseChannelKeys = false
     private var monitor: Monitor { fleet.active }
     private var selectedMonitor: Monitor? { fleet.nodes.first { $0.id == selectedServer }?.monitor }
 
@@ -65,7 +68,7 @@ struct ConnectionView: View {
                 Label {
                     Text(L10n.text("settings"))
                 } icon: {
-                    Image(systemName: "gearshape").foregroundStyle(Color(nsColor: WorkspacePalette.blue))
+                    Image(systemName: "gearshape").foregroundStyle(Color(nsColor: accent.workspace.link))
                 }
                     .font(.system(size: 20, weight: .bold))
                 HStack(spacing: 3) {
@@ -84,6 +87,9 @@ struct ConnectionView: View {
                     case .server: serverSettings
                     case .reception: receptionSettings
                     case .recordings:
+                        settingsPanel {
+                            RecordingDefaultSettings(monitor: monitor, name: fleet.activeNode.profile.label).id(fleet.activeID)
+                        }
                         settingsPanel { RecordingNotificationSettings() }
                         settingsPanel { CommercialSettingsView() }
                     case .updates: settingsPanel { UpdateSettingsView(updater: updater) }
@@ -123,6 +129,12 @@ struct ConnectionView: View {
         .onChange(of: fleet.ready) { _, ready in
             if ready && selectedServer == "initial" { selectServer(fleet.activeID) }
         }
+        .sheet(isPresented: $setup) {
+            ServerAssistant(draft: addresses.primary) { connection in
+                if connection.isRemote { addresses.remote = connection }
+                else { addresses.local = connection }
+            }
+        }
         .alert(L10n.text("removeServerTitle"), isPresented: $confirmRemoval) {
             Button(L10n.text("removeServer"), role: .destructive) {
                 if let selectedServer { fleet.remove(selectedServer) }
@@ -138,6 +150,7 @@ struct ConnectionView: View {
             .padding(13).recordingPanel()
     }
 
+    @AppStorage("restoreTVWindows") private var restoreWindows = false
     private var generalSettings: some View {
         Group {
             settingsPanel {
@@ -156,6 +169,28 @@ struct ConnectionView: View {
                         Text(L10n.text("clockFormat12")).tag(ClockFormat.twelveHour)
                     }
                 }
+            }
+            settingsPanel { AppearanceSettings() }
+            settingsPanel { BrowserAppearanceSettings() }
+            settingsPanel { PictureSettings() }
+            settingsPanel { ChannelPreferencesPanel(fleet: fleet) }
+            settingsPanel { ShortcutSettings() }
+            settingsPanel { DesktopSettings(fleet: fleet) }
+            settingsPanel {
+                Text(L10n.text("channelSwitching")).font(.headline)
+                NetworkBufferSettings()
+                Toggle(L10n.text("preloadNextChannel"), isOn: Binding(
+                    get: { monitor.preloadNextChannel }, set: fleet.setPreloadNextChannel
+                ))
+                .accessibilityIdentifier("preloadNextChannel")
+                Text(L10n.text("preloadNextChannelNote")).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Toggle(L10n.text("preloadPrevious"), isOn: Binding(
+                    get: { monitor.preloadPrevious }, set: { value in fleet.nodes.forEach { $0.monitor.preloadPrevious = value } }
+                )).disabled(!monitor.preloadNextChannel)
+                Toggle(L10n.text("restoreTVWindows"), isOn: $restoreWindows)
+                Toggle(L10n.text("reverseChannelKeys"), isOn: $reverseChannelKeys)
+                    .accessibilityIdentifier(ChannelKeys.reversedKey)
             }
             settingsPanel {
                 SubtitleLanguageSettings(language: language.language)
@@ -187,6 +222,9 @@ struct ConnectionView: View {
             settingsPanel {
                 Text(L10n.text("settingsTVGuide")).font(.headline)
                 VStack(alignment: .leading, spacing: 7) {
+                    Toggle(L10n.text("exclusiveTVAudio"), isOn: Binding(
+                        get: { fleet.tvWindows.exclusiveAudio }, set: { fleet.tvWindows.exclusiveAudio = $0 }
+                    ))
                     Toggle(L10n.text("externalChannels"), isOn: $externalChannels)
                     Toggle(L10n.text("tvDrawerLogosOnly"), isOn: $tvDrawerLogosOnly)
                     Toggle(L10n.text("guideLogosOnly"), isOn: $guideLogosOnly)
@@ -200,6 +238,7 @@ struct ConnectionView: View {
 
     @ViewBuilder private var serverSettings: some View {
         settingsPanel {
+            Button(L10n.text("setupAssistant")) { setup = true }
             HStack {
                 Picker(L10n.text("serverList"), selection: Binding(get: { selectedServer ?? "new" }, set: selectServer)) {
                     ForEach(fleet.nodes) { node in Text(node.profile.label).tag(node.id) }
@@ -300,6 +339,7 @@ struct ConnectionView: View {
 
     private var receptionSettings: some View {
         Group {
+            settingsPanel { ReceptionSettingsPanel() }
             settingsPanel { PollingSettingsView(monitor: monitor) }
             settingsPanel {
                 HStack {
@@ -346,6 +386,11 @@ struct ConnectionView: View {
             addresses = draft
             savedAddresses = draft
             loadingCredentials = false
+            if UserDefaults.standard.string(forKey: "serverAddress") == nil,
+               !UserDefaults.standard.bool(forKey: "offeredSetup"), fleet.ready, page == .server {
+                UserDefaults.standard.set(true, forKey: "offeredSetup")
+                setup = true
+            }
         }
     }
 }

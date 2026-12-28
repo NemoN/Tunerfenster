@@ -88,7 +88,19 @@ final class TimeshiftBuffer: @unchecked Sendable {
     private var first = 0
     private var latest: TimeInterval = 0
     private var finished = false
+    private var writer = UUID()
+
+    // Old URLSession callbacks may arrive after reconnect. Only the current
+    // producer can append packets or close a reused ring.
+    func beginWriter() -> UUID {
+        condition.lock()
+        defer { condition.unlock() }
+        writer = UUID()
+        finished = false
+        return writer
+    }
     private var prefix = Data()
+    private var packetOrigin: Int64 = 0
     private var transportStream: Bool?
     var isTransportStream: Bool? {
         condition.lock(); defer { condition.unlock() }
@@ -108,15 +120,17 @@ final class TimeshiftBuffer: @unchecked Sendable {
 
     deinit { fclose(file) }
 
-    func append(_ data: Data, at time: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+    func append(_ data: Data, at time: TimeInterval = ProcessInfo.processInfo.systemUptime, writer token: UUID? = nil) {
         guard !data.isEmpty else { return }
         condition.lock()
         defer { condition.broadcast(); condition.unlock() }
-        guard !finished else { return }
+        guard !finished, token == nil || token == writer else { return }
         if transportStream == nil {
             prefix.append(data.prefix(564 - prefix.count))
             if prefix.count == 564 {
-                transportStream = (0..<188).contains { prefix[$0] == 0x47 && prefix[$0 + 188] == 0x47 && prefix[$0 + 376] == 0x47 }
+                let sync = (0..<188).first { prefix[$0] == 0x47 && prefix[$0 + 188] == 0x47 && prefix[$0 + 376] == 0x47 }
+                transportStream = sync != nil
+                packetOrigin = Int64(sync ?? 0)
                 // A sequential-only container needs room for VLC's read-ahead.
                 if transportStream == false { capacity = min(capacity, 16 * 1_024 * 1_024) }
                 prefix.removeAll()
@@ -179,14 +193,62 @@ final class TimeshiftBuffer: @unchecked Sendable {
         return TimeshiftReader(buffer: self, offset: mark?.offset ?? end, time: mark?.time, paced: paced)
     }
 
-    func finish() {
-        condition.lock(); finished = true; condition.broadcast(); condition.unlock()
+    // Called with the buffer locked. Returns marks.count at the live edge.
+    private func index(after value: TimeInterval) -> Int {
+        var low = first, high = marks.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if marks[mid].time <= value { low = mid + 1 } else { high = mid }
+        }
+        return low
+    }
+
+    /// A finite, independent view of the ring. Never wait for new packets or
+    /// silently skip to newer data when the writer has overtaken a preview.
+    func previewReader(at time: TimeInterval) -> TimeshiftReader? {
+        condition.lock(); defer { condition.unlock() }
+        guard transportStream == true, first < marks.count, time >= marks[first].time, time <= latest else { return nil }
+        // Give the TS demuxer room to find the programme tables and a keyframe.
+        let start = min(time - 0.9, latest - 2)
+        let mark = marks[max(first, index(after: start) - 1)]
+        let stop = index(after: time + 2.5)
+        let limit = min(stop < marks.count ? marks[stop].offset : end, mark.offset + 8 * 1024 * 1024)
+        guard limit > mark.offset else { return nil }
+        return TimeshiftReader(buffer: self, offset: mark.offset, time: mark.time, paced: false, limit: limit)
+    }
+
+    // Take one finite snapshot, without pinning the writer or allocating the whole file.
+    func exportReader(from start: TimeInterval, until stop: TimeInterval) -> TimeshiftReader? {
+        condition.lock()
+        defer { condition.unlock() }
+        guard transportStream == true, first < marks.count, start >= marks[first].time,
+              start <= latest, stop > start else { return nil }
+        let mark = marks[index(after: start) - 1]
+        let last = index(after: stop)
+        let boundary = last < marks.count ? marks[last].offset : end
+        let offset = packetOrigin + (max(0, mark.offset - packetOrigin) + 187) / 188 * 188
+        let limit = packetOrigin + (boundary - packetOrigin) / 188 * 188
+        guard limit > offset else { return nil }
+        return TimeshiftReader(buffer: self, offset: offset, time: mark.time, paced: false, limit: limit)
+    }
+
+    func finish(writer token: UUID? = nil) {
+        condition.lock()
+        defer { condition.unlock() }
+        guard token == nil || token == writer else { return }
+        finished = true
+        condition.broadcast()
     }
 
     fileprivate func read(_ reader: TimeshiftReader, into bytes: UnsafeMutablePointer<UInt8>, count: Int) -> Int {
         condition.lock(); defer { condition.unlock() }
         var limit = end
         while !reader.cancelled {
+            if let stop = reader.limit {
+                guard first < marks.count, reader.offset >= marks[first].offset else { return -1 }
+                limit = stop
+                break
+            }
             if first < marks.count { reader.offset = max(reader.offset, marks[first].offset) }
             limit = end
             if let time = reader.time, reader.paced {
@@ -195,11 +257,7 @@ final class TimeshiftBuffer: @unchecked Sendable {
                 let now = ProcessInfo.processInfo.systemUptime
                 if reader.started == nil { reader.started = now }
                 let allowed = time + now - reader.started! + 1
-                var low = first, high = marks.count
-                while low < high {
-                    let mid = low + (high - low) / 2
-                    if marks[mid].time <= allowed { low = mid + 1 } else { high = mid }
-                }
+                let low = index(after: allowed)
                 if low < marks.count {
                     limit = marks[low].offset
                     if reader.offset >= limit {
@@ -232,13 +290,41 @@ final class TimeshiftReader: LiveInputReader, @unchecked Sendable {
     fileprivate var offset: Int64
     fileprivate var cancelled = false
     fileprivate let paced: Bool
+    fileprivate let limit: Int64?
     fileprivate var started: TimeInterval?
-    fileprivate init(buffer: TimeshiftBuffer, offset: Int64, time: TimeInterval?, paced: Bool) {
+    fileprivate init(buffer: TimeshiftBuffer, offset: Int64, time: TimeInterval?, paced: Bool, limit: Int64? = nil) {
+        self.limit = limit
         self.buffer = buffer; self.offset = offset; self.time = time; self.paced = paced
     }
 
     func read(into bytes: UnsafeMutablePointer<UInt8>, count: Int) -> Int {
         buffer.read(self, into: bytes, count: count)
+    }
+
+    func export(to destination: URL) throws {
+        guard limit != nil else { throw AppError.message("bufferLost") }
+        let temporary = destination.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+        guard FileManager.default.createFile(atPath: temporary.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        let output = try FileHandle(forWritingTo: temporary)
+        do {
+            var bytes = Data(count: 188 * 1024)
+            while true {
+                try Task.checkCancellation()
+                let n = bytes.withUnsafeMutableBytes {
+                    read(into: $0.baseAddress!.assumingMemoryBound(to: UInt8.self), count: $0.count)
+                }
+                guard n >= 0 else { throw AppError.message("bufferLost") }
+                if n == 0 { break }
+                try output.write(contentsOf: bytes.prefix(n))
+            }
+            try output.close()
+        } catch { try? output.close(); throw error }
+        if FileManager.default.fileExists(atPath: destination.path) {
+            _ = try FileManager.default.replaceItemAt(destination, withItemAt: temporary)
+        } else {
+            try FileManager.default.moveItem(at: temporary, to: destination)
+        }
     }
 
     func cancel() {
@@ -250,9 +336,11 @@ final class TimeshiftStream: NSObject, URLSessionDataDelegate, @unchecked Sendab
     let buffer: TimeshiftBuffer
     private var session: URLSession?
 
-    init?(url: URL, limits: LocalTimeshiftLimits) {
-        guard let buffer = TimeshiftBuffer(limits: limits) else { return nil }
+    private let writer: UUID
+    init?(url: URL, limits: LocalTimeshiftLimits, reusing ring: TimeshiftBuffer? = nil) {
+        guard let buffer = ring ?? TimeshiftBuffer(limits: limits) else { return nil }
         self.buffer = buffer
+        writer = buffer.beginWriter()
         super.init()
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
@@ -266,7 +354,7 @@ final class TimeshiftStream: NSObject, URLSessionDataDelegate, @unchecked Sendab
     }
 
     func stop() {
-        buffer.finish()
+        buffer.finish(writer: writer)
         session?.invalidateAndCancel()
     }
 
@@ -283,10 +371,10 @@ final class TimeshiftStream: NSObject, URLSessionDataDelegate, @unchecked Sendab
         completionHandler(sameOrigin ? request : nil)
     }
 
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) { buffer.append(data) }
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) { buffer.append(data, writer: writer) }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        buffer.finish()
+        buffer.finish(writer: writer)
         session.finishTasksAndInvalidate()
     }
 }

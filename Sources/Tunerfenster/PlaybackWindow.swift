@@ -51,7 +51,10 @@ final class PlaybackWindow: ObservableObject {
     private var mouseMonitor: Any?
     private var acceptedMouseMovement = false
     private var transitioning = false
-    private var openPanels = 0
+    // A nested SwiftUI popover can leave the player as the key window.
+    // In that case Escape still belongs to the frontmost panel.
+    private var panels: [(id: UUID?, presentation: Binding<Bool>?)] = []
+    private var openPanels: Int { panels.count }
     private var trackingMenus = 0
     private var windowAppearance: (color: NSColor, opaque: Bool, transparentTitle: Bool, title: NSWindow.TitleVisibility)?
     private var videoFullScreen: (frame: NSRect, style: NSWindow.StyleMask, shadow: Bool,
@@ -224,7 +227,7 @@ final class PlaybackWindow: ObservableObject {
         }
     }
 
-    private func revealMainWindow() {
+    func revealMainWindow() {
         NSApp.activate()
         window?.deminiaturize(nil)
         window?.makeKeyAndOrderFront(nil)
@@ -246,16 +249,17 @@ final class PlaybackWindow: ObservableObject {
             .flatMap { try? JSONDecoder().decode(MiniPlayerSession.self, from: $0) }
     }
 
-    func panelOpened() {
+    func panelOpened(id: UUID? = nil, presentation: Binding<Bool>? = nil) {
         channelNumberEntry.cancel()
-        openPanels += 1
+        if let id { panels.removeAll { $0.id == id } }
+        panels.append((id, presentation))
     }
-    func panelClosed() {
-        openPanels = max(0, openPanels - 1)
+    func panelClosed(id: UUID? = nil) {
+        if let index = panels.lastIndex(where: { $0.id == id }) { panels.remove(at: index) }
         restoreMiniPlayerIfReady()
     }
 
-    func attach(_ window: NSWindow?) {
+    func attach(_ window: NSWindow?, handlesKeys: Bool = true) {
         guard self.window !== window else { return }
         detach()
         guard let window else { return }
@@ -334,18 +338,19 @@ final class PlaybackWindow: ObservableObject {
                 }
             })
         }
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            MainActor.assumeIsolated {
-                guard let self else { return event }
-                return self.handle(event, keyWindow: NSApp.keyWindow)
+        if handlesKeys {
+            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                let handled = MainActor.assumeIsolated {
+                    guard let self else { return false }
+                    return self.handle(event, keyWindow: NSApp.keyWindow) == nil
+                }
+                return handled ? nil : event
             }
         }
         // Pointer activity also arrives from VLC's embedded child views.
         mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .mouseMoved, .leftMouseDragged, .rightMouseDragged, .scrollWheel]) { [weak self] event in
-            MainActor.assumeIsolated {
-                guard let self else { return event }
-                return self.handlePointer(event)
-            }
+            MainActor.assumeIsolated { self?.handlePointer(event) }
+            return event
         }
         restoreMiniPlayerIfReady()
         restoreChannelDrawer()
@@ -428,7 +433,7 @@ final class PlaybackWindow: ObservableObject {
 
     func openChannelDrawer(on side: TVChannelDrawerPlacement.Side, takeFocus: Bool = true) -> Bool {
         guard let window, let context = channelDrawerContext, miniPlayer == nil, !fullScreen, !transitioning else { return false }
-        return channelDrawer.open(attachedTo: window, on: side, monitor: context.monitor, serverID: context.serverID,
+        return channelDrawer.open(attachedTo: window, on: side, playbackWindow: self, monitor: context.monitor, serverID: context.serverID,
                                   logosOnly: context.logosOnly, takeFocus: takeFocus)
     }
 
@@ -457,13 +462,12 @@ final class PlaybackWindow: ObservableObject {
         window.toolbar?.isVisible = true
     }
 
-    private func handlePointer(_ event: NSEvent) -> NSEvent? {
+    private func handlePointer(_ event: NSEvent) {
         if event.type == .leftMouseDown { channelNumberEntry.cancel() }
-        guard let window, event.window === window else { return event }
+        guard let window, event.window === window else { return }
         if fullScreen, !blocked, openPanels == 0, trackingMenus == 0 {
             controls.activity(pointerMoved: true)
         }
-        return event
     }
 
     private func acceptsChannelNumber(in target: NSWindow) -> Bool {
@@ -495,6 +499,13 @@ final class PlaybackWindow: ObservableObject {
 
     func handle(_ event: NSEvent, keyWindow: NSWindow?) -> NSEvent? {
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if event.keyCode == 53, modifiers.isEmpty, trackingMenus == 0,
+           let window, window.attachedSheet == nil, event.window?.attachedSheet == nil,
+           event.window === window || channelDrawer.owns(event.window),
+           let presentation = panels.last?.presentation {
+            if !event.isARepeat { presentation.wrappedValue = false }
+            return nil
+        }
         let acceptsPlaybackKeys = window != nil && event.window === window && keyWindow === window &&
             window?.attachedSheet == nil && !blocked && openPanels == 0 && trackingMenus == 0
         if let window, channelDrawer.owns(event.window), event.window === keyWindow,
@@ -521,7 +532,7 @@ final class PlaybackWindow: ObservableObject {
         }
         if let target = keyWindow, event.window === target, modifiers.isEmpty, acceptsChannelNumber(in: target),
            let monitor = numberMonitor {
-            if channelNumberEntry.handle(event, select: { [weak self, weak monitor, weak target] number in
+            if channelNumberEntry.handleChannel(event, select: { [weak self, weak monitor, weak target] number in
                 guard let self, let target, NSApp.keyWindow === target, self.numberMonitor === monitor,
                       self.acceptsChannelNumber(in: target) else { return nil }
                 return monitor?.playChannel(number: number)
@@ -534,7 +545,7 @@ final class PlaybackWindow: ObservableObject {
             if fullScreen, keyWindow === window { controls.activity() }
             return nil
         }
-        if channelDrawer.isOpen, event.keyCode == 53,
+        if channelDrawer.isOpen, openPanels == 0, event.keyCode == 53,
            event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
            !blocked, trackingMenus == 0, event.window === window || channelDrawer.owns(event.window) {
             channelDrawer.dismiss()
@@ -567,11 +578,11 @@ final class PlaybackWindow: ObservableObject {
             }
             if focused { leaveZoom(); return nil }
         }
-        if focused && !transitioning && (event.keyCode == 125 || event.keyCode == 126) {
+        if focused, !transitioning, let direction = ChannelKeys.direction(event.keyCode, defaults: defaults) {
             // A focused channel list navigates the visible (possibly filtered) rows itself.
             if let view = window.firstResponder as? NSView,
                view is NSTableView || view.enclosingScrollView?.documentView is NSTableView { return event }
-            switchChannel(event.keyCode == 126 ? -1 : 1)
+            switchChannel(direction)
             return nil
         }
         return event
@@ -580,13 +591,19 @@ final class PlaybackWindow: ObservableObject {
 
 private struct PlaybackPanel: ViewModifier {
     @EnvironmentObject private var window: PlaybackWindow
+    @State private var id = UUID()
+    let presentation: Binding<Bool>?
+
     func body(content: Content) -> some View {
-        content.onAppear { window.panelOpened() }.onDisappear { window.panelClosed() }
+        content.onAppear { window.panelOpened(id: id, presentation: presentation) }
+            .onDisappear { window.panelClosed(id: id) }
     }
 }
 
 extension View {
-    func playbackPanel() -> some View { modifier(PlaybackPanel()) }
+    func playbackPanel(presentation: Binding<Bool>? = nil) -> some View {
+        modifier(PlaybackPanel(presentation: presentation))
+    }
 }
 
 struct PlaybackWindowBridge: NSViewRepresentable {

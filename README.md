@@ -31,6 +31,12 @@ and switches automatically when connectivity changes. With the optional HLS gate
 **Default (h264-nvenc)** adjusts live video to the available bandwidth, up to the source resolution. You can also choose a fixed HLS quality. See the
 [remote access setup](docs/REMOTE_ACCESS.md) for TVHeadend and Apache.
 
+On first launch, **Set up TVHeadend** helps you choose a server and sign in.
+You can reopen the assistant under **Settings → Server**. **Test connection**
+checks the channel list and guide. On your home network it also checks HTSP
+sign-in and access to recording profiles. It does not start a recording.
+Apply the details and click **Save** in settings.
+
 ## Screenshots
 
 Tunerfenster 3.0.0 with fictional channels, programmes and recordings.
@@ -50,7 +56,20 @@ You can save multiple TVHeadend servers in Settings. Mosaic groups tuners by
 server. The server menu at the top right selects the server for TV and EPG.
 Recordings has its own filter and starts with **All servers**.
 
-TV mode plays the selected tuner and stops the other streams. The programme
+Press **⌘N** to open a separate TV window. If a TV window is playing a
+channel, the new window starts on the same channel. Otherwise, choose one
+from the list. You can also right-click a channel and choose **Open in New Window**.
+
+In Mosaic, right-click a tile to move its video to a separate window. The
+preview returns to the tile when you change channels in that window or close
+it. Click the TV icon in the menu bar to bring an open window to the front.
+
+Each additional window starts muted and has its own channel, volume and
+timeshift controls. Press **M** to toggle sound. To hear several windows at
+once, turn off **Play audio in only one window at a time** in
+**Settings → General**. Each stream needs an available server connection.
+
+TV mode plays only the selected tuner in the main window. The programme
 details show what’s on now, how much time is left and what’s on next.
 The channel logo comes from TVHeadend, including setups that use SRP picons.
 A red dot in a mosaic tile or in the TV player controls marks an active
@@ -63,7 +82,19 @@ are grouped by server. Click a channel to play it in the TV window, or
 the last six channels for each server and user. The same history appears in
 the built-in and docked TV channel lists.
 
-Once you’ve watched a channel for at least 15 minutes, open **Recently watched** and choose **Frequently watched**. The list ranks up to six channels by qualifying visits in the past 30 days, separately for each server and user on this Mac. A label on the channel logo shows SD, HD, FHD or UHD when TVHeadend reports a consistent resolution for the channel’s services.
+Open **Sort channels** to sort the whole list by **Channel number** or
+**Channel name**. When you sort by number, channels without a number come
+last. Tunerfenster remembers your choice for each server and user on this Mac.
+
+**Frequently watched** puts up to six channels at the top of the list,
+ranked by visits in the past 30 days. Each time you stay on a channel for
+at least 15 minutes counts as one visit.
+
+Turn on **Show only logos in the TV channel list** for larger logos. Hover
+over a logo to see the picture quality (SD, HD, FHD or UHD). When the list
+includes channel names, the quality appears on the logo. Tunerfenster shows
+the quality only when TVHeadend reports the same quality level for all
+services on that channel.
 
 Follow mode shows channels already running on the server. Idle tuners and EPG
 scans have their own labels. To choose a channel yourself, open the selector
@@ -79,10 +110,13 @@ You can find channels without logos here too. Double-click a result to tune in.
 
 In TV mode, press pause to hold the picture and press it again to keep watching.
 **Back 30 seconds** replays the last half minute. **Jump to live** takes you to
-the current broadcast. In the TV window or full screen, drag the slider to a
-time in the buffer and release it to jump there. **Jump to programme start**
-takes you to the start of the programme you're watching if it's still in the
-buffer. In the mini player, the rewind button opens the timeline.
+the current broadcast.
+
+In the TV window or full screen, click **LIVE** or the time behind live to
+see how far back you can rewind. If the buffer still holds the start of the
+programme, you can choose **Jump to programme start**. With the Mac buffer,
+you can also check disk usage and save the buffered programme. In the mini
+player, the rewind button opens the timeline and buffer details.
 
 In live TV, type a channel number such as **123**. The channel changes one
 second after the last digit. Press **Return** to switch immediately or **Esc**
@@ -97,6 +131,36 @@ Under **Settings → Server → Streaming profile**, choose a profile for live T
 mosaic and guide previews. **Automatic** uses HTSP in TV mode when available.
 The timeline requires MPEG-TS for HTTP streams.
 
+Turn on **Preload the next channel** under **Settings → General → Channel
+switching** to switch channels faster in the main TV window. Once the current
+channel is playing, Tunerfenster opens the next channel in the list in the
+background. When you switch to it, the player uses that stream. Preloading is
+off by default. It uses extra bandwidth and may need another tuner. Leaving
+TV mode stops the extra stream.
+
+The arrow keys stay in the selected channel group and wrap around at either
+end. Each extra TV window has its own group. In the main window, preloading
+follows the same group. With three or more tuners you can also preload the
+previous channel if a compatible tuner is free. This can use two extra streams.
+
+Open the calendar in programme details, in full screen or in a separate TV
+window to browse the **channel schedule**. You can also right-click a channel
+and choose **Show channel schedule** without interrupting playback. Pick a
+start date to see seven days of start times, images and summaries, where
+available. The button next to the channel name switches to compact rows
+without images. Click a programme to set a reminder or schedule a recording.
+When watching behind live TV, the highlight follows your playback position.
+
+If video or audio output stalls during playback for about twelve seconds,
+Tunerfenster tries to restore playback up to three times in three minutes.
+Repeated HTSP failures can trigger a switch to HTTP if the profile allows it.
+Starting a new stream can discard the timeshift buffer. VLC statistics show
+the number of restarts and the last reason.
+
+If TVHeadend reports a weak signal or no available tuner, the player shows
+the reason. If all tuners are busy, you can turn off preloading to stop
+the extra stream.
+
 Under **Settings → General → Timeshift**, choose where Tunerfenster buffers live TV.
 
 - **Off** plays the channel live and hides the timeshift bar.
@@ -107,6 +171,16 @@ Under **Settings → General → Timeshift**, choose where Tunerfenster buffers 
 In **This Mac only** and **Prefer server, fall back to Mac** modes, you can choose how much time and disk space the Mac buffer can use. The defaults are 30 minutes and 512 MiB. When either limit is reached, your Mac discards the oldest data. New limits take effect the next time you tune in.
 
 These settings apply to all servers. Changing channels or switching modes discards the previous buffer.
+
+Move the pointer over the thin timeshift bar to see the time, how far behind
+live you’d be and a preview frame if available. Drag the slider to a scene
+and release it to jump there. Previews use the current stream without taking
+up another tuner.
+
+With a local buffer, Tunerfenster reads the frame from the buffered video.
+With a server buffer, the app keeps a selection of frames from the incoming
+HTSP stream in memory. If your Mac hasn’t received that part of the programme
+or the frame is no longer available, you’ll still see both times.
 
 Expand **Server buffer** to see the active server’s timeshift configuration. Your TVHeadend account needs admin access to read the duration, combined size and RAM limits.
 
@@ -150,6 +224,27 @@ day. Select an upcoming programme to schedule a recording. If it is already
 scheduled, choose **Cancel recording** to remove it from the schedule.
 Programme images from TVHeadend appear in the guide, live TV and recording details.
 
+When you switch to TV, Mosaic or Recordings and come back, the guide
+restores the day, time range and selected programme. Tunerfenster remembers
+your position on each server until you quit. After ten minutes or more in
+the background, the app refreshes the guide and returns to **Now**. When
+you change days, the same channel stays in view if it has listings that day.
+
+Tunerfenster caches the listings it receives for today on this Mac.
+You can scroll back after restarting the app even if TVHeadend has removed
+earlier programmes. The next time the app loads a new day, it clears the
+previous day’s cache.
+
+Select a programme in the grid and press **Space** to preview it, or click the
+eye icon in the programme details. Press **Esc** or **Space** to close the
+preview. The button next to the zoom controls switches to compact rows so you
+can see more channels at once. Programme subtitles still appear in the details.
+
+**Already recorded** lists matching episodes from the same server, including
+episodes you’ve downloaded. Click an episode to play it or pick up where you
+left off. If the season and episode numbers or the episode title match a
+recording, you’ll see a warning. You can still schedule the recording.
+
 Open **Other airings** in the programme details to see when and on which channel
 the same programme will air again. Click **Record** next to the airing you want.
 These times come from TVHeadend’s programme guide.
@@ -158,7 +253,14 @@ When TVHeadend is recording the current programme, choose **Watch recording from
 
 To open a search result in the mini-player, select a channel or a programme that’s on now, then click **Watch in mini-player** or press **⌥↩**.
 
-The ⌘K search opens with **All** selected. Choose **Channels**, **Programmes** or **Recordings** to narrow the results and keep your search text.
+Press **⌘K** to see how many channels, programmes and recordings match
+your search. Click a category to narrow the results. A **+** beside the count
+means you can load more results. Try **Tatort WDR** to find Tatort on WDR.
+A channel name alone does not match every programme on that channel.
+
+You can limit programmes to today, tomorrow or the next seven days.
+Sort results by relevance, air time or title. Matching episodes show whether
+they’re already recorded or scheduled.
 
 Create an auto timer from the programme details to start with its title and
 channel. If a rule matches, you can edit or delete it there, even before
@@ -173,6 +275,11 @@ In TV and recording playback, the waveform button selects an audio track and
 the captions button selects subtitles. The app remembers each choice for that
 channel or recording.
 
+Choose your preferred audio language under **Settings → General → Audio tracks**.
+If there’s no matching track, the player uses the default one. A track you
+select manually takes priority. Choose **Use global setting** in the audio
+menu to follow your language preference again.
+
 Under **Settings → General → Subtitles**, choose a language to turn on matching subtitles automatically. If there is no matching track, subtitles stay off. Choosing a track or **Off** in the player overrides the setting for that channel or recording. Choose **Use global setting** in the subtitle menu to follow the language preference again.
 
 On live channels with teletext, **TXT** opens page 100. Type a three-digit page
@@ -182,7 +289,27 @@ previous subtitle selection.
 
 ### Recordings
 
-Under **Settings → Recordings → Recording notifications**, you can turn on alerts for starts, completions and errors separately. Click a notification to open the recording in the library. Tunerfenster reports changes while the app is running and connected to the recording server.
+Under **Settings → Recordings → Recording notifications**, choose whether
+to receive alerts when a recording starts, finishes or fails. Click an alert
+to open the recording in your library. You can also get warnings about possible
+conflicts in the next hour. Clicking a warning opens the recording schedule.
+Keep the app running and connected to your recording server to receive alerts.
+
+Under **Planned**, click the calendar beside the free disk space to see one
+day or seven days. The forecast includes padding and checks the available
+services for each channel. Recordings on the same transponder can share
+a tuner. If two recordings clash, you can select another airing. Once
+you confirm, Tunerfenster books the new airing and waits for the server
+to confirm it before cancelling the original timer. The storage estimate
+uses the bitrate of earlier recordings on the same channel, or your chosen
+bitrate if there are no comparable recordings.
+
+Under **Settings → Recordings**, set padding for all servers or override
+it for one server. Choose a recording profile for each server and turn on
+alerts for possible clashes in the next hour. During playback of an ongoing
+recording, press **⌘L** to return to live TV. The time behind live uses
+the reported recording start and playback position. You can also switch to
+live TV automatically when playback ends.
 
 Under **Planned**, select a recording to change its start or end time or cancel
 it. If an auto timer scheduled it, you can open the rule from here. Under
@@ -192,13 +319,13 @@ has scheduled. **Failed** lists unsuccessful recordings.
 The list shows completed and ongoing recordings from TVHeadend. Search by
 title, channel or folder name. Under **Filter**, choose **Continue watching**
 for recordings with a saved position. **On this Mac** shows available downloads
-and can be combined with **Continue watching** or **Unwatched**.
+and can be combined with **Continue watching** or **Unwatched**. **Watched** shows recordings you have already seen.
 Click a recording to read its programme
 information. Double-click it, choose **Play recording** or press **⌘P** to play
 from the saved position with audio. The player has pause, seeking and mute
 controls. Selecting another recording stops playback and shows its information
-without starting it. Switching to Recordings stops the app's live streams and
-keeps your channel assignments.
+without starting it. Switching to Recordings stops live streams in the main window
+and keeps your channel assignments. Separate TV windows keep playing.
 
 Drag the playhead to find a scene. A preview frame above it shows the scene and its time. Release the playhead to seek there. This also works in full screen.
 
@@ -234,6 +361,16 @@ their place by air date. When playback ends, you can start the next unwatched
 episode. To play it automatically in Series view, turn on the option in
 **Settings → Recordings**. You have five seconds to cancel.
 
+Click the info button next to a series name to open the **Series overview**.
+Choose a season or start the next unwatched episode. You can also see
+scheduled recordings and airings in the next 14 days, record an episode
+or edit its auto timer. **Series overview** is also available from a
+scheduled recording.
+
+When TVHeadend provides season and episode numbers, Tunerfenster flags
+possible gaps up to the highest recorded episode in each season. An
+unnumbered recording may account for a gap.
+
 Server folders appear as expandable groups with recording counts and
 subfolders. Recordings in the storage root or alone in a folder appear directly
 in the list. Hover over a recording to see its path. **Refresh (⌘R)** picks up
@@ -268,15 +405,72 @@ To delete a completed recording, choose **Delete recording** from the **…** me
 confirmation names the recording. Confirming permanently deletes its file and
 entry from TVHeadend. Stop a running recording before deleting it.
 
+### Reception history
+
+Open **Settings → Reception** or **Mode → Reception history** to see signal
+strength, signal-to-noise ratio, bitrate, continuity errors and tuner usage.
+Choose a server, tuner and time range. **Export CSV** saves readings for all
+tuners on that server within the selected period.
+
+While running on your home network, Tunerfenster samples at most once every
+30 seconds and keeps 30 days of readings on this Mac. After the first day,
+it keeps one reading per tuner per half hour, giving priority to readings
+with errors. Two consecutive readings of
+0 Mbit/s on a busy tuner indicate a possible outage. Turn on notifications
+under **Reception**.
+
+Compare the signal-to-noise ratio of two tuners in the same chart. Open
+**Server diagnostics** to see the TVHeadend version, clients, bitrates,
+free space and errors by transponder. If the server omits its uptime, the
+oldest active connection gives a lower bound. You can export the readings
+as JSON without server addresses or usernames.
+
+### Picture, sound and timeshift
+
+Click the sliders in the player to adjust **Picture and sound** for all
+channels or just the current one. Automatic deinterlacing leaves progressive
+video unchanged. You can also select Off, Bob, Yadif or Yadif 2×. Stream
+statistics show the video format, filter and time to first picture.
+You can also adjust the aspect ratio, crop and audio delay. Turning on
+subtitles disables cropping. Changes to hardware or software decoding
+take effect the next time playback starts. The charts track video and
+audio losses for this player. CPU and memory figures
+cover the entire app. The long-term test collects up to 24 hours of readings
+for CSV export. Switching channels or stopping playback ends the test.
+
+Set the network buffer for new streams under **General**. Preloading pauses
+when most tuners are busy. After a disconnect, Tunerfenster tries to resume
+at the same position in the buffer. If the local buffer still contains the
+start of the programme, click the save icon beside **Programme start** to
+save the available portion as a TS file.
+
 ### Controls and preferences
+
+Under **General**, choose your start view, accent colour, text size and logo
+size. You can hide quality labels and reopen extra TV windows at launch with
+their channels, groups, sizes and positions. Restored windows start muted.
+
+In **Settings → General**, choose a **List style** for live TV, recordings,
+series and search. **Automatic** uses smaller rows in short windows and
+narrow lists. **Compact** hides programme images in lists. **Detailed**
+shows images when available. Choose **Card** or **Full width** for the
+**Title picture**.
+
+- **⌥⌘A** fits the window to the video. **⌥⌘I** toggles programme details.
+- **⌘↑ / ⌘↓** change channels. **⌘← / ⌘→** skip ten seconds.
+- **⌥⌘M** toggles mute. **⌘.** stops playback.
+- **⌘+ / ⌘−** zoom the main window. **⌘0** resets it to 100%.
 
 Enlarging a live tile turns on its audio; returning to Mosaic mutes it. You
 can mute it manually or press **M**. If every stream in Mosaic is muted,
 **M** unmutes the first active one.
 
 - **⌘1** opens Mosaic, **⌘2** TV, **⌘3** EPG and **⌘4** Recordings.
-- **↑ / ↓** or the arrow buttons: change channels in the enlarged view, in
-  list order, wrapping at either end.
+- **↑ / ↓** switch to the previous or next channel in the player. Reverse
+  the keys under **Settings → General → Channel switching**. The on-screen
+  buttons and list navigation stay the same.
+- **⌥⌘P** switches between the main TV window and the mini player.
+- **⌘L** returns to live TV while watching with timeshift.
 - **⌘P**: start the selected recording, or pause/resume during playback.
 - Press **Space** to pause or resume a recording or live TV with timeshift
   active. Press **←** or **→** to jump back or forward ten seconds, even
@@ -290,13 +484,33 @@ can mute it manually or press **M**. If every stream in Mosaic is muted,
   also leaves full screen. In the enlarged live view, a second **Esc** returns
   to Mosaic.
 
-In full screen, mouse movement shows playback controls. They hide after three
-seconds of inactivity. Recordings also show the timeline; dragging the playhead
-keeps the controls visible.
+Move the mouse in full screen to show the controls. The left side shows
+what’s playing. Audio, subtitles and picture settings are on the right.
+For recordings and live TV with timeshift enabled, drag the playhead on the
+thin timeline above the controls to seek. The controls hide after three
+seconds of inactivity and stay visible while you drag.
 
 The app saves manual channels, viewing mode and the selected TV tuner for each
-server and account, including across temporary outages. Choose English or
-German for menus, settings and status messages. Choose **Follow system**, **Light** or **Dark** from the **…** menu at the top right.
+server and account, including across temporary outages. Choose English,
+German, French, Dutch, Spanish or Italian for menus, settings and status
+messages. Choose **Follow system**, **Light** or **Dark** from the **…** menu
+at the top right.
+
+Under **General → Manage channels**, create favourites groups, drag channels
+into place or hide them. The duplicates filter compares names without quality
+labels. You can enter numbers such as 12.1 and 12.2 directly. Under **General**,
+save mosaics with channel assignments and column counts or customise keyboard
+shortcuts. Right-click any extra TV window to turn it into a mini-player.
+
+Under **macOS and sync**, enable Spotlight search and pick a channel for the
+**Now and next** widget. The app refreshes the widget schedule while running.
+Shortcuts offers actions for watching a channel, searching and opening the
+guide. To sync preferences, create a file in iCloud Drive on one Mac and
+select it on the other. Set up your servers on each Mac. Use the same
+server address and username on both Macs to match local groups, mosaics
+and channel preferences. The file excludes addresses and sign-in details.
+If both Macs have changes, export your local copy before selecting the
+shared file again.
 
 The title bar shows the installed version. Set the status refresh interval
 from 1 to 60 seconds under **Settings → Reception** or **… → Refresh interval**. The app
@@ -326,7 +540,7 @@ credentials or tuner information to GitHub.
 Tunerfenster reads TVHeadend's status, service, channel and EPG APIs and opens
 HTTP streams with low priority and short-lived playback tickets. In Follow
 mode, a stream stops when the external viewer leaves the channel. TV mode
-stops the other streams. When you change a recording or an auto timer,
+stops the other streams in the main window. When you change a recording or an auto timer,
 Tunerfenster saves the change on the server that owns it.
 
 TVHeadend chooses the physical tuner. A manual channel selection sets the
@@ -361,7 +575,7 @@ In **Settings → Server**, choose **Find on LAN** to see TVHeadend servers adve
 ## Build from source
 
 Build with Xcode or Command Line Tools that include the macOS 26 SDK or later.
-Version 3.4.0 was built with Xcode 27.2.
+Version 3.5.0 was built with Xcode 27.3.
 The DMG scripts require the macOS 27 `diskutil image` commands.
 
 ```bash

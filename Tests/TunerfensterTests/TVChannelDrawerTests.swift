@@ -1,8 +1,123 @@
 import XCTest
 import AppKit
+import SwiftUI
 @testable import Tunerfenster
 
 final class TVChannelDrawerTests: XCTestCase {
+    func testChannelOrderUsesNumericValuesAndNaturalNamesAcrossTheWholeList() {
+        let rows = [
+            Channel(uuid: "a", name: "News 10", number: 2),
+            Channel(uuid: "b", name: "News 2", number: 10),
+            Channel(uuid: "c", name: "arte", number: 2),
+            Channel(uuid: "d", name: "ZDF", number: 2.5),
+            Channel(uuid: "e", name: "Alpha"),
+            Channel(uuid: "f", name: "News 2", number: 0)
+        ].map(TVChannelRow.init)
+        let numbers = TVChannelOrder.number.sorted(rows)
+        let names = TVChannelOrder.name.sorted(rows)
+        XCTAssertEqual(numbers.map(\.id), ["c", "a", "d", "b", "e", "f"])
+        XCTAssertEqual(names.map(\.id), ["e", "c", "b", "f", "a", "d"])
+        XCTAssertEqual(TVChannelRow.matching("news", in: names).map(\.id), ["b", "f", "a"])
+        XCTAssertEqual(names.adjacentChannel("c", 1)?.uuid, "b")
+        for order in [TVChannelOrder.number, .name] {
+            let sorted = order.sorted(rows)
+            let sections = order.sections(sorted, history: ["d"], frequent: ["a"], searching: false)
+            XCTAssertEqual(sections.first.map(\.id), sorted.map(\.id))
+            XCTAssertTrue(sections.others.isEmpty)
+            XCTAssertEqual(sections.heading, order)
+        }
+    }
+
+    func testHistoryOrdersKeepManualOrderAndSeparateOnlyVisibleMatches() {
+        let rows = ["c", "a", "b"].map { TVChannelRow(channel: Channel(uuid: $0, name: $0)) }
+        for order in [TVChannelOrder.recent, .frequent] {
+            let sorted = order.sorted(rows)
+            let groups = order.sections(sorted, history: ["a", "hidden"], frequent: ["b"], searching: false)
+            XCTAssertEqual(groups.first.map(\.id), order == .recent ? ["a"] : ["b"])
+            XCTAssertEqual(groups.others.map(\.id), order == .recent ? ["c", "b"] : ["c", "a"])
+            let search = order.sections(sorted, history: ["a"], frequent: ["b"], searching: true)
+            XCTAssertEqual(search.first.map(\.id), ["c", "a", "b"])
+            XCTAssertNil(search.heading)
+            let empty = order.sections(sorted, history: [], frequent: [], searching: false)
+            XCTAssertEqual(empty.first.map(\.id), ["c", "a", "b"])
+            XCTAssertNil(empty.heading)
+        }
+    }
+
+    @MainActor func testChannelOrderFollowsTheServerAccountAndRestoresTheDefault() throws {
+        let suite = "TVChannelOrder.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SelectionStore(defaults: defaults)
+        let connection = Connection(address: "http://tv.test", username: "one", password: "")
+        var other = connection
+        other.username = "two"
+        let monitor = Monitor(selectionStore: store, preferences: defaults)
+        monitor.loadSelections(for: connection)
+        XCTAssertEqual(monitor.tvChannelOrder, .recent)
+        monitor.setTVChannelOrder(.name)
+        monitor.loadSelections(for: other)
+        XCTAssertEqual(monitor.tvChannelOrder, .recent)
+        monitor.setTVChannelOrder(.number)
+        let reopened = Monitor(selectionStore: store, preferences: defaults)
+        reopened.loadSelections(for: connection)
+        XCTAssertEqual(reopened.tvChannelOrder, .name)
+        reopened.setTVChannelOrder(.recent)
+        reopened.loadSelections(for: other)
+        XCTAssertEqual(reopened.tvChannelOrder, .number)
+        reopened.loadSelections(for: connection)
+        XCTAssertEqual(reopened.tvChannelOrder, .recent)
+    }
+
+    @MainActor func testSwitchingOrderRefreshesTheListAndPreservesGroupsAndHiddenChannels() async throws {
+        let suite = "TVChannelList.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let monitor = Monitor(selectionStore: .init(defaults: defaults), preferences: defaults) { connection in
+            let config = URLSessionConfiguration.ephemeral
+            config.protocolClasses = [ManagementURLProtocol.self]
+            return API(connection: connection, configuration: config)
+        }
+        defer { monitor.shutdown(); ManagementURLProtocol.response = nil }
+        ManagementURLProtocol.response = { request in
+            guard request.url?.path == "/api/channel/grid" else { return Data(#"{"entries":[],"total":0}"#.utf8) }
+            return Data("""
+                {"entries":[{"uuid":"a","name":"Zulu","number":1},
+                            {"uuid":"b","name":"Alpha","number":2},
+                            {"uuid":"c","name":"Bravo","number":3},
+                            {"uuid":"d","name":"Delta","number":4}],"total":4}
+                """.utf8)
+        }
+        monitor.start(initialConnection: .init(address: "https://channels.invalid", username: "test",
+                                               password: UUID().uuidString, remoteAccess: true))
+        for _ in 0..<100 where !monitor.connected { try await Task.sleep(for: .milliseconds(20)) }
+        guard monitor.connected else { return XCTFail("Could not load test channels") }
+        let group = ChannelLibrary.Group(name: "Test", members: ["a", "c", "d"])
+        monitor.saveChannelLibrary(.init(groups: [group], order: ["c", "a", "b"], hidden: ["d"]))
+        XCTAssertEqual(monitor.tvListRows.map(\.id), ["c", "a", "b"])
+        monitor.setTVChannelOrder(.name)
+        XCTAssertEqual(monitor.tvListRows.map(\.id), ["b", "c", "a"])
+        monitor.tvGroup = group.id
+        XCTAssertEqual(monitor.tvListRows.map(\.id), ["c", "a"])
+        monitor.setTVChannelOrder(.number)
+        XCTAssertEqual(monitor.tvListRows.map(\.id), ["a", "c"])
+        monitor.tvGroup = ""
+        XCTAssertEqual(monitor.tvListRows.map(\.id), ["a", "b", "c"])
+        monitor.setTVChannelOrder(.recent)
+        XCTAssertEqual(monitor.tvListRows.map(\.id), ["c", "a", "b"])
+    }
+
+    func testLogoHelpIncludesOnlyKnownQualityWithoutRepeatingChannelSuffix() {
+        XCTAssertEqual(TVChannelRow.logoHelp("2 · ZDF", quality: .hd), "2 · ZDF · HD")
+        XCTAssertEqual(TVChannelRow.logoHelp("RTL", quality: .sd), "RTL · SD")
+        XCTAssertEqual(TVChannelRow.logoHelp("1 · Das Erste HD", quality: .hd), "1 · Das Erste HD")
+        XCTAssertEqual(TVChannelRow.logoHelp("Kultur (hd)", quality: .hd), "Kultur (hd)")
+        XCTAssertEqual(TVChannelRow.logoHelp("Test UHD", quality: .hd), "Test UHD · HD")
+        XCTAssertEqual(TVChannelRow.logoHelp("Test", quality: .fullHD), "Test · FHD")
+        XCTAssertEqual(TVChannelRow.logoHelp("Test", quality: .ultraHD), "Test · UHD")
+        XCTAssertEqual(TVChannelRow.logoHelp("arte", quality: nil), "arte")
+    }
+
     func testDrawerOpensOutsideTheRequestedEdge() throws {
         let display = NSRect(x: -1500, y: 30, width: 1500, height: 850)
         let centered = NSRect(x: -1150, y: 100, width: 800, height: 700)
@@ -79,11 +194,12 @@ final class TVChannelDrawerTests: XCTestCase {
         let suite = "TVChannelDrawerTests.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let drawer = TVChannelDrawer(defaults: defaults)
+        let playback = PlaybackWindow(defaults: defaults)
+        let drawer = playback.channelDrawer
         let monitor = Monitor()
         defer { drawer.close(restoreFocus: false) }
 
-        XCTAssertTrue(drawer.open(attachedTo: parent, on: .right, monitor: monitor, serverID: "test"))
+        XCTAssertTrue(drawer.open(attachedTo: parent, on: .right, playbackWindow: playback, monitor: monitor, serverID: "test"))
         let child = try XCTUnwrap(parent.childWindows?.first)
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(parent.frame, frame)
@@ -113,7 +229,7 @@ final class TVChannelDrawerTests: XCTestCase {
         XCTAssertFalse(drawer.isOpen)
         XCTAssertTrue(parent.childWindows?.isEmpty ?? true)
 
-        XCTAssertTrue(drawer.open(attachedTo: parent, on: .left, monitor: monitor, serverID: "test"))
+        XCTAssertTrue(drawer.open(attachedTo: parent, on: .left, playbackWindow: playback, monitor: monitor, serverID: "test"))
         let leftChild = try XCTUnwrap(parent.childWindows?.first)
         XCTAssertEqual(leftChild.frame.maxX, moved.minX, accuracy: 1)
         XCTAssertEqual(drawer.side, .left)
@@ -121,7 +237,7 @@ final class TVChannelDrawerTests: XCTestCase {
         drawer.close(restoreFocus: false)
         XCTAssertTrue(parent.childWindows?.isEmpty ?? true)
 
-        XCTAssertTrue(drawer.open(attachedTo: parent, on: .right, monitor: monitor, serverID: "test"))
+        XCTAssertTrue(drawer.open(attachedTo: parent, on: .right, playbackWindow: playback, monitor: monitor, serverID: "test"))
         let rightChild = try XCTUnwrap(parent.childWindows?.first)
         XCTAssertEqual(parent.frame, moved.offsetBy(dx: -188, dy: 0))
         XCTAssertEqual(rightChild.frame.minX, parent.frame.maxX, accuracy: 1)
@@ -129,7 +245,7 @@ final class TVChannelDrawerTests: XCTestCase {
         XCTAssertEqual(parent.frame, moved)
         XCTAssertTrue(parent.childWindows?.isEmpty ?? true)
 
-        XCTAssertTrue(drawer.open(attachedTo: parent, on: .right, monitor: monitor, serverID: "test"))
+        XCTAssertTrue(drawer.open(attachedTo: parent, on: .right, playbackWindow: playback, monitor: monitor, serverID: "test"))
         let manualPosition = parent.frame.offsetBy(dx: -25, dy: 5)
         parent.setFrame(manualPosition, display: false)
         drawer.close(restoreFocus: false)
@@ -164,7 +280,23 @@ final class TVChannelDrawerTests: XCTestCase {
         playback.setChannelDrawerContext(context)
         XCTAssertEqual(playback.channelDrawer.side, .left)
 
-        playback.channelDrawer.dismiss()
+        let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: parent.windowNumber, context: nil, characters: "\u{1B}",
+            charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53))
+        playback.panelOpened()
+        XCTAssertNotNil(playback.handle(escape, keyWindow: parent))
+        XCTAssertTrue(playback.channelDrawer.isOpen)
+        var showing = true
+        let guide = UUID()
+        playback.panelOpened(id: guide, presentation: Binding(get: { showing }, set: { showing = $0 }))
+        XCTAssertNil(playback.handle(escape, keyWindow: parent))
+        XCTAssertFalse(showing)
+        XCTAssertTrue(playback.channelDrawer.isOpen)
+        playback.panelClosed(id: guide)
+        XCTAssertNotNil(playback.handle(escape, keyWindow: parent))
+        playback.panelClosed()
+        XCTAssertNil(playback.handle(escape, keyWindow: parent))
+        XCTAssertFalse(playback.channelDrawer.isOpen)
         XCTAssertTrue(playback.openChannelDrawer(on: .right, takeFocus: false))
         playback.detach()
         let reopened = PlaybackWindow(defaults: defaults)

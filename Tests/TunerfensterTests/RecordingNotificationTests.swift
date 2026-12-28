@@ -80,7 +80,7 @@ final class RecordingNotificationTests: XCTestCase {
         center.authorizationError = nil
         for kind in RecordingNotice.allCases { try await service.setEnabled(kind, to: true) }
         try await service.setEnabled(.started, to: false)
-        XCTAssertEqual(RecordingNotifications(defaults: defaults, center: center).enabled, [.completed, .error])
+        XCTAssertEqual(RecordingNotifications(defaults: defaults, center: center).enabled, [.completed, .error, .conflict])
 
         let source = RecordingServerSource(id: "one", name: "Home", api: nil, localScope: "account")
         let other = RecordingServerSource(id: "two", name: "Office", api: nil, localScope: "account")

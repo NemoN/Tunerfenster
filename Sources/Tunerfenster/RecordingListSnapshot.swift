@@ -16,11 +16,7 @@ final class RecordingListCatalogue {
         let folders = RecordingFolderTree(items: items, storageRoots: storageRoots)
         let tree = folders.flatteningSingleRecordingFolders()
         self.tree = tree
-        var folderNames = [String: String]()
-        func collect(_ folders: [RecordingFolder]) {
-            for folder in folders { folderNames[folder.id] = folder.name; collect(folder.folders) }
-        }
-        collect(folders.folders)
+        let folderNames = folders.folderNames
         let rows = Dictionary(uniqueKeysWithValues: items.map { item in
             (item.id, RecordingListRow(item: item, folder: tree.paths[item.id],
                                       ancestors: (tree.ancestors[item.id] ?? []).compactMap { folderNames[$0] },

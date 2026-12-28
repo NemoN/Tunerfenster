@@ -4,10 +4,10 @@ import SwiftUI
 enum ChannelNumberMatch: Equatable {
     case channel(Channel), unavailable, ambiguous
 
-    static func find(_ number: Int, in channels: [Channel], playable: (Channel) -> Bool) -> Self {
+    static func find(_ number: Double, in channels: [Channel], playable: (Channel) -> Bool) -> Self {
         var match: Channel?
         for channel in channels where channel.enabled != false &&
-            channel.number.flatMap(Int.init(exactly:)) == number && playable(channel) {
+            channel.number == number && playable(channel) {
             if match != nil { return .ambiguous }
             match = channel
         }
@@ -32,6 +32,10 @@ final class ChannelNumberEntry: ObservableObject {
     }
 
     func handle(_ event: NSEvent, select: @escaping (Int) -> ChannelNumberMatch?) -> Bool {
+        handleChannel(event) { number in Int(exactly: number).map(select) ?? .unavailable }
+    }
+
+    func handleChannel(_ event: NSEvent, select: @escaping (Double) -> ChannelNumberMatch?) -> Bool {
         if !digits.isEmpty {
             switch event.keyCode {
             case 36, 76: // Return or keypad Enter
@@ -43,14 +47,16 @@ final class ChannelNumberEntry: ObservableObject {
             default: break
             }
         }
-        guard let key = event.charactersIgnoringModifiers, key.utf8.count == 1,
-              let digit = key.utf8.first, (48...57).contains(digit),
-              !(digits.isEmpty && key == "0") else {
+        let key = event.charactersIgnoringModifiers ?? ""
+        let separator = key == "." || key == ","
+        let digit = key.utf8.count == 1 && key.utf8.first.map { (48...57).contains($0) } == true
+        guard (digit && !(digits.isEmpty && key == "0")) ||
+                (separator && !digits.isEmpty && !digits.contains(".")) else {
             cancel()
             return false
         }
-        guard !event.isARepeat else { return true }
-        digits += key
+        guard !event.isARepeat, digits.count < 16 else { return true }
+        digits += separator ? "." : key
         label = digits
         timer?.cancel()
         timer = Task { [weak self, delay] in
@@ -60,11 +66,11 @@ final class ChannelNumberEntry: ObservableObject {
         return true
     }
 
-    private func submit(_ select: (Int) -> ChannelNumberMatch?) {
+    private func submit(_ select: (Double) -> ChannelNumberMatch?) {
         let input = digits
         cancel()
         let result: ChannelNumberMatch?
-        if let number = Int(input) { result = select(number) }
+        if !input.hasSuffix("."), let number = Double(input), number.isFinite { result = select(number) }
         else { result = .unavailable }
         switch result {
         case .unavailable: label = L10n.text("channelNumberUnavailable", input)
@@ -86,7 +92,8 @@ struct ChannelNumberBadge: View {
             Text(verbatim: label)
                 .font(.headline.monospacedDigit())
                 .padding(.horizontal, 12).padding(.vertical, 7)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                .foregroundStyle(.white)
+                .background { VideoBackdrop().clipShape(RoundedRectangle(cornerRadius: 8)) }
                 .padding(10)
                 .allowsHitTesting(false)
         }

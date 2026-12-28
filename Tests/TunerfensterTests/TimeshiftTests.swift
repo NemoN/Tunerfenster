@@ -129,6 +129,69 @@ final class TimeshiftTests: XCTestCase {
         XCTAssertEqual(read(original, count: 8), Array(4...11))
     }
 
+    private func transportPacket(_ value: UInt8) -> Data {
+        Data([0x47]) + Data(repeating: value, count: 187)
+    }
+
+    func testPreviewReadsAcrossWrapStopsAtOriginalEdgeAndLeavesPlaybackAlone() throws {
+        let buffer = try XCTUnwrap(TimeshiftBuffer(capacity: 6 * 188))
+        for i in 0...7 { buffer.append(transportPacket(UInt8(i)), at: Double(i)) }
+        let live = buffer.reader(at: 7)
+        let preview = try XCTUnwrap(buffer.previewReader(at: 7))
+        buffer.append(transportPacket(8), at: 8)
+        XCTAssertEqual(read(preview, count: 6 * 188), Array(transportPacket(5) + transportPacket(6) + transportPacket(7)))
+        XCTAssertTrue(read(preview, count: 188).isEmpty)
+        XCTAssertEqual(read(live, count: 2 * 188), Array(transportPacket(7) + transportPacket(8)))
+        XCTAssertEqual(buffer.range, 3...8)
+    }
+
+    func testPreviewRejectsExpiredAndUnsupportedDataAndDoesNotFollowTheWriter() throws {
+        let buffer = try XCTUnwrap(TimeshiftBuffer(capacity: 3 * 188))
+        XCTAssertNil(buffer.previewReader(at: 0))
+        for i in 0...2 { buffer.append(transportPacket(UInt8(i)), at: Double(i)) }
+        let reader = try XCTUnwrap(buffer.previewReader(at: 0))
+        buffer.append(transportPacket(3), at: 3)
+        var byte: UInt8 = 0
+        XCTAssertEqual(reader.read(into: &byte, count: 1), -1)
+        XCTAssertNil(buffer.previewReader(at: 0))
+        XCTAssertNil(buffer.previewReader(at: 4))
+        XCTAssertNil(buffer.previewReader(at: .nan))
+        let sequential = try XCTUnwrap(TimeshiftBuffer(capacity: 600))
+        sequential.append(Data(repeating: 1, count: 600), at: 1)
+        XCTAssertNil(sequential.previewReader(at: 1))
+    }
+
+    func testServerPreviewUsesOnlyNearbyVideoKeyframesAndNeverChangesLiveMux() throws {
+        var live = try XCTUnwrap(HTSPTransportStream(["streams": .list([
+            .map(["type": .string("H264"), "index": .integer(1)]),
+            .map(["type": .string("AAC"), "index": .integer(2)])
+        ])]))
+        let cache = HTSPPreviewCache(byteLimit: 10)
+        var frame: [String: HTSPValue] = ["stream": .integer(1), "frametype": .integer(80),
+                                         "pts": .integer(90_000), "payload": .binary(Data(repeating: 5, count: 8))]
+        cache.capture(frame, mux: live, at: 0)
+        XCTAssertNil(cache.reader(at: 0))
+        frame["frametype"] = .integer(73)
+        frame["stream"] = .integer(2)
+        cache.capture(frame, mux: live, at: 0)
+        XCTAssertNil(cache.reader(at: 0))
+        frame["stream"] = .integer(1)
+        var reference = live
+        cache.capture(frame, mux: live, at: 1)
+        let preview = try XCTUnwrap(cache.reader(at: 1.5))
+        var bytes = [UInt8](repeating: 0, count: 564)
+        XCTAssertEqual(preview.read(into: &bytes, count: 564), 564)
+        XCTAssertEqual([bytes[0], bytes[188], bytes[376]], [0x47, 0x47, 0x47])
+        XCTAssertEqual(Array(bytes.suffix(8)), Array(repeating: 5, count: 8))
+        XCTAssertEqual(live.packet(frame), reference.packet(frame))
+        XCTAssertNil(cache.reader(at: 5))
+        cache.capture(frame, mux: live, at: 9)
+        XCTAssertNil(cache.reader(at: 1))
+        XCTAssertNotNil(cache.reader(at: 9))
+        preview.cancel()
+        XCTAssertEqual(preview.read(into: &bytes, count: 564), -1)
+    }
+
     func testPauseBeyondHistoryResumesFromOldestAvailableData() throws {
         let buffer = try XCTUnwrap(TimeshiftBuffer(capacity: 12, duration: 2))
         buffer.append(Data([1, 2]), at: 1)

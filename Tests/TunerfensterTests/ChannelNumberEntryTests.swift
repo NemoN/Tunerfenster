@@ -11,6 +11,21 @@ final class ChannelNumberEntryTests: XCTestCase {
                          isARepeat: repeated, keyCode: code)!
     }
 
+    func testSubchannelAcceptsBothDecimalKeysAndWaitsForEnter() {
+        let entry = ChannelNumberEntry(delay: .seconds(1))
+        var selections = [Double]()
+        func select(_ number: Double) -> ChannelNumberMatch? { selections.append(number); return nil }
+        for separator in [",", "."] {
+            for digit in ["1", "2", separator, "5"] {
+                XCTAssertTrue(entry.handleChannel(key(digit, modifiers: .numericPad), select: select))
+            }
+            XCTAssertEqual(entry.label, "12.5")
+            XCTAssertTrue(entry.handleChannel(key("\u{3}", code: 76), select: select))
+            XCTAssertNil(entry.label)
+        }
+        XCTAssertEqual(selections, [12.5, 12.5])
+    }
+
     func testTimeoutTunesOnlyTheWholeNumber() async throws {
         let entry = ChannelNumberEntry(delay: .milliseconds(50))
         var selections = [Int]()

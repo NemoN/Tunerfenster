@@ -4,7 +4,7 @@ struct ServerConnectionTools: View {
     @Binding var draft: Connection
     @State private var browsing = false
     @State private var request: UUID?
-    @State private var success = false
+    @State private var checks = [ServiceCheck: Bool]()
     @State private var error: AppError?
 
     var body: some View {
@@ -23,25 +23,71 @@ struct ServerConnectionTools: View {
                     .disabled(!draft.isValid || request != nil)
                 if request != nil { ProgressView().controlSize(.small) }
             }
-            if success { Label(L10n.text("serverTestSuccess"), systemImage: "checkmark.circle") }
+            ForEach(ServiceCheck.allCases, id: \.self) { check in
+                if let ok = checks[check] {
+                    Label(L10n.text("check_" + check.rawValue),
+                          systemImage: ok ? "checkmark.circle.fill" : "exclamationmark.triangle")
+                        .foregroundStyle(ok ? Color.primary : ThemeColors.warning)
+                }
+            }
+            if !draft.isRemote, let endpoint = try? CommercialPreferences.shared.endpoint(for: draft) {
+                Text(L10n.text("checkHTSPEndpoint", endpoint.host, String(endpoint.port)))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if let error { Text(error.localizedDescription).foregroundStyle(ThemeColors.warning) }
         }
-        .onChange(of: draft) { _, _ in request = nil; success = false; error = nil }
+        .onChange(of: draft) { _, _ in request = nil; checks = [:]; error = nil }
         .task(id: request) {
             guard let id = request else { return }
-            success = false; error = nil
+            checks = [:]
+            error = nil
             let connection = draft
             let api = API(connection: connection)
             defer { api.close() }
-            do {
-                try await api.testChannelAccess()
+            for check in ServiceCheck.available(for: connection) {
                 guard !Task.isCancelled, request == id, connection == draft else { return }
-                success = true
-            } catch {
-                guard !Task.isCancelled, request == id, connection == draft else { return }
-                self.error = AppError.wrapping(error)
+                do {
+                    try await check.run(api)
+                    guard request == id else { return }
+                    checks[check] = true
+                } catch {
+                    guard request == id else { return }
+                    checks[check] = false
+                    if self.error == nil { self.error = AppError.wrapping(error) }
+                }
             }
-            request = nil
+            if request == id { request = nil }
+        }
+    }
+}
+
+enum ServiceCheck: String, CaseIterable {
+    case http, guide, htsp, dvr
+
+    static func available(for connection: Connection) -> [Self] {
+        connection.isRemote ? [.http, .guide] : allCases
+    }
+
+    @MainActor func run(_ api: API) async throws {
+        switch self {
+        case .http: try await api.testChannelAccess()
+        case .guide:
+            let _: GridResponse<Programme> = try await api.read("epg/events/grid",
+                query: [.init(name: "limit", value: "1"), .init(name: "mode", value: "now")], timeout: 5)
+        case .htsp:
+            let endpoint = try CommercialPreferences.shared.endpoint(for: api.connection)
+            let socket = HTSPSocket(endpoint: endpoint, streaming: true)
+            let timeout = DispatchWorkItem { socket.cancel() }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: timeout)
+            defer { timeout.cancel(); socket.cancel() }
+            socket.start()
+            try await withTaskCancellationHandler {
+                try await socket.authenticate(api.connection, recorder: false)
+            } onCancel: { socket.cancel() }
+        case .dvr:
+            guard try await api.recordingProfiles().contains(where: \.usable) else {
+                throw AppError.message("checkNoProfile")
+            }
         }
     }
 }
@@ -56,7 +102,7 @@ extension API {
     }
 }
 
-private struct ServerDiscoverySheet: View {
+struct ServerDiscoverySheet: View {
     let select: (String) -> Void
     @StateObject private var discovery = ServerDiscovery()
     @State private var searching = true
@@ -86,9 +132,10 @@ private struct ServerDiscoverySheet: View {
                 Button(L10n.text("bonjourSearchAgain")) { attempt = UUID() }
                 Spacer()
                 Button(L10n.text("close")) { dismiss() }.keyboardShortcut(.cancelAction)
-            }
+            }.buttonStyle(WorkspaceButtonStyle(compact: true))
         }
         .padding(18).frame(width: 440, height: 265)
+        .background(Color(nsColor: WorkspacePalette.panel))
         .task(id: attempt) {
             discovery.start(); searching = true
             do { try await Task.sleep(for: .seconds(8)) } catch { return }

@@ -4,7 +4,16 @@ struct ProgrammeGuideView: View {
     @ObservedObject private var language = LanguageStore.shared
     @AppStorage(ClockFormat.preferenceKey) private var clockFormat = ClockFormat.twentyFourHour
     @AppStorage("guideTimelineZoomV2") private var guideZoom = 1.0
+    @AppStorage("guideCompactRows") private var compactRows = false
+    private struct PreviewRequest: Identifiable {
+        let event: Programme
+        let channel: String
+        let api: API?
+        var id: Int { event.id }
+    }
+    @State private var preview: PreviewRequest?
     @ObservedObject var monitor: Monitor
+    @ObservedObject var session: GuideSession
     @StateObject private var model = ProgrammeGuideModel()
     var refreshTrigger: UUID = UUID()
     var guideServerID: String
@@ -15,13 +24,13 @@ struct ProgrammeGuideView: View {
     var hasLiveStream = false
     var playChannel: (Channel) -> Void = { _ in }
     var liveTile: AnyView? = nil
-    @State private var day = Calendar.current.startOfDay(for: Date())
-    @State private var lastObservedDay = Calendar.current.startOfDay(for: Date())
-    @State private var channel = ""
-    @State private var tag = ""
-    @State private var search = ""
-    @State private var nowOnly = false
-    @State private var selectedID: Int?
+    private var day: Date { get { session.day } nonmutating set { session.day = newValue } }
+    private var lastObservedDay: Date { get { session.lastObservedDay } nonmutating set { session.lastObservedDay = newValue } }
+    private var channel: String { get { session.channel } nonmutating set { session.channel = newValue } }
+    private var tag: String { get { session.tag } nonmutating set { session.tag = newValue } }
+    private var search: String { get { session.search } nonmutating set { session.search = newValue } }
+    private var nowOnly: Bool { get { session.nowOnly } nonmutating set { session.nowOnly = newValue } }
+    private var selectedID: Int? { get { session.selectedID } nonmutating set { session.selectedID = newValue } }
     @State private var liveProgramme: GuideSelectedProgramme?
     @State private var liveSelected = false
     @State private var followsLiveProgramme = false
@@ -32,30 +41,43 @@ struct ProgrammeGuideView: View {
     @State private var cancellation: Cancellation?
     @State private var confirmingCancellation = false
     @State private var showsAlternativeAirings = false
-    @State private var filterError: String?
+    @State private var filterError: AppError?
     @State private var refreshID = UUID()
-    @State private var navigation = GuideNavigation(target: Date(), isToday: true)
+    private var navigation: GuideNavigation { get { session.navigation } nonmutating set { session.navigation = newValue } }
 
-    private var query: GuideQuery { GuideQuery(day: day, channel: channel, tag: tag, title: search, nowOnly: nowOnly) }
+    private var groups: [GuideTag] { monitor.channelLibrary.tags + model.tags }
+
+    private var visibleChannels: [Channel] {
+        let catalog = model.channels.isEmpty ? monitor.channels : model.channels
+        let rows = catalog.map(TVChannelRow.init)
+        return monitor.channelLibrary.sorted(rows, group: tag).map(\.channel)
+    }
+
+    private var query: GuideQuery {
+        let library = monitor.channelLibrary
+        let restricted = tag.hasPrefix("local-") || !library.hidden.isEmpty || library.preferHD
+        return GuideQuery(day: day, channel: channel, tag: tag, title: search, nowOnly: nowOnly,
+                          localChannels: restricted ? Set(visibleChannels.map(\.uuid)) : nil)
+    }
     private var selected: GuideSelectedProgramme? {
         GuideSelectedProgramme.resolve(selectedID: selectedID, live: liveProgramme, liveSelected: liveSelected,
                                        guideServerID: guideServerID, events: model.events, channelNames: channelNames)
     }
     private var channelNames: [String: String] { Dictionary(model.channels.map { ($0.uuid, $0.name) }, uniquingKeysWith: { first, _ in first }) }
-    private var timeline: GuideTimeline { model.timeline(for: nowOnly ? Date() : day) }
+    private var timeline: GuideTimeline { model.timeline(for: nowOnly ? Date() : day).sorted(by: monitor.channelLibrary) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             WorkspaceHeaderRow(spacing: compact ? 7 : 10) {
-                WorkspaceSearch(title: L10n.text("guideSearch"), text: $search)
+                WorkspaceSearch(title: L10n.text("guideSearch"), text: $session.search)
                 channelPicker
-                ChannelGroupFilters(tags: model.tags, group: groupBinding, compact: compact, groupIconOnly: iconFilters)
+                ChannelGroupFilters(tags: groups, group: groupBinding, compact: compact, groupIconOnly: iconFilters)
                 Spacer(minLength: 2)
                 refreshAndCount
             }
             dateControls
             VStack(alignment: .leading, spacing: 9) {
-                if let filterError { Text(filterError).foregroundStyle(.secondary).font(.caption) }
+                if let filterError { Text(filterError.localizedDescription).foregroundStyle(.secondary).font(.caption) }
                 if let error = model.error {
                     Label(error.localizedDescription, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(ThemeColors.warning)
@@ -68,12 +90,18 @@ struct ProgrammeGuideView: View {
             .padding(.top, 8)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .sheet(item: $preview) { request in
+            GuideQuickLook(event: request.event, channelName: request.channel, clockFormat: clockFormat, api: request.api)
+        }
         .confirmationDialog(L10n.text("cancelPlannedConfirm"), isPresented: $confirmingCancellation, presenting: cancellation) { request in
             Button(L10n.text("cancelPlannedAction"), role: .destructive) {
                 Task { await changeSchedule(request.selection, api: request.api, cancel: true) }
             }
             Button(L10n.text("cancel"), role: .cancel) {}
         } message: { request in Text(request.selection.event.title ?? L10n.text("programmeUntitled")) }
+        .onAppear {
+            if !Calendar.current.isDateInToday(lastObservedDay) { updateClock(afterWake: false) }
+        }
         .onChange(of: refreshTrigger) { _, _ in refreshGuide() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
             updateClock(afterWake: true)
@@ -104,6 +132,7 @@ struct ProgrammeGuideView: View {
                 followsLiveProgramme = false
                 return
             }
+            guard !session.manualSelection else { return }
             followsLiveProgramme = true
             guard stream.monitor.connected, let api = stream.monitor.programmeAPI else { return }
             while !Task.isCancelled && followsLiveProgramme {
@@ -132,18 +161,25 @@ struct ProgrammeGuideView: View {
             do {
                 try await model.loadFilters(api: api)
                 guard !Task.isCancelled else { return }
-                tag = GuideGroupPreferences.selected(serverID: guideServerID, tags: model.tags)
+                tag = GuideGroupPreferences.selected(serverID: guideServerID, tags: groups)
                 filterError = nil
+            } catch {
+                guard !Task.isCancelled else { return }
+                filterError = error is URLError ? .message("managementDisconnected") : .wrapping(error)
             }
-            catch { filterError = error.localizedDescription }
+        }
+        .onChange(of: monitor.channelLibrary) { _, _ in
+            if tag.hasPrefix("local-") && !groups.contains(where: { $0.key == tag }) { tag = "" }
+            if !channel.isEmpty && !visibleChannels.contains(where: { $0.uuid == channel }) { channel = "" }
+            refreshID = UUID()
         }
         .task(id: "\(guideServerID)|\(monitor.connection.address)|\(monitor.connection.username)|\(monitor.connected)|\(language.language.rawValue)|\(query.day.timeIntervalSince1970)|\(query.channel)|\(query.tag)|\(query.title)|\(query.nowOnly)|\(refreshID)") {
             do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
             guard monitor.connected, let api = monitor.programmeAPI else { return }
             repeat {
                 await model.load(api: api, query: query, language: language.language,
-                                 identity: guideServerID + "|" + monitor.connection.address + "|" + monitor.connection.username,
-                                 refreshID: refreshID)
+                                 identity: guideServerID + "|" + String(monitor.channelIconRevision) + "|" + monitor.connection.address + "|" + monitor.connection.username,
+                                 refreshID: refreshID, archive: .shared)
                 if !Task.isCancelled {
                     let reminders = ProgrammeReminders.shared
                     for reminder in reminders.saved.values where reminder.serverID == guideServerID {
@@ -160,10 +196,14 @@ struct ProgrammeGuideView: View {
 
     private var timelinePanel: some View {
         GuideAppKitTimelineView(timeline: timeline, monitor: monitor, selectedID: Binding(
-            get: { selectedID }, set: { selectedID = $0; liveSelected = false; followsLiveProgramme = false }),
+            get: { selectedID }, set: { selectedID = $0; liveSelected = false; followsLiveProgramme = false; session.manualSelection = true }),
             dataReady: model.loadedQuery == query && model.completedRefreshID == refreshID && !model.loading,
             navigation: navigation, hasLiveStream: hasLiveStream,
-            recordingIndex: model.recordingIndex, zoomScale: guideZoom, playChannel: playChannel).guidePanel()
+            recordingIndex: model.recordingIndex, zoomScale: guideZoom, playChannel: playChannel,
+            compactRows: compactRows, preview: { event in
+                preview = PreviewRequest(event: event, channel: channelNames[event.channelUuid] ?? event.channelName ?? "",
+                                         api: monitor.connected ? monitor.programmeAPI : nil)
+            }).guidePanel()
     }
 
     private var programmeDetails: some View {
@@ -186,8 +226,19 @@ struct ProgrammeGuideView: View {
                             } else { Text(selection.channelName).font(.headline) }
                             Spacer()
                             if current { LiveIndicator() }
+                            Button {
+                                preview = PreviewRequest(event: event, channel: selection.channelName,
+                                                         api: sourceMonitor?.connected == true ? sourceMonitor?.programmeAPI : nil)
+                            } label: { Image(systemName: "eye") }
+                                .buttonStyle(.borderless)
+                                .help(L10n.text("guidePreviewHelp"))
+                                .accessibilityLabel(L10n.text("guidePreview"))
+                                .accessibilityIdentifier("guidePreview")
                         }
-                        ProgrammeSummary(event: event, clockFormat: clockFormat, showsDate: !current)
+                        ProgrammeHeading(api: sourceMonitor?.connected == true ? sourceMonitor?.programmeAPI : nil,
+                                         references: event.imageReferences) {
+                            ProgrammeSummary(event: event, clockFormat: clockFormat, showsDate: !current)
+                        }
                         if current, sourceMonitor != nil {
                             ProgrammeProgressLine(event: event, date: context.date)
                         }
@@ -203,6 +254,13 @@ struct ProgrammeGuideView: View {
                                                    }) { actions }
                                 .id(ObjectIdentifier(api))
                             RecordingDiskSpaceView(api: api)
+                            if event.stopDate > context.date && !event.hasRecording {
+                                GuideConflictWarning(event: event, api: api, monitor: sourceMonitor, refresh: refreshID)
+                                    .id(ObjectIdentifier(api))
+                            }
+                            GuideLibraryView(event: event, api: api, library: sourceMonitor.recordings, refreshID: refreshID)
+                                .id(ObjectIdentifier(api))
+                                .id(language.language)
                         } else {
                             GuideFilterLayout { actions }
                         }
@@ -217,7 +275,7 @@ struct ProgrammeGuideView: View {
                         }
                         if let error = model.actionError { Text(error.localizedDescription).foregroundStyle(ThemeColors.warning) }
                         ProgrammeArtwork(api: sourceMonitor?.connected == true ? sourceMonitor?.programmeAPI : nil,
-                                         references: event.imageReferences, detail: event.details)
+                                         references: event.imageReferences, detail: event.details, hasHeading: true)
                         if selection.serverID == guideServerID,
                            let next = timeline.rows.first(where: { $0.id == event.channelUuid })?.events.first(where: { $0.start >= event.stop }) {
                             Divider()
@@ -347,7 +405,7 @@ struct ProgrammeGuideView: View {
     @State private var choosingDate = false
 
     private var dateControls: some View {
-        WorkspaceHeaderRow(spacing: 6) {
+        WorkspaceHeaderRow(spacing: 6, tight: iconFilters) {
             Button { changeDay(by: -1) } label: { Image(systemName: "chevron.left") }
                 .accessibilityLabel(L10n.text("guidePreviousDay"))
             ViewThatFits(in: .horizontal) {
@@ -373,14 +431,24 @@ struct ProgrammeGuideView: View {
                 }
             Divider().frame(height: 23)
             Button { navigate(to: Date()) } label: { Label(L10n.text("jumpNow"), systemImage: "clock") }
-                .buttonStyle(WorkspaceButtonStyle(prominent: true))
-                .contextMenu { Toggle(L10n.text("guideNow"), isOn: $nowOnly) }
+                .buttonStyle(WorkspaceButtonStyle(prominent: true, tight: iconFilters))
+                .fixedSize()
+                .contextMenu { Toggle(L10n.text("guideNow"), isOn: $session.nowOnly) }
             let evening = Calendar.current.date(bySettingHour: 20, minute: 15, second: 0, of: day) ?? day
             Button {
                 nowOnly = false
                 navigation = GuideNavigation(target: evening, isToday: false)
-            } label: { Label(L10n.time(evening, seconds: false, format: clockFormat), systemImage: "clock") }
+            } label: {
+                let time = L10n.time(evening, seconds: false, format: clockFormat)
+                if iconFilters { Text(time) } else { Label(time, systemImage: "clock") }
+            }.fixedSize()
             Spacer(minLength: 4)
+            Button { compactRows.toggle() } label: {
+                Image(systemName: compactRows ? "rectangle.grid.1x2" : "rectangle.grid.1x3")
+            }
+            .help(L10n.text(compactRows ? "guideStandardRows" : "guideCompactRows"))
+            .accessibilityLabel(L10n.text(compactRows ? "guideStandardRows" : "guideCompactRows"))
+            .accessibilityIdentifier("guideRowHeight")
             HStack(spacing: 0) {
                 zoomButton(direction: -1)
                 Divider().frame(height: 19)
@@ -452,9 +520,9 @@ struct ProgrammeGuideView: View {
     private var channelPicker: some View {
         WorkspaceMenu(title: model.channels.first(where: { $0.uuid == channel })?.name ?? L10n.text("guideAllChannels"),
                       symbol: "tv", iconOnly: iconFilters) {
-            Picker(L10n.text("guideChannel"), selection: $channel) {
+            Picker(L10n.text("guideChannel"), selection: $session.channel) {
                 Text(L10n.text("guideAllChannels")).tag("")
-                ForEach(model.channels, id: \.uuid) { item in Text(item.name).tag(item.uuid) }
+                ForEach(visibleChannels, id: \.uuid) { item in Text(item.name).tag(item.uuid) }
             }.pickerStyle(.inline)
         }.frame(minWidth: iconFilters ? nil : 90, idealWidth: iconFilters ? nil : 170,
                 maxWidth: iconFilters ? nil : 200)
@@ -465,16 +533,13 @@ struct ProgrammeGuideView: View {
     }
 
     private func refreshGuide() {
-        if Calendar.current.isDateInToday(day) {
-            navigation = GuideNavigation(target: day, isToday: true)
-        }
         refreshID = UUID()
     }
 
     private var refreshAndCount: some View {
         HStack(spacing: 8) {
             if model.loading { ProgressView().controlSize(.small) }
-            WorkspaceCount(title: L10n.text("guideCount", String(model.eventCount(for: query))))
+            WorkspaceCount(title: L10n.count(model.eventCount(for: query), one: "guideCountOne", many: "guideCount"))
             WorkspaceRefreshButton(action: refreshGuide)
         }
     }

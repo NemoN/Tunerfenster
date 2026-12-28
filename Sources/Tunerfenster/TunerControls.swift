@@ -52,7 +52,7 @@ struct ChannelSelectionView: View {
                     } else {
                         Label(L10n.text("automaticFollow"), systemImage: monitor.savedManual[tuner.id] == nil ? "checkmark.circle.fill" : "arrow.triangle.2.circlepath")
                     }
-                }.controlSize(.large)
+                }.buttonStyle(WorkspaceButtonStyle())
             }
             if !monitor.connection.isRemote {
                 Text(L10n.text("manualRoutingNote")).font(.callout).foregroundStyle(.secondary)
@@ -78,7 +78,11 @@ struct ChannelSelectionView: View {
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ChannelChoiceList(items: items, selectedID: $selectedID, currentID: currentID,
-                                  revealID: revealID, switchMHz: switchMHz, activate: switchChannel)
+                                  revealID: revealID, switchMHz: switchMHz, activate: switchChannel,
+                                  openWindow: { item in
+                                      close()
+                                      monitor.tvWindows?.open(monitor, preview: item.preview)
+                                  })
             }
             HStack {
                 Spacer()
@@ -86,10 +90,12 @@ struct ChannelSelectionView: View {
                     guard let item = items.first(where: { $0.id == selectedID }) else { return }
                     switchChannel(item)
                 }.keyboardShortcut(.defaultAction)
+                    .buttonStyle(WorkspaceButtonStyle(prominent: true))
                     .disabled(!items.contains { $0.id == selectedID })
             }
             Text(L10n.text("manualSessionNote")).font(.caption).foregroundStyle(.secondary)
         }.padding(18).frame(width: 440, height: 510)
+            .background(Color(nsColor: WorkspacePalette.panel))
             .playbackPanel()
             .onAppear { restoreCurrentChannel() }
             .onChange(of: monitor.choices.map(\.id)) { _, _ in
@@ -149,7 +155,9 @@ struct ReceptionDetailsView: View {
             }
             Text(L10n.text("bandCalculation", Multiplex.number(switchMHz))).font(.caption).foregroundStyle(.secondary)
             if let warning = monitor.receptionWarning { Text(warning.localizedDescription).font(.caption).foregroundStyle(ThemeColors.warning) }
-        }.padding(18).frame(width: 380).playbackPanel()
+        }.padding(18).frame(width: 380)
+            .background(Color(nsColor: WorkspacePalette.panel))
+            .playbackPanel()
     }
 
     private var sourceNames: String {

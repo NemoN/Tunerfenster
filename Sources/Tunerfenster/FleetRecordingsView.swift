@@ -6,6 +6,7 @@ struct RecordingServerSource: Sendable {
     let api: API?
     var localScope: String? = nil
     var timeZone: TimeZone = .autoupdatingCurrent
+    var reception = PlanReception()
 }
 
 @MainActor
@@ -17,10 +18,10 @@ final class FleetRecordingCatalogue: ObservableObject {
         let items: [SavedRecording]
         let roots: [RecordingStorage]
         let remoteIDs: Set<String>
-        let error: String?
+        let error: AppError?
         private let cache = RecordingListCache()
 
-        init(id: String, name: String, remote: [SavedRecording], local: [SavedRecording] = [], roots: [RecordingStorage], error: String?) {
+        init(id: String, name: String, remote: [SavedRecording], local: [SavedRecording] = [], roots: [RecordingStorage], error: AppError?) {
             self.id = id; self.name = name; self.roots = roots; self.error = error
             let ids = Set(remote.map(\.id))
             self.remoteIDs = ids
@@ -31,7 +32,7 @@ final class FleetRecordingCatalogue: ObservableObject {
             let online = source.api != nil && library.configured
             self.init(id: source.id, name: source.name, remote: online ? library.items : [], local: local,
                       roots: online ? library.storageRoots : [],
-                      error: online ? library.error?.localizedDescription : L10n.text("managementDisconnected"))
+                      error: online ? library.error : .message("managementDisconnected"))
         }
 
         static func == (lhs: Group, rhs: Group) -> Bool {
@@ -47,7 +48,7 @@ final class FleetRecordingCatalogue: ObservableObject {
         let id: String, name: String
         let items: [SavedRecording]
         let roots: [RecordingStorage]
-        let error: String?
+        let error: AppError?
     }
     @Published private(set) var groups = [Group]()
     @Published private(set) var loading = false
@@ -60,7 +61,7 @@ final class FleetRecordingCatalogue: ObservableObject {
         let token = UUID(); generation = token
         let revisions = localRevisions
         if !background || groups.isEmpty { loading = true }
-        let offline = L10n.text("managementDisconnected")
+        let offline = AppError.message("managementDisconnected")
         let results = await withTaskGroup(of: Result.self, returning: [Result].self) { group in
             for source in sources where source.id != active?.id {
                 group.addTask {
@@ -75,7 +76,7 @@ final class FleetRecordingCatalogue: ObservableObject {
                         }
                         return Result(id: source.id, name: source.name, items: sorted, roots: await roots ?? [], error: nil)
                     } catch {
-                        return Result(id: source.id, name: source.name, items: [], roots: [], error: AppError.wrapping(error).localizedDescription)
+                        return Result(id: source.id, name: source.name, items: [], roots: [], error: AppError.wrapping(error))
                     }
                 }
             }
@@ -147,6 +148,7 @@ struct FleetRecordingsView<Sections: View>: View {
     let sections: Sections
     @StateObject private var catalogue = FleetRecordingCatalogue()
     @ObservedObject private var offline = OfflineRecordings.shared
+    @AppStorage(BrowserListStyle.key) private var listStyle = BrowserListStyle.automatic
     @AppStorage(RecordingSort.preferenceKey) private var sort = RecordingSort.dateNewest
     @AppStorage(RecordingGrouping.preferenceKey) private var grouping = RecordingGrouping.folders
     @State private var reload = UUID()
@@ -252,7 +254,7 @@ struct FleetRecordingsView<Sections: View>: View {
                     }.font(.caption).padding(.horizontal, 12)
                 }
                 ForEach(catalogue.groups.filter { $0.error != nil }) { group in
-                    Label("\(group.name): \(group.error ?? "")", systemImage: "exclamationmark.triangle")
+                    Label("\(group.name): \(group.error?.localizedDescription ?? "")", systemImage: "exclamationmark.triangle")
                         .font(.caption).foregroundStyle(ThemeColors.warning).padding(.horizontal, 12)
                 }
                 if (catalogue.loading && catalogue.groups.isEmpty) ||
@@ -273,7 +275,8 @@ struct FleetRecordingsView<Sections: View>: View {
                 } else {
                     GeometryReader { geometry in
                     let columns = catalogue.columns(sort: sort, search: filters.search)
-                    let visibility = columns.visibility(inListWidth: geometry.size.width - 2 * RecordingWorkspaceLayout.listInset, serverColumnWidth: 96)
+                    let compactRows = listStyle.compact(width: geometry.size.width, height: geometry.size.height, minimumWidth: 450)
+                        let visibility = columns.visibility(inListWidth: geometry.size.width - 2 * RecordingWorkspaceLayout.listInset - (compactRows ? 39 : 78), serverColumnWidth: 96)
                     ScrollViewReader { proxy in
                     List(selection: Binding(get: { selection }, set: { id in
                         guard let id, let item = find(id) else { return }
@@ -291,19 +294,25 @@ struct FleetRecordingsView<Sections: View>: View {
                                                             selectedID: selection?.serverID == group.id ? selection?.itemID : nil,
                                                             progress: { progress(for: $0, in: group) },
                                                             expanded: Binding(get: { expandedSeries[group.id, default: []] },
-                                                                              set: { expandedSeries[group.id] = $0 })) { item in
-                                            row(item, group: group, snapshot: snapshot, columns: columns, visibility: visibility, inFolder: false, localScope: localScope, inSeries: true)
+                                                                              set: { expandedSeries[group.id] = $0 }),
+                                                            source: sources.first { $0.id == group.id },
+                                                            monitor: fleet.nodes.first { $0.id == group.id }?.monitor,
+                                                            play: { item in
+                                                                request(.init(serverID: group.id, itemID: item.id), item: item,
+                                                                        action: group.remoteIDs.contains(item.id) ? .play : .playLocal)
+                                                            }) { item in
+                                            row(item, group: group, snapshot: snapshot, columns: columns, visibility: visibility, compactRows: compactRows, inFolder: false, localScope: localScope, inSeries: true)
                                         }
                                     } else if filters.active {
-                                        ForEach(matches) { item in row(item, group: group, snapshot: snapshot, columns: columns, visibility: visibility, inFolder: false, localScope: localScope) }
+                                        ForEach(matches) { item in row(item, group: group, snapshot: snapshot, columns: columns, visibility: visibility, compactRows: compactRows, inFolder: false, localScope: localScope) }
                                     } else {
                                         ForEach(snapshot.rootEntries) { entry in
                                             switch entry {
                                             case .folder(let folder):
                                                 RecordingFolderGroup(folder: folder, snapshot: snapshot, expanded: folders(for: group.id)) { item in
-                                                    row(item, group: group, snapshot: snapshot, columns: columns, visibility: visibility, inFolder: true, localScope: localScope)
+                                                    row(item, group: group, snapshot: snapshot, columns: columns, visibility: visibility, compactRows: compactRows, inFolder: true, localScope: localScope)
                                                 }
-                                            case .recording(let item): row(item, group: group, snapshot: snapshot, columns: columns, visibility: visibility, inFolder: false, localScope: localScope)
+                                            case .recording(let item): row(item, group: group, snapshot: snapshot, columns: columns, visibility: visibility, compactRows: compactRows, inFolder: false, localScope: localScope)
                                             }
                                         }
                                     }
@@ -360,7 +369,7 @@ struct FleetRecordingsView<Sections: View>: View {
         .onChange(of: library.items) { _, _ in syncActive() }
         .onChange(of: library.loading) { _, _ in syncActive() }
         .onChange(of: library.storageRoots) { _, _ in syncActive() }
-        .onChange(of: library.error?.localizedDescription) { _, _ in syncActive() }
+        .onChange(of: library.error) { _, _ in syncActive() }
         .onChange(of: library.configured) { _, _ in syncActive() }
         .onChange(of: library.selected?.id) { _, id in
             if let id, selection?.itemID != id, pending == nil { selection = nil }
@@ -520,7 +529,7 @@ struct FleetRecordingsView<Sections: View>: View {
     }
 
     private func row(_ item: SavedRecording, group: FleetRecordingCatalogue.Group, snapshot: RecordingListSnapshot,
-                     columns: RecordingMetadataColumns, visibility: RecordingMetadataColumns.Visibility, inFolder: Bool, localScope: String?, inSeries: Bool = false) -> some View {
+                     columns: RecordingMetadataColumns, visibility: RecordingMetadataColumns.Visibility, compactRows: Bool, inFolder: Bool, localScope: String?, inSeries: Bool = false) -> some View {
         let id = RecordingServerItemID(serverID: group.id, itemID: item.id)
         let info = snapshot.rows[item.id]!
         let progress = progress(for: item, in: group)
@@ -530,6 +539,7 @@ struct FleetRecordingsView<Sections: View>: View {
             !progress.seen && progress.position == 0
         let progressLabel = progressUnknown ? L10n.text("recordingProgressUnknown") : progress.label
         return HStack(spacing: 6) {
+            RecordingRowPicture(monitor: fleet.nodes.first { $0.id == group.id }?.monitor, item: item, compact: compactRows)
             Image(systemName: progressUnknown ? "questionmark.circle" : progress.symbol).foregroundStyle(Color(nsColor: WorkspacePalette.secondary)).frame(width: 14).help(progressLabel)
             HStack(spacing: 5) {
                 RecordingRowTitle(title: inSeries ? info.episodeTitle : inFolder ? info.folderTitle : info.fullName, item: item, date: info.date, selected: selection == id, progress: progress)

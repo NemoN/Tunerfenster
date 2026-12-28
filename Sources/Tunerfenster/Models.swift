@@ -65,6 +65,9 @@ struct Subscription: Decodable, Identifiable, Sendable {
     var service: String? = nil
     var title: String? = nil
     var client: String? = nil
+    var hostname: String? = nil
+    var out: Double? = nil
+    var `in`: Double? = nil
     var state: String? = nil
     var start: TimeInterval? = nil
 

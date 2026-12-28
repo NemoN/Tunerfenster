@@ -80,7 +80,7 @@ struct AutoTimerRecordingFields: View {
     }
 
     private var profilePicker: some View {
-        let saved = rule?.config_name ?? RecordingProfile.preferred(in: profiles)?.uuid ?? ""
+        let saved = rule?.config_name ?? api.recordingDefaults.preferred(profiles)?.uuid ?? ""
         return Picker(L10n.text("recordingDVRProfile"), selection: binding($edits.profileID, saved: saved)) {
             if !profiles.contains(where: { $0.id == saved }) {
                 Text(L10n.text(saved.isEmpty ? "recordingServerDefault" : "ruleStoredProfile")).tag(saved)

@@ -117,6 +117,7 @@ final class ServerFleet: ObservableObject {
     private let store: ServerProfileStore
     private let persistSelection: (Connection) -> Void
     private var started = false
+    lazy var tvWindows = TVWindows(fleet: self, defaults: store.defaults)
     private var globalPaused = false
     private var lastAudibleServerID: String?
     private var guideReturnServerID: String?
@@ -129,7 +130,9 @@ final class ServerFleet: ObservableObject {
                                   api: node.monitor.connected ? node.monitor.programmeAPI : nil,
                                   localScope: SelectionStore.scope(for: Connection(address: node.profile.address,
                                                                                  username: node.profile.username, password: "")),
-                                  timeZone: node.profile.timerTimeZone)
+                                  timeZone: node.profile.timerTimeZone,
+                                  reception: PlanReception(inputs: node.monitor.tuners.map(\.input),
+                                                           channels: node.monitor.channels, choices: node.monitor.choices))
         }
     }
     var tiles: [Tile] {
@@ -246,17 +249,32 @@ final class ServerFleet: ObservableObject {
             }
         }
         ready = true
+        tvWindows.restoreLayout()
     }
 
     private func observe(_ node: Node) {
         var subscriptions = Set<AnyCancellable>()
         let serverID = node.id
+        node.monitor.profileID = serverID
+        node.monitor.recordings.openLive = { [weak self] channel in
+            guard let self, self.activeID == serverID else { return false }
+            return self.watchChannel(channel, on: serverID)
+        }
+        node.monitor.timerZone = node.profile.timerTimeZone
+        node.monitor.tvWindows = tvWindows
+        node.monitor.recordings.$selected.map { $0?.id }.removeDuplicates().sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }.store(in: &subscriptions)
+        node.monitor.recordings.$muted.removeDuplicates().dropFirst().sink { [weak self] muted in
+            if !muted { self?.tvWindows.takeAudio(nil) }
+        }.store(in: &subscriptions)
         node.monitor.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &subscriptions)
         node.monitor.$connection.dropFirst().sink { [weak self] _ in
             DispatchQueue.main.async { [weak self] in self?.updateInactivePreviews() }
         }.store(in: &subscriptions)
         node.monitor.$audioID.dropFirst().sink { [weak self, weak monitor = node.monitor] id in
             guard id != nil, let self, let monitor else { return }
+            self.tvWindows.takeAudio(nil)
             self.lastAudibleServerID = serverID
             DispatchQueue.main.async { [weak self, weak monitor] in
                 guard let self, let monitor, monitor.audioID != nil else { return }
@@ -369,6 +387,7 @@ final class ServerFleet: ObservableObject {
     func followAll() { nodes.forEach { $0.monitor.followAll() } }
     func occupyAll() { nodes.forEach { $0.monitor.occupyAllTuners() } }
     func setTimeshiftMode(_ mode: TimeshiftMode) { nodes.forEach { $0.monitor.setTimeshiftMode(mode) } }
+    func setPreloadNextChannel(_ value: Bool) { nodes.forEach { $0.monitor.setPreloadNextChannel(value) } }
     func setPollingSeconds(_ seconds: Int) { nodes.forEach { $0.monitor.setPollingSeconds(seconds) } }
     func refreshAll() {
         for node in nodes { Task { await node.monitor.refresh(reloadCatalog: true) } }
@@ -400,8 +419,10 @@ final class ServerFleet: ObservableObject {
             let node = nodes[index]
             if connection != node.monitor.configuredConnection || externalConnection != node.monitor.externalConnection {
                 try node.monitor.apply(connection, externalConnection: externalConnection, asCurrent: id == activeID)
+                tvWindows.close(for: node.monitor)
             }
             nodes[index].profile = profile
+            node.monitor.timerZone = profile.timerTimeZone
         } else {
             try externalConnection?.savePassword()
             try connection.savePassword()
@@ -421,12 +442,15 @@ final class ServerFleet: ObservableObject {
         let node = nodes.remove(at: index)
         observers[id] = nil
         ProgrammeReminders.shared.removeServer(id)
+        tvWindows.close(for: node.monitor)
         node.monitor.shutdown()
+        node.monitor.history.remove()
         store.save(nodes.map(\.profile))
     }
 
     func shutdown() {
-        nodes.forEach { $0.monitor.shutdown() }
+        tvWindows.saveLayout()
+        nodes.forEach { tvWindows.close(for: $0.monitor); $0.monitor.shutdown() }
         guideReturnServerID = nil
         started = false; ready = false
     }
